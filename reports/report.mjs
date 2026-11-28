@@ -23,7 +23,7 @@ import { chromium } from 'playwright';
 
 const SB = process.env.SB_URL || 'https://fkrgiaeglingmogcsyik.supabase.co';
 const SERVICE = process.env.SUPABASE_SERVICE_KEY || '';     // secret: GitHub Secret SUPABASE_SERVICE_KEY
-const PROXY = process.env.PROXY_URL || '';                  // secret: socks5h://user:pass@host:port
+let PROXY = process.env.PROXY_URL || '';                    // secret: socks5h://user:pass@host:port (dropped for this run if it does not work)
 const ROTATE = process.env.ROTATE_URL || '';                // secret (optional): the "Rotate IP" link
 const COOKIE = process.env.REDDIT_COOKIE || '';             // optional secret
 const BASE = (process.env.REDDIT_BASE || 'https://www.reddit.com').replace(/\/+$/, '');
@@ -187,7 +187,7 @@ async function rotate() {
 }
 
 /* ---------------- link helpers ---------------- */
-const ids = (u) => { const m = String(u).match(/\/r\/([^/]+)\/comments\/([a-z0-9]+)(?:\/[^/?#]*)?(?:\/([a-z0-9]{4,10}))?/i); return m ? { sub: m[1], post: m[2], slug: m[0] } : null; };
+const ids = (u) => { const m = String(u).match(/\/r\/([^/]+)\/comments\/([a-z0-9]+)(?:\/[^/?#]*)?(?:\/([a-z0-9]{4,16}))?/i); return m ? { sub: m[1], post: m[2], slug: m[0] } : null; };
 const commentId = (u) => { const p = new URL(u).pathname.split('/').filter(Boolean); const i = p.indexOf('comments'); if (i < 0) return ''; const rest = p.slice(i + 2); // [slug|comment, id?]
   if (rest[0] === 'comment' && rest[1]) return rest[1]; if (rest[1]) return rest[1]; return ''; };
 const subOf = (u) => { const m = String(u).match(/\/r\/([^/]+)/i); return m ? m[1] : ''; };
@@ -240,7 +240,7 @@ async function apiLive(items) {
   const ac = new AbortController(); const tm = setTimeout(() => ac.abort(), 45000);
   try {
     const r = await fetch(SB + '/functions/v1/reddit-api', { method: 'POST', signal: ac.signal,
-      headers: { 'Content-Type': 'application/json', apikey: SERVICE, ...(SERVICE.startsWith('eyJ') ? { Authorization: 'Bearer ' + SERVICE } : {}) },
+      headers: { 'Content-Type': 'application/json', apikey: SERVICE, Authorization: 'Bearer ' + SERVICE }, // the website's functions read the key from here (new sb_secret_ keys too)
       body: JSON.stringify({ op: 'check', items }) });
     const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch {}
     if (!j || j.ok !== true || !Array.isArray(j.results)) { apiLiveUntil = Date.now() + 5 * 60000; return null; }
@@ -384,7 +384,7 @@ async function apiCard(postUrl, commentUrl) { // asks the website's reddit-api f
   const ac = new AbortController(); const tm = setTimeout(() => ac.abort(), 45000);
   try {
     const r = await fetch(SB + '/functions/v1/reddit-api', { method: 'POST', signal: ac.signal,
-      headers: { 'Content-Type': 'application/json', apikey: SERVICE, ...(SERVICE.startsWith('eyJ') ? { Authorization: 'Bearer ' + SERVICE } : {}) },
+      headers: { 'Content-Type': 'application/json', apikey: SERVICE, Authorization: 'Bearer ' + SERVICE }, // the website's functions read the key from here (new sb_secret_ keys too)
       body: JSON.stringify({ op: 'card', url: postUrl, comment: commentUrl || '' }) });
     const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch {}
     if (!r.ok && !j) { log('typed copy: function answered', r.status, t.slice(0, 120)); return null; }
@@ -675,8 +675,12 @@ async function runJob(job) {
   let relay = null, browser = null, ctx = null, ownChild = null, noHit = 0;
   const bump = (n) => patchJob(job.id, { progress: n }).catch(() => {});
   try {
-    if (PROXY) { relay = await startRelay(PROXY); log('proxy relay on port', relay.port); }
-    try { const r = await curl('https://api.ipify.org', { json: false }); log('exit IP seen by the internet:', r.body.trim(), PROXY ? '(through proxy)' : '(NO proxy set)'); } catch (e) { log('IP test failed:', e.message); }
+    if (PROXY) { try { relay = await startRelay(PROXY); log('proxy relay on port', relay.port); } catch (e) { log('proxy relay could not start:', String(e.message).slice(0, 120)); relay = null; } }
+    let ipOk = false;
+    try { const r = await curl('https://api.ipify.org', { json: false }); ipOk = r.status === 200 && /\d/.test(r.body); log('exit IP seen by the internet:', r.body.trim() || '(none)', PROXY ? '(through proxy)' : '(NO proxy set)'); } catch (e) { log('IP test failed:', e.message); }
+    // The proxy is not working (it is off, out of data, or the login changed): carry on without it for this run,
+    // so screenshots and typed-up copies still work. Fix or renew the proxy to use it again.
+    if (PROXY && (!ipOk || !relay)) { log('THE PROXY IS NOT WORKING, so this run goes without it'); PROXY = ''; if (relay) { try { relay.close && relay.close(); } catch {} relay = null; } }
     if (LOCAL) {
       const exe = findBrowser();
       if (!exe) throw new Error('Brave was not found on this computer. Put its path in settings.env as BROWSER_PATH=...');
