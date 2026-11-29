@@ -64,3 +64,26 @@ test('draft with several comments: edit, push and download keep them all', async
   expect(out.fc).toBe('first')
   expect(out.txt).toContain('COMMENT 2 UNDER YOUR POST:\nthird')
 })
+
+for (const theme of ['light', 'dark']) {
+  test(`phone layout: bottom bar, tidy top bar (${theme})`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    const errors = await open(page, theme)
+    await page.evaluate(() => { ST.tab = 'overview'; draw() })
+    await expect(page.locator('#ui-bb button')).toHaveCount(5)
+    await expect(page.locator('header #cpw')).toBeHidden()
+    await page.locator('#ui-bb button[data-tab="brands"]').click()
+    expect(await page.evaluate(() => ST.tab)).toBe('brands')
+    await expect(page.locator('#ui-bb button[data-tab="brands"]')).toHaveAttribute('aria-current', 'page')
+    const noScroll = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)
+    expect(noScroll).toBe(true)
+    await page.screenshot({ path: `test-results/phone-${theme}.png` })
+    await expect(page.locator('#nv')).toBeHidden()
+    await page.locator('#ui-bb [data-more]').click()
+    await expect(page.locator('#nv')).toBeVisible()
+    await page.screenshot({ path: `test-results/phone-menu-${theme}.png` })
+    await page.keyboard.press('Escape')
+    await expect(page.locator('#nv')).toBeHidden()
+    expect(errors, errors.join('\n')).toEqual([])
+  })
+}
