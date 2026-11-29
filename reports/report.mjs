@@ -24,7 +24,7 @@ import { chromium } from 'playwright';
 const SB = process.env.SB_URL || 'https://fkrgiaeglingmogcsyik.supabase.co';
 const SERVICE = process.env.SUPABASE_SERVICE_KEY || '';     // secret: GitHub Secret SUPABASE_SERVICE_KEY
 let PROXY = process.env.PROXY_URL || '';                    // secret: socks5h://user:pass@host:port (dropped for this run if it does not work)
-const ROTATE = process.env.ROTATE_URL || '';                // secret (optional): the "Rotate IP" link
+let ROTATE = process.env.ROTATE_URL || '';                // secret (optional): the "Rotate IP" link
 const COOKIE = process.env.REDDIT_COOKIE || '';             // optional secret
 const BASE = (process.env.REDDIT_BASE || 'https://www.reddit.com').replace(/\/+$/, '');
 const OLD = (process.env.OLD_BASE || 'https://old.reddit.com').replace(/\/+$/, '');
@@ -97,6 +97,20 @@ async function sb(path, { method = 'GET', body, headers = {}, raw } = {}) {
   if (!r.ok) throw new Error('db ' + r.status + ' ' + t.slice(0, 200));
   try { return t ? JSON.parse(t) : null; } catch { return t; }
 }
+/* The proxy can also be kept in the website's locked settings (app_secret: proxy_url, rotate_url). Those win over the
+   GitHub secrets, so a new proxy works at once without touching GitHub. */
+const PROXY_ENV = PROXY;
+async function proxySettings() {
+  let p = PROXY_ENV;
+  try {
+    const rows = await sb('/rest/v1/app_secret?select=k,v&k=in.(proxy_url,rotate_url)');
+    for (const r of rows || []) { if (r.k === 'proxy_url' && r.v) p = String(r.v).trim(); if (r.k === 'rotate_url' && r.v) ROTATE = String(r.v).trim(); }
+  } catch (e) { log('proxy settings not read:', String(e.message).slice(0, 100)); }
+  PROXY = p;
+}
+/* the notification bell on the website */
+async function alertSet(key, title, detail, level = 'problem') { try { await sb('/rest/v1/rpc/rm_alert', { method: 'POST', body: { p_key: key, p_level: level, p_title: title, p_detail: String(detail || '').slice(0, 1400) } }); } catch {} }
+async function alertOk(key) { try { await sb('/rest/v1/rpc/rm_alert_ok', { method: 'POST', body: { p_key: key } }); } catch {} }
 const patchJob = async (id, o) => {
   try { return await sb('/rest/v1/report_jobs?id=eq.' + id, { method: 'PATCH', body: o, headers: { Prefer: 'return=minimal' } }); }
   catch (e) { // database update 15 not run yet: carry on without the new column
@@ -675,12 +689,14 @@ async function runJob(job) {
   let relay = null, browser = null, ctx = null, ownChild = null, noHit = 0;
   const bump = (n) => patchJob(job.id, { progress: n }).catch(() => {});
   try {
+    await proxySettings();
     if (PROXY) { try { relay = await startRelay(PROXY); log('proxy relay on port', relay.port); } catch (e) { log('proxy relay could not start:', String(e.message).slice(0, 120)); relay = null; } }
     let ipOk = false;
     try { const r = await curl('https://api.ipify.org', { json: false }); ipOk = r.status === 200 && /\d/.test(r.body); log('exit IP seen by the internet:', r.body.trim() || '(none)', PROXY ? '(through proxy)' : '(NO proxy set)'); } catch (e) { log('IP test failed:', e.message); }
     // The proxy is not working (it is off, out of data, or the login changed): carry on without it for this run,
     // so screenshots and typed-up copies still work. Fix or renew the proxy to use it again.
-    if (PROXY && (!ipOk || !relay)) { log('THE PROXY IS NOT WORKING, so this run goes without it'); PROXY = ''; if (relay) { try { relay.close && relay.close(); } catch {} relay = null; } }
+    if (PROXY && ipOk && relay) alertOk('proxy');
+    if (PROXY && (!ipOk || !relay)) { log('THE PROXY IS NOT WORKING, so this run goes without it'); alertSet('proxy', 'The proxy for reports is not working', 'Reports are being made without it, so Reddit blocks more screenshots and more items are typed up. Check the proxy is paid and on, and that its login and address in Settings are right.'); PROXY = ''; if (relay) { try { relay.close && relay.close(); } catch {} relay = null; } }
     if (LOCAL) {
       const exe = findBrowser();
       if (!exe) throw new Error('Brave was not found on this computer. Put its path in settings.env as BROWSER_PATH=...');
