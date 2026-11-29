@@ -3,5 +3,5 @@ module.exports = {
   testDir: '.',
   timeout: 60000,
   workers: 2,
-  use: { channel: process.env.PW_CHANNEL || 'msedge', headless: true },
+  use: { channel: process.env.PW_CHANNEL || 'msedge', headless: true, serviceWorkers: process.env.PW_SW || 'allow' },
 }
