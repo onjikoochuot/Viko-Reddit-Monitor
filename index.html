@@ -5036,4 +5036,5 @@ async function bootClient(tok){
  const go=()=>{const nv=document.getElementById('nv');if(!nv)return;const h=document.querySelector('header');if(h&&!document.getElementById('sbt')){const t=document.createElement('button');t.id='sbt';t.type='button';t.innerHTML='<svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>';t.onclick=()=>window.sbToggle();h.insertBefore(t,h.firstChild)}
   let m='';try{m=localStorage.getItem('rm_sbmin')||''}catch(e){}setMin(!!m);new MutationObserver(fix).observe(nv,{childList:true});fix()};
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go()})();
-</script></body></html>
+</script>
+<script src="viko-agent.js?v=2"></script></body></html>
