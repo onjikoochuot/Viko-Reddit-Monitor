@@ -1,0 +1,147 @@
+// Reddit Monitor: scheduled checker (Supabase Edge Function named "checker").
+// Runs every 2 minutes (a database timer called link-checker). It finds links that are due for a check,
+// looks them up on Reddit, saves live or deleted, and schedules the next check:
+// 1 minute, 30 minutes, 1 hour, 8 hours after publishing, then every 24 hours.
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
+
+const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+// the notification bell on the website (quietly does nothing if the bell is not installed)
+const bellOkSent = new Set<string>();
+async function bell(key: string, title: string, detail: string, level = "problem") { try { await sb.rpc("rm_alert", { p_key: key, p_level: level, p_title: title, p_detail: detail.slice(0, 1400) }); } catch (_e) { /* no bell */ } }
+function bellOk(key: string) { if (bellOkSent.has(key)) return; bellOkSent.add(key); sb.rpc("rm_alert_ok", { p_key: key }).then(() => {}, () => {}); }
+const OFFSETS_MIN = [1, 30, 60, 480];
+const GONE = ["[removed]", "[deleted]"];
+
+
+// Reddit API first (the "reddit-api" function in this same project). If it is not sure, the old way below is used.
+let apiOffUntil = 0;
+let apiWhy = ""; // why the API was not sure about the last link
+async function apiLook(url: string, kind: string, p: any = {}) {
+  apiWhy = "";
+  if (Date.now() < apiOffUntil) return null;
+  try {
+    const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const r = await fetch(Deno.env.get("SUPABASE_URL")! + "/functions/v1/reddit-api", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + key, apikey: key },
+      body: JSON.stringify({ op: "check", items: [{ url, kind, author: p.author || "", brand: p.brand_id || "", pub: p.published_at || "", body: p.body || "" }] }),
+    });
+    const j: any = await r.json().catch(() => null);
+    if (!j || j.ok !== true) {
+      const fatal = j && ["no_credit", "bad_key", "no_key"].includes(j.code);
+      apiOffUntil = Date.now() + (fatal ? 30 : 5) * 60000;
+      if (fatal) await bell("anyapi", j.code === "no_credit" ? "The AnyAPI wallet is empty" : "AnyAPI did not accept the key", String(j.message || j.code) + " Live checks, searches, typed-up copies and the AI stop until this is fixed.");
+      return null;
+    }
+    bellOk("anyapi");
+    const a = j.results && j.results[0];
+    if (a && a.s === "unknown") apiWhy = String(a.why || "");
+    if (a && a.s && a.s !== "unknown") return { s: a.s, score: a.score ?? undefined, replies: a.replies ?? undefined, title: a.title ?? undefined, url: a.resolved ?? undefined, author: a.author || undefined, via: a.via || undefined, why: a.why || undefined };
+  } catch (_e) { apiOffUntil = Date.now() + 5 * 60000; }
+  return null;
+}
+
+async function look(url: string, kind: string, p: any = {}) {
+  const viaApi = await apiLook(url, kind, p);
+  if (viaApi) return viaApi;
+  const notListed = /not in the API answer/.test(apiWhy);
+  if (notListed) return { s: "removed", why: apiWhy }; // the API gave the whole thread and it is not there: proof
+  try { return await lookOld(url, kind); }
+  catch (e) {
+    const err: any = new Error(apiWhy ? "api: " + apiWhy : String((e as Error).message ?? e)); err.unsure = !!apiWhy; throw err;
+  }
+}
+async function lookOld(url: string, kind: string) {
+  // a share link or a broken link is never called "deleted": it is an error to fix with "Change link"
+  if (!/reddit\.com\/r\/\w+\/comments\/\w+/i.test(url)) throw new Error("not a full Reddit link (use Change link)");
+  // the link without "?utm_source=..." or "#..." on the end, or Reddit would not give JSON
+  const clean = url.split(/[?#]/)[0].replace(/\/?$/, "/");
+  const r = await fetch(clean + ".json?raw_json=1&limit=1", {
+    headers: { "User-Agent": "web:reddit-monitor:1.0 (status checker)" },
+  });
+  if (r.status === 404) throw new Error("Reddit answered 404 to this server (it often does that to servers; not proof of anything)");
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  const j = await r.json();
+  const po = j[0].data.children[0].data;
+  if (kind === "comment") {
+    const cid = ((clean.match(/\/comments\/\w+\/(?:[^/]*\/)?(?:comment\/)?(\w+)\/$/) || [])[1] || "").toLowerCase();
+    const find = (arr: any[]): any => { for (const x of arr || []) { if (x && x.kind === "t1") { if (String(x.data.id).toLowerCase() === cid) return x; const r = find(x.data.replies?.data?.children); if (r) return r; } } return null; };
+    const c = cid ? find(j[1]?.data?.children) : null;
+    if (!c) throw new Error("the comment was not in Reddit's answer"); // not proof of anything
+    const d = c.data;
+    const gone = GONE.includes(d.body) || d.author === "[deleted]";
+    const replies = d.replies?.data?.children?.filter((x: any) => x.kind === "t1").length ?? 0;
+    return { s: gone ? "removed" : "live", score: d.score, replies, title: po.title };
+  }
+  const gone = !!po.removed_by_category || GONE.includes(po.selftext) || po.author === "[deleted]";
+  return { s: gone ? "removed" : "live", score: po.score, replies: po.num_comments, title: po.title };
+}
+
+// No proof this time: still a definite answer. A proven deletion stands; otherwise Live if it was ever confirmed live
+// or was posted in the last 24 hours; otherwise Deleted. (The same rule as the reddit-api helper.)
+const PROOF_GONE = /by hand|not in the API answer|not on u\/|shown as \[|uploaded file says deleted/;
+function lastProven(h: any[], publishedAt?: string | null): string {
+  h = Array.isArray(h) ? h : [];
+  const last = [...h].reverse().find((e) => e && (e.s === "live" || e.s === "removed") && !/^no proof/.test(String(e.m || "")));
+  if (last && last.s === "removed" && PROOF_GONE.test(String(last.m || ""))) return "removed";
+  if (h.some((e) => e && e.s === "live")) return "live";
+  const pub = publishedAt ? new Date(publishedAt).getTime() : 0;
+  return pub && Date.now() - pub < 864e5 ? "live" : "removed";
+}
+const errWait = (p: any) => { let n = 0; const h = p.hist ?? []; for (let i = h.length - 1; i >= 0 && (h[i].s === "error" || h[i].s === "checking" || /^no proof/.test(String(h[i].m || ""))); i--) n++; return [10, 60, 360][n] !== undefined ? [10, 60, 360][n] * 60000 : EVERY(p); };
+// links older than a week are checked every 2 days (to save API credit); newer ones once a day
+const EVERY = (p: any) => (p.published_at && Date.now() - new Date(p.published_at).getTime() > 7 * 864e5 ? 2 * 864e5 : 864e5);
+const DAILY_CAP_DEFAULT = 300; // at most this many scheduled checks a day (change it in the table checker_budget)
+const gonePast = (p: any) => { let n = 0; const h = p.hist ?? []; for (let i = h.length - 1; i >= 0 && h[i].s === "removed"; i--) n++; return n; };
+
+Deno.serve(async () => {
+  const now = Date.now();
+  // daily spending cap: count today's scheduled checks (Nairobi day); when the cap is reached, stop until tomorrow
+  const day = new Date(now + 3 * 3600e3).toISOString().slice(0, 10);
+  const bq = await sb.from("checker_budget").select("n,cap").eq("day", day).maybeSingle();
+  const used = Number(bq.data?.n || 0), cap = Number(bq.data?.cap || DAILY_CAP_DEFAULT);
+  if (!bq.error && used >= cap) { await bell("checker_cap", "Today's limit of live checks is used up", "The checker did " + used + " checks today (the limit is " + cap + "). It starts again tomorrow. Raise the limit in the checker_budget table if you need more.", "warning"); return new Response(JSON.stringify({ checked: 0, capped: true, used, cap }), { headers: { "Content-Type": "application/json" } }); }
+  if (!bq.error) bellOk("checker_cap");
+  const room = bq.error ? 50 : Math.min(50, cap - used);
+  const { data } = await sb.from("pieces").select("*")
+    .not("url", "is", null).neq("status", "todo")
+    .lte("next_check", new Date(now).toISOString()).order("next_check", { ascending: true }).limit(room);
+
+  let checked = 0;
+  for (const p of data ?? []) {
+    let upd: Record<string, unknown>;
+    try {
+      const res: any = await look(p.url, p.kind, p);
+      const stage = (p.stage ?? 0) + 1;
+      const pub = new Date(p.published_at).getTime();
+      upd = {
+        status: res.s, stage,
+        hist: [...(p.hist ?? []), { t: now, s: res.s, ...(res.s === "removed" && res.why ? { m: "api: " + String(res.why).slice(0, 300) } : res.via && res.via !== "api" ? { m: res.via } : {}) }].slice(-400),
+        ...(res.author && !p.author ? { author: res.author } : {}),
+        score: res.score ?? p.score, replies: res.replies ?? p.replies, title: res.title ?? p.title,
+        ...(res.url ? { url: res.url } : {}),
+        last_check: new Date(now).toISOString(),
+        // "deleted" is looked at again once a day for 3 days, so a wrong "deleted" corrects itself
+        next_check: res.s === "removed" ? (gonePast(p) >= 3 ? null : new Date(now + EVERY(p)).toISOString())
+          : new Date(stage < OFFSETS_MIN.length ? pub + OFFSETS_MIN[stage] * 60000 : now + EVERY(p)).toISOString(),
+      };
+    } catch (_e) {
+      // Not sure (the API could not see it, or Reddit did not answer). Never left as "Deleted" without proof:
+      // it shows as "Being confirmed" and is tried again later (1 hour, 6 hours, then daily).
+      const unsure = !!(_e as any).unsure || p.status === "checking";
+      const fb = unsure ? lastProven(p.hist ?? [], p.published_at) : "";
+      upd = {
+        ...(fb ? { status: fb } : {}),
+        hist: [...(p.hist ?? []), fb ? { t: now, s: fb, m: "no proof this time, so the last proven answer is kept (" + String((_e as Error).message ?? _e).slice(0, 260) + ")" } : { t: now, s: "error", m: String((_e as Error).message ?? _e).slice(0, 300) }].slice(-400),
+        last_check: new Date(now).toISOString(),
+        next_check: new Date(now + errWait(p)).toISOString(),
+      };
+    }
+    let w = await sb.from("pieces").update(upd).eq("id", p.id);
+    if (w.error && "author" in upd) { delete upd.author; w = await sb.from("pieces").update(upd).eq("id", p.id); }
+    checked++;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  if (checked && !bq.error) await sb.from("checker_budget").upsert({ day, n: used + checked, cap });
+  return new Response(JSON.stringify({ checked, used: used + checked, cap }), { headers: { "Content-Type": "application/json" } });
+});

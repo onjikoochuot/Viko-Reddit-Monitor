@@ -1,0 +1,10 @@
+# Server code (copy of what runs in Supabase project fkrgiaeglingmogcsyik)
+
+- functions/reddit-api   – Reddit reading (deployed v22)
+- functions/hyper-service – link checker + alert bell (v14, deploy with --no-verify-jwt)
+- functions/other-api    – Google search, AI file reader, Viko assistant chat (v6, --no-verify-jwt)
+- functions/team-admin   – team management
+- sql/                   – the setup script and the numbered updates, in the order they were applied (history; the live database is the truth)
+
+No secrets are stored here. Keys live in Supabase → Edge Functions → Secrets and in the locked app_secret table.
+Deploying still needs `npx supabase login` once on the machine that deploys.
