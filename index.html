@@ -926,6 +926,23 @@ html[data-theme=dark] .bellrow{background:rgba(255,100,125,.1)}
 .undr{margin:6px 0 0 18px;padding-left:12px;border-left:3px solid var(--ln)}.undrl{font-size:12px;font-weight:600;color:var(--mu);margin:8px 0 2px}.undrp{font-size:13px;margin:8px 0 2px;padding:6px 10px;border-radius:8px;background:var(--bg)}
 .gwcoms{margin-top:12px}.gwcom{margin-top:8px;padding-left:12px;border-left:3px solid var(--ln)}
 @media (max-width:600px){.undr{margin-left:8px;padding-left:8px}}
+
+/* job card: progress and results of link checks, shown on screen until closed */
+#jc{position:fixed;right:18px;bottom:18px;width:min(380px,calc(100vw - 24px));background:#fff;color:var(--tx);border:1px solid var(--ln);border-radius:16px;box-shadow:0 24px 60px -18px rgba(14,42,46,.45);z-index:1900;padding:16px 18px 14px;font-size:14px;transform:translateY(0);opacity:1;transition:opacity .2s,transform .2s}
+#jc.hide{opacity:0;transform:translateY(14px);pointer-events:none}
+#jc h4{margin:0;font-size:16px;flex:1}#jc .jtop{display:flex;align-items:center;gap:8px}
+#jc .jx{border:0;background:transparent;font-size:20px;line-height:1;padding:4px 8px;cursor:pointer;color:var(--mu);border-radius:8px}
+#jc .jx:focus-visible{outline:2px solid var(--bl)}
+#jc .jbar{height:8px;border-radius:99px;background:#E3E9E8;margin:12px 0 8px;overflow:hidden}
+#jc .jbar i{display:block;height:100%;width:0;background:#f05a28;border-radius:99px;transition:width .35s}
+#jc.done .jbar i{background:var(--gr)}
+#jc .jtx{color:var(--mu);margin:0 0 8px}
+#jc .jn{display:flex;gap:8px;flex-wrap:wrap}#jc .jn span{padding:4px 10px;border-radius:99px;font-weight:700;font-size:13px}
+#jc .jl{background:var(--grbg);color:var(--gr)}#jc .jd{background:var(--rdbg);color:var(--rd)}#jc .ju{background:var(--ambg);color:var(--am)}
+#jc ul{margin:10px 0 0;padding:0 0 0 18px;max-height:180px;overflow:auto}#jc li{margin:3px 0;word-break:break-word}
+html[data-theme=dark] #jc{background:#14262a;color:#e6efed;border-color:#2a4146}html[data-theme=dark] #jc .jbar{background:#2a4146}
+@media (max-width:700px){#jc{right:12px;left:12px;width:auto;bottom:calc(78px + env(safe-area-inset-bottom))}}
+@media (prefers-reduced-motion:reduce){#jc,#jc .jbar i{transition:none}}
 </style></head><body>
 <header><span class="logo" role="link" tabindex="0" title="Home" onclick="goHome()" onkeydown="if(event.key==='Enter')goHome()">Reddit Monitor</span><span id="who" class="s"></span><span style="flex:1"></span><button id="so" style="display:none" onclick="signOut()">Sign out</button><button id="cpw" onclick="pwChange()">Change password</button><button id="bell" type="button" onclick="bellOpen()" aria-label="Problems"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><b id="bell_n"></b><span class="thmtip" id="bell_t">No problems</span></button><button id="thm" type="button" onclick="thmToggle()" aria-label="Switch to dark mode"><span id="thm_i"></span><span class="thmtip" id="thm_t">Switch to dark mode</span></button></header>
 <nav id="nv"></nav><main id="app"></main>
@@ -1429,15 +1446,39 @@ function dtBar(w,def,o){o=o||{};let s=dtSort(def);if(o.noTask&&s==='task')s=def;
   +'<label class="dts"><span>Order</span><select class="dtsel" data-k="s" onchange="dtSet(\'s\',this.value,'+q(w)+')">'+ords.map(x=>'<option value="'+x[0]+'"'+(s===x[0]?' selected':'')+'>'+x[1]+'</option>').join('')+'</select></label>'
   +(dtOn()?'<span class="s dtn">Showing only work '+(o.what||'published')+' <b>'+esc(dtLabel())+'</b>. <a href="#" onclick="dtSet(\'r\',\'\','+q(w)+');return false">Show all dates</a></span>':'')+'</div>'}
 function dtOrder(arr,def){const s=dtSort(def);if(s==='task')return arr;return arr.slice().sort((a,b)=>s==='old'?(pWhen(a)||9e15)-(pWhen(b)||9e15):pWhen(b)-pWhen(a))}
+
+/* ---- job card: shows progress while links are checked, and the findings when done (stays until closed) ---- */
+const JC={};
+function jcStart(title,total){let e=$('jc');if(!e){e=document.createElement('div');e.id='jc';e.setAttribute('role','status');e.setAttribute('aria-live','polite');document.body.appendChild(e)}
+ Object.assign(JC,{title,total,done:0,live:0,del:0,unk:0,t0:Date.now(),fin:false});e.className='';jcPaint('Starting...')}
+function jcStep(done,c,txt){Object.assign(JC,{done},c||{});jcPaint(txt)}
+function jcPaint(txt,list){const e=$('jc');if(!e)return;const pc=JC.total?Math.round(100*Math.min(JC.done,JC.total)/JC.total):0;
+ e.innerHTML='<div class="jtop"><h4>'+esc(JC.title)+'</h4><button class="jx" aria-label="Close" onclick="jcClose()">&times;</button></div>'
+ +'<div class="jbar"><i style="width:'+(JC.fin?100:pc)+'%"></i></div><p class="jtx">'+esc(txt||'')+'</p>'
+ +'<div class="jn"><span class="jl">'+JC.live+' live</span><span class="jd">'+JC.del+' deleted</span>'+(JC.unk?'<span class="ju">'+JC.unk+' not sure</span>':'')+'</div>'
+ +(list&&list.length?'<ul>'+list.map(x=>'<li>'+x+'</li>').join('')+'</ul>':'');if(JC.fin)e.classList.add('done')}
+function jcClose(){const e=$('jc');if(e)e.classList.add('hide')}
+// what changed: compares the status of each link before and after the check
+function jcSnap(ids){const m={};(ids||[]).forEach(id=>{const p=pieceOf(id);if(p)m[id]=p.status});return m}
+function jcChanges(before){const out=[];Object.keys(before).forEach(id=>{const p=pieceOf(id);if(!p||p.status===before[id])return;const b=(ST.bmap&&ST.bmap[p.brand_id]||{}).name||'';
+ const nm=v=>v==='live'?'live':v==='removed'?'deleted':v==='checking'?'being confirmed':v;out.push((b?'<b>'+esc(b)+'</b> ':'')+esc(String(p.url||'').replace(/^https?:\/\/(www\.)?reddit\.com/,'').slice(0,60))+': '+nm(before[id])+' &rarr; <b>'+nm(p.status)+'</b>')});return out}
+function jcFinish(summary,changes,stop){JC.fin=true;JC.title=stop?'Check stopped':'Check finished';JC.done=JC.total;const secs=Math.round((Date.now()-JC.t0)/1000);
+ const head=(stop?'Stopped early: '+stop+'. ':'')+summary+(changes.length?' '+changes.length+' changed:':' Nothing changed.')+' ('+secs+' s)';
+ jcPaint(head,changes.slice(0,30).concat(changes.length>30?['and '+(changes.length-30)+' more']:[]));
+ try{toast('Check finished: '+JC.live+' live, '+JC.del+' deleted')}catch(e){}
+ try{if(typeof botSay==='function')botSay('**Link check finished.** '+JC.live+' live, '+JC.del+' deleted'+(JC.unk?', '+JC.unk+' not sure':'')+'.'+(changes.length?'\n\nChanged:\n'+changes.slice(0,15).map(x=>'- '+x.replace(/<[^>]+>/g,'').replace(/&rarr;/g,'->')).join('\n'):' Nothing changed.'))}catch(e){}
+ try{if(document.hidden&&'Notification' in window&&Notification.permission==='granted')new Notification('Reddit Monitor: check finished',{body:JC.live+' live, '+JC.del+' deleted'+(changes.length?', '+changes.length+' changed':'')})}catch(e){}}
 /* ---- "Check these again": re-check every item in the current view with the Reddit API ---- */
 async function chkAll(ids){ids=(ids||[]).filter(Boolean);if(!ids.length)return alert('There is nothing published to check in this view.');
  if(ids.length>25&&!confirm('Check these '+ids.length+' items again with the Reddit API?\n\nIt takes about '+Math.max(1,Math.ceil(ids.length*8/60))+' minute(s) and uses a little API credit. Keep this page open until it finishes.'))return;
- let live=0,del=0,unk=0,stop='';const w=t=>{const e=$('who');if(e)e.textContent=t};
- for(let i=0;i<ids.length;i+=2){w('Checking '+Math.min(i+2,ids.length)+' of '+ids.length+'...');
+ let live=0,del=0,unk=0,stop='';const before=jcSnap(ids);jcStart('Checking '+ids.length+' link'+(ids.length==1?'':'s')+' on Reddit',ids.length);
+ try{if('Notification' in window&&Notification.permission==='default'&&ids.length>10)Notification.requestPermission()}catch(e){}
+ for(let i=0;i<ids.length;i+=2){jcStep(i,{live,del,unk},'Checking '+Math.min(i+2,ids.length)+' of '+ids.length+'... You can keep working; this card shows the results.');
   try{const d=await apiCall({op:'checksave',pids:ids.slice(i,i+2)});(d.results||[]).forEach(x=>{x.s==='live'?live++:x.s==='removed'?del++:unk++})}
-  catch(e){if(e&&e.apiFatal){stop=e.message;break}unk+=Math.min(2,ids.length-i)}}
- w(me&&me.name||'');try{await refresh()}catch(e){}
- alert((stop?'Stopped early: '+stop+'\n\n':'')+'Checked again with the Reddit API:\n'+live+' live\n'+del+' deleted'+(unk?'\n'+unk+' could not be checked (the API did not answer; tried again soon)':''))}
+  catch(e){if(e&&e.apiFatal){stop=e.message;break}unk+=Math.min(2,ids.length-i)}
+  jcStep(Math.min(i+2,ids.length),{live,del,unk},'Checked '+Math.min(i+2,ids.length)+' of '+ids.length+'...')}
+ try{await refresh()}catch(e){}
+ jcFinish('Checked with the Reddit API.'+(unk?' '+unk+' could not be checked now (Reddit did not answer; they are tried again soon).':''),jcChanges(before),stop)}
 const chkIdsB=bid=>ST.pieces.filter(p=>p.brand_id===bid&&!p._arc&&p.url&&p.status!=='todo'&&(ST.tf==='all'||p.status===ST.tf)&&inDT(p)).map(p=>p.id);
 const chkIdsM=bid=>ST.pieces.filter(p=>(ST.tok||p.brand_id===bid)&&p.url&&p.status!=='todo'&&(!ST.mst||p.status===ST.mst)&&inDT(p)).map(p=>p.id);
 function chkAllM(bid){if(ST.asUser)return alert('This button is switched off in the preview. It works for the team member.');chkAll(chkIdsM(bid))}
@@ -3323,9 +3364,11 @@ function mkRepHtml(b){if(ST.panel!=='mkrep')return '';const q=RQ();if(q.bid!==b.
  +'<div class="row" style="margin:12px 0 0;align-items:center"><button class="p" onclick="mkRepGo(\''+b.id+'\')"'+(q.checking||!n?' disabled':'')+'>'+(q.checking?'Working...':'Check the links and make the report')+'</button><button onclick="ST.tab=\'reports\';draw()">Open Make reports</button><span class="s" id="mkrep_msg">'+esc(q.msg||'')+'</span></div></div>'}
 async function mkRepGo(bid){const q=RQ();q.src='brand';q.bid=bid;q.rows=rqBrandRows();q.msg='Starting...';draw(true);await rqGo();draw(true)}
 async function repPrecheck(bid,a,z,say){const ids=(ST.allP||[]).filter(p=>{if(p.brand_id!==bid||!p.url||!p.published_at||p.status==='todo')return false;const d=ymd(p.published_at);return!((a&&d<a)||(z&&d>z))}).map(p=>p.id);let live=0,del=0,unk=0;
- for(let i=0;i<ids.length;i+=3){say&&say('Step 1 of 2: checking the links with the Reddit API ('+Math.min(i+3,ids.length)+' of '+ids.length+')...');
-  try{const d=await apiCall({op:'checksave',pids:ids.slice(i,i+3)});(d.results||[]).forEach(x=>{x.s==='live'?live++:x.s==='removed'?del++:unk++})}catch(e){if(e&&e.apiFatal)throw e;unk+=Math.min(3,ids.length-i)}}
- try{await refresh()}catch(e){}return{n:ids.length,live,del,unk}}
+ const before=jcSnap(ids);jcStart('Report step 1 of 2: checking '+ids.length+' link'+(ids.length==1?'':'s'),ids.length);
+ for(let i=0;i<ids.length;i+=3){say&&say('Step 1 of 2: checking the links with the Reddit API ('+Math.min(i+3,ids.length)+' of '+ids.length+')...');jcStep(i,{live,del,unk},'Checking '+Math.min(i+3,ids.length)+' of '+ids.length+'...');
+  try{const d=await apiCall({op:'checksave',pids:ids.slice(i,i+3)});(d.results||[]).forEach(x=>{x.s==='live'?live++:x.s==='removed'?del++:unk++})}catch(e){if(e&&e.apiFatal){jcFinish('The check stopped.',[],e.message);throw e}unk+=Math.min(3,ids.length-i)}
+  jcStep(Math.min(i+3,ids.length),{live,del,unk},'Checked '+Math.min(i+3,ids.length)+' of '+ids.length+'...')}
+ try{await refresh()}catch(e){}jcFinish('Links checked. The report is now being made in the background (it appears under Your reports in 5 to 15 minutes).',jcChanges(before));return{n:ids.length,live,del,unk}}
 async function rqPre(q){if(q.src!=='brand'||!q.bid||q.checking)return true;q.checking=true;const keep={};(q.rows||[]).forEach(r=>{keep[r.comment||r.post]=r.on});
  const say=t=>{q.msg=t;rqDraw();const e=$('mkrep_msg');if(e)e.textContent=t};
  try{const[a,z]=rqRange(),r=await repPrecheck(q.bid,a,z,say);q.rows=rqBrandRows();q.rows.forEach(x=>{const k=x.comment||x.post;if(k in keep&&!x.locked)x.on=keep[k]});q.checked='Checked '+r.n+' link'+(r.n==1?'':'s')+' first: '+r.live+' live, '+r.del+' deleted'+(r.unk?', '+r.unk+' could not be checked (kept as they were)':'')+'.';say(q.checked+' Step 2 of 2: making the report...');return true}
