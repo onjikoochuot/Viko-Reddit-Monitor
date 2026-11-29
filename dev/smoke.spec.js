@@ -87,3 +87,20 @@ for (const theme of ['light', 'dark']) {
     expect(errors, errors.join('\n')).toEqual([])
   })
 }
+
+test('Add work: a double click saves once; if saving the text fails, no empty task is left', async ({ page }) => {
+  const errors = await open(page, 'light')
+  await page.evaluate(() => { ST.tab = 'brands'; ST.bid = 'b1'; ST.panel = 'add'; draw() })
+  await page.fill('#pt', 'A new post title')
+  await page.evaluate(() => { MOCK_LOG.length = 0; addTask(); addTask() }) // two clicks at once
+  await page.waitForTimeout(800)
+  expect(await page.evaluate(() => MOCK_LOG.filter((x) => x.op === 'insert' && x.table === 'tasks').length)).toBe(1)
+  page.once('dialog', (d) => d.accept())
+  await page.evaluate(() => { ST.panel = 'add'; draw() }); await page.fill('#pt', 'Another title')
+  await page.evaluate(() => { MOCK_LOG.length = 0; window.MOCK_FAIL = 'pieces' })
+  await page.evaluate(() => addTask())
+  await page.waitForTimeout(500)
+  const log = await page.evaluate(() => MOCK_LOG.map((x) => x.op + ':' + x.table))
+  expect(log).toEqual(['insert:tasks', 'insert:pieces', 'delete:tasks']) // the text save fails, so the new empty task is removed
+  expect(errors, errors.join('\n')).toEqual([])
+})

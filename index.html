@@ -1115,7 +1115,7 @@ function rCB(){if(!$('cbs'))return;$('cbs').innerHTML=CB.map((c,i)=>'<div class=
 function addCB(){syncCB();CB.push({t:'',l:'',u:'',att:[]});rCB()}
 function delCB(i){syncCB();CB.splice(i,1);rCB()}
 function delCA(i,j){syncCB();CB[i].att.splice(j,1);rCB()}
-function scn(){const k=$('kd').value;$('fp').style.display=/^(post|postc)$/.test(k)?'':'none';$('fc').style.display=/^(postc|comment)$/.test(k)?'':'none';$('ft').style.display=k==='comment'?'':'none';if($('fbulk'))$('fbulk').style.display=k==='comment'?'':'none';$('fk').style.display=k==='track'?'':'none';rP();rCB()}
+function scn(){try{syncCB()}catch(e){}const k=$('kd').value;$('fp').style.display=/^(post|postc)$/.test(k)?'':'none';$('fc').style.display=/^(postc|comment)$/.test(k)?'':'none';$('ft').style.display=k==='comment'?'':'none';if($('fbulk'))$('fbulk').style.display=k==='comment'?'':'none';$('fk').style.display=k==='track'?'':'none';rP();rCB()}
 const formHtml=()=>'<div class="cb"><div class="row" style="margin:0"><h3 style="margin:0">Add work</h3><span style="flex:1"></span><button onclick="pn(\'\')">Close</button></div><div class="fld"><span>What are we doing?</span><select id="kd" onchange="scn()"><option value="post">New post</option><option value="postc">New post with comments</option><option value="comment">Comments on an existing thread</option><option value="track">Track links that are already published</option></select></div>'
  +'<div class="row"><label><span class="s">Subreddit</span><input id="sb" placeholder="r/devops"></label><label style="flex:1"><span class="s">Task title (optional)</span><input id="lb" style="width:100%"></label></div>'
  +'<div class="fld" id="ft"><span>Post link (used for every comment below that has no post link of its own)</span><input id="th" style="width:100%" placeholder="https://www.reddit.com/r/..."></div>'
@@ -1140,7 +1140,7 @@ async function addTask(){
   const groups={},order=[];let skip=0;items.forEach(x=>{const key=pid(x.u)+'|'+nrm(x.c.t);if(x.c.t.trim()&&have.has(key)){skip++;return}have.add(key);const g=pid(x.u)||x.u;if(!groups[g]){groups[g]={u:x.u,pcs:[]};order.push(g)}groups[g].pcs.push({kind:'comment',body:x.c.t.trim(),links:lk(x.c.l),att:x.c.att.slice()})});
   if(!order.length)return alert('Already added: '+(skip==1?'this comment is':'all '+skip+' comments are')+' already in this brand, so nothing was added.');
   const lab=$('lb').value.trim();let nT=0,nC=0;for(const g of order){const G=groups[g];const{data:t,error}=await insTask({brand_id:ST.bid,label:order.length>1?'':lab,sub:(order.length>1?'':sub)||info(G.u).sub,thread:G.u},'comment');if(error){alert(error.message);break}
-   const{error:e2}=await sb.from('pieces').insert(G.pcs.map((p,i)=>Object.assign({task_id:t.id,brand_id:ST.bid,sort:i},p)));if(e2){alert(e2.message);break}nT++;nC+=G.pcs.length}
+   const{error:e2}=await sb.from('pieces').insert(G.pcs.map((p,i)=>Object.assign({task_id:t.id,brand_id:ST.bid,sort:i},p)));if(e2){await sb.from('tasks').delete().eq('id',t.id);alert(e2.message);break}nT++;nC+=G.pcs.length}
   CB=[{t:'',l:'',u:'',att:[]}];delete ST.attBrands[ST.bid];await load();draw();toast(nC+' comment'+(nC==1?'':'s')+' added as '+nT+' task'+(nT==1?'':'s')+(nT>1?' (one per post)':'')+(skip?'. '+skip+' were already in this brand and were skipped':'')+'. You can add more.');return}
  if(k==='track'){const us=$('tk').value.split(/\s+/).filter(x=>/reddit\.com/i.test(x)).map(norm);if(!us.length)return alert('Paste at least one Reddit link');
   us.forEach(u=>pcs.push({kind:info(u).type,url:u,published_at:new Date().toISOString(),status:'checking',stage:0,next_check:new Date(Date.now()+6e4).toISOString()}))}
@@ -1148,7 +1148,7 @@ async function addTask(){
  const{data:t,error}=await insTask({brand_id:ST.bid,label:$('lb').value.trim(),sub:sub||info(th||(pcs[0]||{}).url).sub,thread:k==='comment'?th:''},pcs.some(p=>p.kind==='post')?'post':'comment');
  if(error)return alert(error.message);
  const{error:e2}=await sb.from('pieces').insert(pcs.map((p,i)=>Object.assign({task_id:t.id,brand_id:ST.bid,sort:i},p)));
- if(e2)return alert(e2.message);
+ if(e2){await sb.from('tasks').delete().eq('id',t.id);return alert(e2.message)}
  PA=[];CB=[{t:'',l:'',att:[]}];delete ST.attBrands[ST.bid];await load();draw();toast('Task added. You can add another.');
 }
 async function addC0(){}
@@ -1337,7 +1337,7 @@ async function doImport(){
   const{data:r,error}=await insTask({brand_id:ST.bid,label:t.label,sub:t.sub,thread:t.pieces.some(p=>p.kind==='post')?'':t.thread},t.pieces.some(p=>p.kind==='post')?'post':'comment');
   if(error){alert(error.message);break}
   const{error:e2}=await sb.from('pieces').insert(t.pieces.map((p,i)=>({task_id:r.id,brand_id:ST.bid,sort:i,kind:p.kind,ptitle:p.ptitle||null,body:p.body||'',links:p.links||[]})));
-  if(e2){alert(e2.message);break}
+  if(e2){await sb.from('tasks').delete().eq('id',r.id);alert(e2.message);break}
  }
  if(IMS&&IMS.kind==='rows')for(const h of IMS.heads)if(IMS.how[h]!=='learned'&&IMS.how[h]!=='you'&&IMS.map[h]!=='ignore')await lrSave('col',hNorm(h),{f:IMS.map[h]});
  IMP=[];IMS=null;$('imp').innerHTML='';delete ST.attBrands[ST.bid];await load();draw();
@@ -1716,7 +1716,7 @@ function osReadHtml(k){const o=OS(),R=o.read[k];if(!R||!o.open[k])return '';if(R
  return '<div class="rsread">'+picsHtml((R.images&&R.images.length?R.images:null)||(osShown().find(x=>osKey(x)===k)||{}).images)+(R.text?'<div class="rsbody">'+esc(R.text)+'</div>':'')+(R.transcript?'<details'+(R.text?'':' open')+'><summary><b>Video transcript</b> ('+Math.round(R.transcript.length/5)+' words)</summary><div class="rsbody" style="margin-top:6px">'+esc(R.transcript)+'</div></details>':'')
   +'<h4>'+(R.comments||[]).length+' comments read</h4>'+(R.comments||[]).slice(0,R.all?500:25).map(c=>'<div class="rsc"><div class="s"><b>'+esc(c.author||'?')+'</b>'+(c.likes?' &middot; &#9829; '+c.likes:'')+(c.created_utc?' &middot; '+rsT(c.created_utc):'')+'</div><div class="rsct">'+esc(c.text)+'</div></div>').join('')
   +((R.comments||[]).length>25&&!R.all?'<button class="sm" onclick="OS().read[\''+esc(k)+'\'].all=true;rsDraw()">Show all</button>':'')+(R.errs&&R.errs.length?'<div class="s rd">'+esc(R.errs.join(' · '))+'</div>':'')+'</div>'}
-function osBody(){const o=OS(),site=o.site,cat=o.cat[site];if(!cat&&!o.busy){setTimeout(()=>osLoad(),0)}
+function osBody(){const o=OS(),site=o.site,cat=o.cat[site];if(!cat&&!o.busy&&Date.now()-(o['_t_'+site]||0)>30000){o['_t_'+site]=Date.now();setTimeout(()=>osLoad(),0)}
  const P=o.pick[site]||{},api=osApi('search');
  let h='<div class="row" style="gap:6px;margin:0 0 10px">'+OSS.map(x=>'<button class="tb'+(site===x[0]?' on':'')+'" onclick="OS().site=\''+x[0]+'\';OS().res=null;OS().msg=\'\';OS().err=\'\';rsDraw()">'+x[1]+'</button>').join('')+'</div>'
  +'<div class="cb"><div class="row" style="margin:0;gap:10px;align-items:center"><input id="os_q" style="flex:1;min-width:220px;font-size:16px;padding:12px 14px" placeholder="Search '+esc(OSN(site))+', for example: best CRM for small business" value="'+esc(o.q)+'" oninput="OS().q=this.value" onkeydown="if(event.key===\'Enter\'){event.preventDefault();osGo()}"><button class="p" onclick="osGo()"'+(o.busy||!api?' disabled':'')+'>Search</button></div>'
@@ -4199,7 +4199,7 @@ async function gwPush(ids){const q=FQ(),b=gwBrand();if(!b)return;if(rwOn()&&b.rw
   const isPost=d.kind==='post';
   const{data:t,error}=await insTask({brand_id:b.id,label:'',sub:(d.sub||'').replace(/^\/?r\//i,''),thread:isPost?'':norm(d.thread_url)},isPost?'post':'comment');if(error){alert(error.message);break}
   const pcs=isPost?[{kind:'post',ptitle:d.title||'',body:d.body||'',sort:0}].concat(gwComs(d).filter(c=>String(c).trim()).map((c,i)=>({kind:'comment',body:String(c).trim(),sort:i+1}))):[{kind:'comment',body:d.body||'',sort:0}];
-  const{error:e2}=await sb.from('pieces').insert(pcs.map(p=>Object.assign({task_id:t.id,brand_id:b.id,links:(d.links||[]),att:(p.sort===0?(d.att||[]):[])},p)));if(e2){alert(e2.message);break}
+  const{error:e2}=await sb.from('pieces').insert(pcs.map(p=>Object.assign({task_id:t.id,brand_id:b.id,links:(d.links||[]),att:(p.sort===0?(d.att||[]):[])},p)));if(e2){await sb.from('tasks').delete().eq('id',t.id);alert(e2.message);break}
   d.status='pushed';d.task_id=t.id;d.pushed_at=gwNowS();if(!await gwSave(d.id,'Pushed into the brand\'s tasks',true))break;n++}
  await load();q.msg=n+' draft'+(n==1?'':'s')+' pushed into "'+b.name+'".'+(dupe.length?' '+dupe.length+' were already pushed before, so they were skipped.':'')+' Open the brand to assign them to a team member and go live.';fqDraw()}
 function gwOpenBrand(){const b=gwBrand();if(!b)return;ST.tab='brands';ST.bid=b.id;ST.panel='assign';draw()}
@@ -5037,4 +5037,4 @@ async function bootClient(tok){
   let m='';try{m=localStorage.getItem('rm_sbmin')||''}catch(e){}setMin(!!m);new MutationObserver(fix).observe(nv,{childList:true});fix()};
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go()})();
 </script>
-<script src="viko-agent.js?v=2"></script><script src="pwa.js?v=1"></script><script src="ui.js?v=1"></script></body></html>
+<script src="viko-agent.js?v=2"></script><script src="pwa.js?v=1"></script><script src="ui.js?v=1"></script><script src="fixes.js?v=1"></script></body></html>
