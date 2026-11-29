@@ -98,6 +98,25 @@ async function sb(path, { method = 'GET', body, headers = {}, raw } = {}) {
   if (!r.ok) throw new Error('db ' + r.status + ' ' + t.slice(0, 200));
   try { return t ? JSON.parse(t) : null; } catch { return t; }
 }
+/* What the report saw on Reddit's public page is written back to the link in the app, so the app and the report agree.
+   (Reddit shows a removed comment as normal to its own author, so the website's checker can keep "live" when it has no
+   proof; the report looks as a logged-out visitor.) "shown as [" counts as proof for the checker, so it is not undone. */
+const proofDone = new Set();
+async function prove(url, s, why) {
+  try {
+    if (!url || (s === 'live' && LOCAL)) return; // on your own logged-in browser, your own removed comments look live
+    const m = String(url).match(/\/comment\/([a-z0-9]{4,16})|\/comments\/[a-z0-9]+\/[^/]+\/([a-z0-9]{4,16})\/?$|\/comments\/([a-z0-9]+)\/?(?:[^/]*\/?)?$/i);
+    const id = m && (m[1] || m[2] || m[3]); if (!id || proofDone.has(id + s)) return; proofDone.add(id + s);
+    const rows = await sb('/rest/v1/pieces?select=id,url,status,hist&url=ilike.*' + encodeURIComponent(id) + '*&limit=5');
+    for (const r of rows || []) {
+      if (!new RegExp('/' + id + '(/|$|\\?)', 'i').test(r.url)) continue;
+      if (r.status === s) continue;
+      const t = Date.now(), msg = s === 'removed' ? 'report check: shown as [removed] to visitors on Reddit (' + String(why || '').slice(0, 120) + ')' : 'report check: seen live on Reddit by a logged-out visitor';
+      await sb('/rest/v1/pieces?id=eq.' + r.id, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: { status: s, last_check: new Date(t).toISOString(), hist: [...(Array.isArray(r.hist) ? r.hist : []), { t, s, m: msg }].slice(-400) } });
+      log('app updated:', id, '->', s);
+    }
+  } catch (e) { log('could not update the app for', String(url).slice(-40), String(e.message).slice(0, 100)); }
+}
 /* The proxy can also be kept in the website's locked settings (app_secret: proxy_url, rotate_url). Those win over the
    GitHub secrets, so a new proxy works at once without touching GitHub. */
 const PROXY_ENV = PROXY;
@@ -731,8 +750,8 @@ async function runJob(job) {
       try { const st = await sb('/rest/v1/report_jobs?id=eq.' + job.id + '&select=status'); if (st && st[0] && st[0].status !== 'running') { stopAs = st[0].status; break; } } catch { /* keep going if the check itself fails */ }
       const pair = { post: raw.post || '', comment: raw.comment || '', sub: raw.sub || '' };
       const want = raw.want === 'any' || raw.want === 'gone' ? raw.want : 'live', isPost = raw.kind === 'post';
-      const gone = (what, extra) => { items.push({ gone: true, what, post: raw.post || pair.post, comment: isPost ? '' : (raw.comment || pair.comment), sub: pair.sub || subOf(pair.comment || pair.post), date: raw.date || '', ...(extra || {}) }); bump(n); log(n + '/' + pairs.length, 'listed as deleted (' + what + ')'); };
-      const skip = (why, retry = false) => { skipped.push({ post: pair.post, comment: pair.comment, reason: why, ...(retry ? { retry: true } : {}) }); log(n + '/' + pairs.length, 'skipped:', why); bump(n); };
+      const gone = (what, extra) => { prove(what === 'post' ? (raw.post || pair.post) : (raw.comment || pair.comment || raw.post || pair.post), 'removed', 'listed as deleted (' + what + ')'); items.push({ gone: true, what, post: raw.post || pair.post, comment: isPost ? '' : (raw.comment || pair.comment), sub: pair.sub || subOf(pair.comment || pair.post), date: raw.date || '', ...(extra || {}) }); bump(n); log(n + '/' + pairs.length, 'listed as deleted (' + what + ')'); };
+      const skip = (why, retry = false) => { if (/^(Comment|Post) is no longer live/.test(why)) prove(/^Post/.test(why) && isPost ? pair.post : (pair.comment || pair.post), 'removed', why); skipped.push({ post: pair.post, comment: pair.comment, reason: why, ...(retry ? { retry: true } : {}) }); log(n + '/' + pairs.length, 'skipped:', why); bump(n); };
       try {
         if (isPost) { // a post the brand published on its own (no comment)
           if (!pair.post) { skip('No post link'); continue; }
@@ -792,7 +811,7 @@ async function runJob(job) {
         if (lp.unknown && !shot.postText.trim()) { skip('Could not read the post on the page (it may still be loading)', true); continue; }
         if (kws.length && !shot.hits.comment) noHit++;
         items.push({ post: shownPost, comment: pair.comment, typed: !!shot.typed, sub: pair.sub || lc.sub || subOf(pair.comment), hits: shot.hits, postImg: shot.post.toString('base64'), comImg: shot.com.toString('base64'), date: raw.date || '', created: shot.created || 0 });
-        bump(n); log(n + '/' + pairs.length, 'captured (highlights: post ' + shot.hits.post + ', comment ' + shot.hits.comment + ')');
+        if (!shot.typed) prove(pair.comment, 'live'); bump(n); log(n + '/' + pairs.length, 'captured (highlights: post ' + shot.hits.post + ', comment ' + shot.hits.comment + ')');
       } catch (e) {
         if (e.net) { skip('Network or proxy problem: ' + e.message, true); }
         else if (e.slow) { skip('Reddit asked us to slow down. Try this one again later.', true); await sleep(20000); }
