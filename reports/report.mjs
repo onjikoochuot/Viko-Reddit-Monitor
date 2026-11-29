@@ -197,6 +197,8 @@ async function rotate() {
   lastRotate = Date.now();
   try { const r = await fetch(ROTATE); log('rotated proxy IP, answer', r.status); } catch (e) { log('rotate failed:', e.message); return false; }
   await sleep(+process.env.ROTATE_WAIT_MS || 25000);
+  // the phone behind the proxy takes a while to come back after a new IP: wait until it answers again (up to 90 s more)
+  for (let i = 0; i < 9; i++) { try { const r = await curl('https://api.ipify.org', { json: false }); if (r.status === 200 && /\d/.test(r.body)) { log('proxy back with IP', r.body.trim()); break; } } catch {} await sleep(10000); }
   return true;
 }
 
@@ -355,7 +357,7 @@ async function shoot(page, pair, words, layout, tag) {
   const L = LAYOUTS[layout], cid = commentId(pair.comment);
   const url = toBase(pair.comment, L.base()) + (layout === 'classic' ? '?context=0' : '');
   const go = async () => { await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 }); };
-  try { await go(); } catch (e) { log('page was slow, trying once more'); await go(); }
+  try { await go(); } catch (e) { const sx = /SOCKS|PROXY|TUNNEL/i.test(String(e.message)); log(sx ? 'the proxy dropped the connection, waiting 20 s and trying once more' : 'page was slow, trying once more'); if (sx) await sleep(20000); await go(); }
   await page.waitForTimeout(1500);
   if (layout === 'classic') { // 18+ gate on old Reddit
     await page.locator('button[value="yes"], input[value="yes"]').first().click({ timeout: 1500 }).catch(() => {});

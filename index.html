@@ -891,8 +891,23 @@ html[data-theme=dark] .botm.me{background:#ff6a33;color:#1a0d07}
 html[data-theme=dark] #botfab .thmtip{background:#f4f7f6;color:#0e2a2e}
 @media (max-width:600px){#botp{width:100vw}#botfab{right:14px;bottom:14px}}
 @media (prefers-reduced-motion:reduce){#botp{transition:none}}
+
+#bell{position:relative;width:42px;height:42px;padding:0;display:none;align-items:center;justify-content:center;border-radius:12px;flex:none}
+#bell svg{width:22px;height:22px}
+#bell_n{position:absolute;top:-5px;right:-5px;min-width:20px;height:20px;padding:0 5px;border-radius:10px;font-size:12px;line-height:20px;display:none;background:#C23B4E;color:#fff}
+#bell_n.new,#bell_n.old{display:block}
+#bell_n.old{background:#8a6d1f}
+#bell .thmtip{position:absolute;top:calc(100% + 8px);right:0;white-space:nowrap;background:#0b1214;color:#fff;font-size:12.5px;font-weight:600;padding:6px 10px;border-radius:8px;opacity:0;pointer-events:none;transition:opacity .12s;z-index:200}
+#bell:hover .thmtip,#bell:focus-visible .thmtip{opacity:1}
+#bellp{position:fixed;right:16px;width:420px;max-width:calc(100vw - 32px);max-height:70vh;overflow:auto;z-index:960;background:var(--surface,#fff);border:1px solid var(--ln,#D9E1E0);border-radius:16px;box-shadow:0 20px 50px -20px rgba(0,0,0,.4);padding:14px 16px;display:none}
+#bellp.on{display:block}
+.bellrow{border-left:4px solid #C23B4E;padding:8px 10px;margin:8px 0;border-radius:8px;background:rgba(194,59,78,.06)}
+.bellrow.warn{border-left-color:#B8860B;background:rgba(184,134,11,.07)}
+html[data-theme=dark] #bellp{background:#141f22;border-color:#2a3a3d}
+html[data-theme=dark] #bell .thmtip{background:#f4f7f6;color:#0e2a2e}
+html[data-theme=dark] .bellrow{background:rgba(255,100,125,.1)}
 </style></head><body>
-<header><span class="logo" role="link" tabindex="0" title="Home" onclick="goHome()" onkeydown="if(event.key==='Enter')goHome()">Reddit Monitor</span><span id="who" class="s"></span><span style="flex:1"></span><button id="so" style="display:none" onclick="signOut()">Sign out</button><button id="cpw" onclick="pwChange()">Change password</button><button id="thm" type="button" onclick="thmToggle()" aria-label="Switch to dark mode"><span id="thm_i"></span><span class="thmtip" id="thm_t">Switch to dark mode</span></button></header>
+<header><span class="logo" role="link" tabindex="0" title="Home" onclick="goHome()" onkeydown="if(event.key==='Enter')goHome()">Reddit Monitor</span><span id="who" class="s"></span><span style="flex:1"></span><button id="so" style="display:none" onclick="signOut()">Sign out</button><button id="cpw" onclick="pwChange()">Change password</button><button id="bell" type="button" onclick="bellOpen()" aria-label="Problems"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><b id="bell_n"></b><span class="thmtip" id="bell_t">No problems</span></button><button id="thm" type="button" onclick="thmToggle()" aria-label="Switch to dark mode"><span id="thm_i"></span><span class="thmtip" id="thm_t">Switch to dark mode</span></button></header>
 <nav id="nv"></nav><main id="app"></main>
 <script>
 
@@ -2261,6 +2276,31 @@ async function botAsk(q){q=String(q||'').trim();if(!q)return;botMount();botOpen(
 function botJobs(jobs){(jobs||[]).forEach(j=>{const prev=BOT.jobs[j.id];BOT.jobs[j.id]=j.status;if(prev===undefined||prev===j.status)return;
  if(j.status==='done')botSay('**Report ready: '+(j.title||j.brand_name||'report')+'**\n'+(j.included||0)+' of '+(j.total||0)+' included'+((j.skipped||[]).length?', '+(j.skipped||[]).length+' not included':'')+'. Open Make reports to download the PDF.');
  else if(j.status==='failed')botSay('**Report not made: '+(j.title||j.brand_name||'report')+'**\n'+String(j.note||'').slice(0,240)+((j.skipped||[]).length?'\nMain reason: '+String((j.skipped[0]||{}).reason||'').slice(0,160):''))})}
+
+/* ===== notification bell ===== */
+const BELLS={rows:[],seen:{},open:false,first:true,showFixed:false,t:0};
+function bellSeenKey(){return 'rm_bell_'+((me&&me.id)||'x')}
+async function bellLoad(){if(!me||!isStaffU()||ST.tok)return;const b=$('bell');if(b)b.style.display='inline-flex';
+ const{data,error}=await sb.from('rm_alerts').select('*').order('updated_at',{ascending:false}).limit(40);if(error){BELLS.off=true;bellPaint();return}BELLS.off=false;
+ let seen={};try{seen=JSON.parse(localStorage.getItem(bellSeenKey())||'{}')}catch(e){}
+ const open=(data||[]).filter(a=>!a.resolved_at);
+ open.forEach(a=>{const k=a.key+'@'+a.created_at;if(!seen[k]&&!BELLS.first){botSay('**Problem: '+a.title+'**\n'+(a.detail||''));toast('Problem: '+a.title)}if(BELLS.first&&!seen[k]&&a.level==='problem'&&!BELLS.told){BELLS.told=true;botSay('**'+open.length+' problem'+(open.length==1?'':'s')+' to look at.** Press the bell at the top to see '+(open.length==1?'it':'them')+'.')}});
+ BELLS.rows=data||[];BELLS.first=false;bellPaint();if(BELLS.open)bellDraw()}
+function bellUnseen(){let seen={};try{seen=JSON.parse(localStorage.getItem(bellSeenKey())||'{}')}catch(e){}return BELLS.rows.filter(a=>!a.resolved_at&&!seen[a.key+'@'+a.created_at]).length}
+function bellPaint(){const n=BELLS.rows.filter(a=>!a.resolved_at).length,u=bellUnseen(),e=$('bell_n'),t=$('bell_t'),b=$('bell');if(!b)return;
+ if(e){e.textContent=n?String(n):'';e.className=n?(u?'new':'old'):''}if(t)t.textContent=BELLS.off?'Problems (needs the database update)':n?n+' problem'+(n==1?'':'s')+' to look at':'No problems';b.setAttribute('aria-label',t?t.textContent:'Problems')}
+function bellOpen(){BELLS.open=!BELLS.open;let d=$('bellp');if(!d){d=document.createElement('div');d.id='bellp';document.body.appendChild(d);document.addEventListener('click',ev=>{if(BELLS.open&&!ev.target.closest('#bellp')&&!ev.target.closest('#bell')){BELLS.open=false;$('bellp').classList.remove('on')}})}
+ d.classList.toggle('on',BELLS.open);if(BELLS.open){const h=document.querySelector('header');d.style.top=((h?h.getBoundingClientRect().bottom:60)+6)+'px';let seen={};try{seen=JSON.parse(localStorage.getItem(bellSeenKey())||'{}')}catch(e){}BELLS.rows.forEach(a=>{if(!a.resolved_at)seen[a.key+'@'+a.created_at]=1});try{localStorage.setItem(bellSeenKey(),JSON.stringify(seen))}catch(e){}bellDraw();bellPaint();bellLoad()}}
+const bellAgo=t=>{const m=Math.round((Date.now()-new Date(t).getTime())/60000);return m<1?'just now':m<60?m+' min ago':m<1440?Math.round(m/60)+' h ago':Math.round(m/1440)+' days ago'};
+function bellDraw(){const d=$('bellp');if(!d)return;const open=BELLS.rows.filter(a=>!a.resolved_at),fixed=BELLS.rows.filter(a=>a.resolved_at).slice(0,10);
+ d.innerHTML='<div class="row" style="align-items:center;margin:0 0 8px"><b style="font-size:17px">Problems</b><span style="flex:1"></span><button class="sm" onclick="bellLoad()">Check now</button></div>'
+ +(BELLS.off?'<p class="s">The bell needs a small database update. Ask Claude to install it.</p>':'')
+ +(open.length?open.map(a=>'<div class="bellrow '+(a.level==='warning'?'warn':'')+'"><div><b>'+esc(a.title)+'</b>'+(a.count>1?' <span class="chip">'+a.count+' times</span>':'')+'</div><div class="s">'+esc(a.detail||'')+'</div><div class="row" style="align-items:center;margin-top:6px"><span class="s">'+bellAgo(a.updated_at)+'</span><span style="flex:1"></span><button class="sm" onclick="bellAsk(\''+esc(a.key)+'\')">Ask Viko</button><button class="sm" onclick="bellFix(\''+esc(a.key)+'\')">Mark as fixed</button></div></div>').join(''):(!BELLS.off?'<p class="s">No problems right now. The site checks every 15 minutes: reports, the proxy, live checks, the AnyAPI wallet and the background timers.</p>':''))
+ +(fixed.length?'<details style="margin-top:8px"><summary class="s">Fixed recently ('+fixed.length+')</summary>'+fixed.map(a=>'<div class="s" style="margin:6px 0"><b>'+esc(a.title)+'</b>, fixed '+bellAgo(a.resolved_at)+(a.resolved_by?' ('+esc(a.resolved_by)+')':'')+'</div>').join('')+'</details>':'')}
+async function bellFix(k){const{error}=await sb.from('rm_alerts').update({resolved_at:new Date().toISOString(),resolved_by:(me&&me.name)||'you'}).eq('key',k);if(error)return alert(error.message);await bellLoad()}
+function bellAsk(k){const a=BELLS.rows.find(x=>x.key===k);if(!a)return;BELLS.open=false;const d=$('bellp');if(d)d.classList.remove('on');botAsk('What should I do about this problem: '+a.title+'. '+(a.detail||''))}
+async function bellRaise(key,title,detail){try{await sb.rpc('rm_alert',{p_key:key,p_level:'problem',p_title:title,p_detail:String(detail||'').slice(0,1400)});setTimeout(bellLoad,500)}catch(e){}}
+setInterval(()=>{if(document.visibilityState==='visible')bellLoad()},120000);
 async function updTasks(ids,patch){if(needV6())return false;for(let i=0;i<ids.length;i+=100){const{error}=await sb.from('tasks').update(patch).in('id',ids.slice(i,i+100));if(error){alert(error.message);return false}}return true}
 async function setBrandDue(on){if(needV6())return;const v=on?$('bdue').value:'';if(on&&!v)return alert('Pick a date first.');const{error}=await sb.from('brands').update({due_on:v||null}).eq('id',ST.bid);if(error)return alert(error.message);await reload();toast(v?'Brand deadline saved':'Brand deadline cleared')}
 async function setRange(){const b=ST.bid,k=$('dk').value,a=+$('d1').value,z=+$('d2').value||a,d=$('dd').value;if(!a||!d)return alert('Fill in the first number and the deadline.');
@@ -3752,7 +3792,7 @@ async function apiCall(body,acc){if(ST.tok&&body&&!body.tok)body=Object.assign({
  let d=r.data;
  if(r.error){const c=r.error.context;let j=null;if(c&&typeof c.json==='function'){try{j=await c.json()}catch(x){}}
   if(j&&j.message)d=j;else{const nf=c&&c.status===404,x=new Error(nf?'The Reddit API is not set up yet (the reddit-api function is missing in Supabase).':'Could not reach the Reddit API function.');x.code=nf?'no_function':'net';x.apiFatal=1;throw x}}
- if(!d||d.ok===false){const x=new Error((d&&d.message)||'The Reddit API did not answer.');x.code=(d&&d.code)||'';x.apiFatal=API_FATAL.includes(x.code);throw x}
+ if(!d||d.ok===false){const x=new Error((d&&d.message)||'The Reddit API did not answer.');x.code=(d&&d.code)||'';x.apiFatal=API_FATAL.includes(x.code);if(['no_credit','bad_key','no_key'].includes(x.code))bellRaise('anyapi',x.code==='no_credit'?'The AnyAPI wallet is empty':'AnyAPI did not accept the key',x.message+' Searches, checks, typed-up copies and the AI stop until this is fixed.');throw x}
  if(acc){acc.reqs=(acc.reqs||0)+1;acc.cost=(acc.cost||0)+(+d.cost||0)}return d}
 const apiOff=e=>{API().on=false;API().msg=String((e&&e.message)||e||'').slice(0,160)};
 async function apiPing(){const a=API();if(a.on!==null||a.pinging)return;a.pinging=true;
@@ -4822,7 +4862,7 @@ async function pMsgSend(){const t=String(PT.mdraft||'').trim();if(!t&&!(PT.mfl||
 const admView=()=>!tabOk()?(ST.tab='overview',admView()):ST.asUser?memberPreview():ST.tab==='overview'?overviewView():ST.tab==='team'?teamView():ST.tab==='earn'?earnView():ST.tab==='reports'?reportsView():ST.tab==='trash'?trashView():ST.tab==='find'?findView():ST.tab==='rsearch'?rsView():ST.tab==='messages'?msgView():ST.tab==='set'?settingsView():ST.tab==='clients'?clientsView():ST.bid?brandPage():brandsView();
 function draw(soft){
  if(ST.hold)return;
- try{botMount()}catch(e){}
+ try{botMount();if(!BELLS.t&&me&&isStaffU()&&!ST.tok){BELLS.t=1;bellLoad()}}catch(e){}
  if(!me&&!ST.tok)return;
  if(ST.tok){if(!soft||!ed())$('app').innerHTML=workView();return}
  const adm=isStaffU();
