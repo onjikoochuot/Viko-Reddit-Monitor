@@ -40,7 +40,7 @@ for (const size of [{ name: 'desktop', width: 1366, height: 860 }, { name: 'phon
       expect(html).toContain('Comment 1 of 2 under this post')
       const noScroll = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)
       expect(noScroll, 'no sideways scrolling').toBe(true)
-      await page.screenshot({ path: `test-results/grouped-${size.name}-${theme}.png`, fullPage: false })
+      await page.locator('.task').first().screenshot({ path: `test-results/grouped-${size.name}-${theme}.png` })
       expect(errors, errors.join('\n')).toEqual([])
     })
   }
