@@ -1178,9 +1178,10 @@ const MJ='https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.m
 const lsc=u=>new Promise((res,rej)=>{if(document.querySelector('script[src="'+u+'"]'))return res();const s=document.createElement('script');s.src=u;s.onload=res;s.onerror=()=>rej(new Error('Could not load the file reader. Check your internet connection.'));document.head.appendChild(s)});
 function fsave(name,data,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),500)}
 const stamp=()=>new Date().toISOString().slice(0,10);
+let EXP_ONLY=null; // a set of task ids: only these are downloaded (ticked drafts)
 function exportData(bid,scope){
  const out=[],m=numbered(bid);
- ST.tasks.filter(t=>t.brand_id===bid).forEach(t=>{
+ ST.tasks.filter(t=>t.brand_id===bid&&(!EXP_ONLY||EXP_ONLY.has(t.id))).forEach(t=>{
   const all=ST.pieces.filter(p=>p.task_id===t.id);let ps=all;if(scope==='todo')ps=all.filter(p=>p.status==='todo');if(!ps.length)return;
   const post=all.find(p=>p.kind==='post'),x=m[t.id],r=t.sub?'r/'+t.sub:'the subreddit';
   out.push({n:out.length+1,tn:tnum(t,m),cat:catName(x.k),label:t.label||'',sub:t.sub||'',items:ps.map(p=>{
@@ -1944,7 +1945,7 @@ async function bsTrash(ids){if(needV6())return;const list=ids?ST.brands.filter(b
  if(one?v.trim().toLowerCase()!==names[0].trim().toLowerCase():v.trim().toUpperCase()!=='MOVE '+list.length)return alert('That did not match, so nothing was changed.');
  const idl=list.map(b=>b.id);for(let i=0;i<idl.length;i+=100){const{error}=await sb.from('brands').update({trashed_at:nowIso()}).in('id',idl.slice(i,i+100));if(error)return alert(error.message)}
  ST.bsel={};await reload();toast(list.length+' brand'+(list.length==1?'':'s')+' moved to Trash')}
-function bsDl(fmt){const list=bsSel();if(!list.length)return alert('Tick at least one brand first.');
+function bsDl(fmt,lst){const list=lst||bsSel();if(!list.length)return alert('Tick at least one brand first.');
  const per=list.map(b=>({b,d:exportData(b.id,'todo')})).filter(x=>x.d.length);if(!per.length)return alert('The ticked brands have no draft tasks waiting to be published.');
  const nm=(per.length===1?per[0].b.name.replace(/\W+/g,'-'):per.length+'-brands')+'-draft-tasks-'+stamp();
  if(fmt==='xlsx'){const rows=[['Brand'].concat(HEAD2)];per.forEach(x=>toRows(x.d).slice(1).forEach(r=>rows.push([x.b.name].concat(r))));
@@ -2139,11 +2140,13 @@ function draftIds(b){const m=numbered(b.id);return ST.tasks.filter(t=>t.brand_id
 function selT(k,id,on){if(on)SEL[k].add(id);else SEL[k].delete(id);const c=document.querySelector('input.tsel_in[value="'+id+'"]');document.querySelectorAll('input[data-k="'+k+'"][value="'+id+'"]').forEach(x=>{x.checked=on;const t=x.closest('.task');if(t)t.classList.toggle('tseld',on)});selPaint(k)}
 function selLive(k){const ok=new Set(SELIDS[k]);return [...SEL[k]].filter(id=>ok.has(id))}
 function selAll(k){const all=SELIDS[k],on=selLive(k).length<all.length;SEL[k].clear();if(on)all.forEach(id=>SEL[k].add(id));document.querySelectorAll('input[data-k="'+k+'"]').forEach(x=>{x.checked=on;const t=x.closest('.task');if(t)t.classList.toggle('tseld',on)});selPaint(k)}
-function selPaint(k){const n=selLive(k).length,all=SELIDS[k].length,b=document.getElementById('selbar_'+k);if(!b)return;b.querySelector('.selall').textContent=n&&n===all?'Untick all':'Select all ('+all+')';b.querySelector('.seln').textContent=n?n+' selected':'Tick drafts to delete several at once, or Select all';b.querySelectorAll('.selact').forEach(x=>{x.disabled=!n;const l=x.getAttribute('data-l');x.textContent=l+(n?' ('+n+')':'')});b.classList.toggle('on',!!n)}
-function selBar(k,ids){SELIDS[k]=ids;if(!ids.length||!can('work_delete'))return '';const n=selLive(k).length;
- const acts=k==='drafts'?[['Delete selected drafts','dng',"selDo('drafts','del')"]]:k==='arc'?[['Restore selected','',"selDo('arc','restore')"],['Move selected to Trash','dng',"selDo('arc','trash')"]]:[['Restore selected','',"selDo('trash','restore')"],['Delete selected forever','dng',"selDo('trash','purge')"]];
- const tip=k==='drafts'?'Tick drafts to delete several at once, or Select all':'Tick tasks to act on several at once, or Select all';
+function selPaint(k){const n=selLive(k).length,all=SELIDS[k].length,b=document.getElementById('selbar_'+k);if(!b)return;b.querySelector('.selall').textContent=n&&n===all?'Untick all':'Select all ('+all+')';b.querySelector('.seln').textContent=n?n+' selected':(k==='drafts'?'Tick drafts to download or delete several at once, or Select all':'Tick tasks to act on several at once, or Select all');b.querySelectorAll('.selact').forEach(x=>{x.disabled=!n;const l=x.getAttribute('data-l');x.textContent=l+(n?' ('+n+')':'')});b.classList.toggle('on',!!n)}
+function selBar(k,ids){SELIDS[k]=ids;const dl=k==='drafts'&&can('work_download');if(!ids.length||!(can('work_delete')||dl))return '';const n=selLive(k).length;
+ const acts=k==='drafts'?[].concat(dl?[['Download Excel','p',"selDl('xlsx')"],['Text','',"selDl('txt')"],['CSV','',"selDl('csv')"]]:[],can('work_delete')?[['Delete selected drafts','dng',"selDo('drafts','del')"]]:[]):k==='arc'?[['Restore selected','',"selDo('arc','restore')"],['Move selected to Trash','dng',"selDo('arc','trash')"]]:[['Restore selected','',"selDo('trash','restore')"],['Delete selected forever','dng',"selDo('trash','purge')"]];
+ const tip=k==='drafts'?'Tick drafts to download or delete several at once, or Select all':'Tick tasks to act on several at once, or Select all';
  return '<div class="selbar'+(n?' on':'')+'" id="selbar_'+k+'"><button class="sm selall" onclick="selAll(\''+k+'\')">'+(n&&n===ids.length?'Untick all':'Select all ('+ids.length+')')+'</button><span class="seln s">'+(n?n+' selected':tip)+'</span><span style="flex:1"></span>'+acts.map(a=>'<button class="sm selact '+a[1]+'" data-l="'+a[0]+'"'+(n?'':' disabled')+' onclick="'+a[2]+'">'+a[0]+(n?' ('+n+')':'')+'</button>').join('')+'</div>'}
+function selDl(fmt){const ids=selLive('drafts');if(!ids.length)return alert('Tick at least one draft first.');const b=ST.brands.find(x=>x.id===ST.bid);if(!b)return;
+ EXP_ONLY=new Set(ids);try{bsDl(fmt,[b])}finally{EXP_ONLY=null}toast('Downloaded '+ids.length+' draft task'+(ids.length==1?'':'s'))}
 async function selDo(k,what){const ids=selLive(k);if(!ids.length)return;if(needV6())return;const N=ids.length,pl=N===1?'':'s';
  if(k==='drafts'){const mixed=ids.filter(id=>(ST.pby[id]||[]).some(p=>p.url)),only=ids.filter(id=>!mixed.includes(id));
   if(!confirm('Delete '+N+' draft'+pl+'?\n\n'+(only.length?only.length+' go'+(only.length===1?'es':'')+' to Trash (you can restore them for '+trashDays()+' days).':'')+(mixed.length?'\n'+mixed.length+' already ha'+(mixed.length===1?'s':'ve')+' published items: only the unpublished drafts are removed, the published items stay.':'')))return;
