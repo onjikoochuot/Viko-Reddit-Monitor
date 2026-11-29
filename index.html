@@ -906,6 +906,23 @@ html[data-theme=dark] #botfab .thmtip{background:#f4f7f6;color:#0e2a2e}
 html[data-theme=dark] #bellp{background:#141f22;border-color:#2a3a3d}
 html[data-theme=dark] #bell .thmtip{background:#f4f7f6;color:#0e2a2e}
 html[data-theme=dark] .bellrow{background:rgba(255,100,125,.1)}
+
+#botp.wide{width:min(860px,100vw)}
+.botbtns{display:flex;flex-direction:column;gap:6px}
+.botin{align-items:stretch}
+.botin textarea{min-height:56px;font-size:15px}
+.botatt{padding:6px 12px;font-size:13px}
+.botm{white-space:normal;word-wrap:break-word}
+@media (max-width:700px){
+ #botp{top:0!important;height:100dvh;width:100vw;z-index:2000;border-left:0}
+ #botp .botwide{display:none}
+ .bothead{padding:12px}
+ #bot_list{padding:12px}
+ .botm{max-width:94%;font-size:15px}
+ .botin textarea{font-size:16px}
+ body.botopen{overflow:hidden}
+ body.botopen #botfab{display:none}
+}
 </style></head><body>
 <header><span class="logo" role="link" tabindex="0" title="Home" onclick="goHome()" onkeydown="if(event.key==='Enter')goHome()">Reddit Monitor</span><span id="who" class="s"></span><span style="flex:1"></span><button id="so" style="display:none" onclick="signOut()">Sign out</button><button id="cpw" onclick="pwChange()">Change password</button><button id="bell" type="button" onclick="bellOpen()" aria-label="Problems"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><b id="bell_n"></b><span class="thmtip" id="bell_t">No problems</span></button><button id="thm" type="button" onclick="thmToggle()" aria-label="Switch to dark mode"><span id="thm_i"></span><span class="thmtip" id="thm_t">Switch to dark mode</span></button></header>
 <nav id="nv"></nav><main id="app"></main>
@@ -1181,7 +1198,8 @@ const dlHtml=b=>'<div class="cb"><div class="row" style="margin:0"><b>Download t
 
 /* ===== smart task import: reads any layout and learns from corrections ===== */
 const LR={rows:null};
-async function lrLoad(){if(LR.rows)return LR.rows;let rows=null;try{const{data,error}=await sb.from('learned_rules').select('kind,key,rule,uses');if(!error&&Array.isArray(data))rows=data}catch(e){}
+function lrLoad(){if(LR.rows)return Promise.resolve(LR.rows);return LR.p||(LR.p=lrLoad0().finally(()=>{LR.p=null}))}
+async function lrLoad0(){let rows=null;try{const{data,error}=await sb.from('learned_rules').select('kind,key,rule,uses');if(!error&&Array.isArray(data))rows=data.map(r=>({...r}))}catch(e){}
  let loc=[];try{loc=JSON.parse(localStorage.getItem('rm_learned')||'[]')}catch(e){}
  if(!rows){rows=loc;LR.local=true}else loc.forEach(r=>{if(!rows.some(x=>x.kind===r.kind&&x.key===r.key))rows.push(r)});LR.rows=rows;return rows}
 const lrGet=(kind,key)=>(LR.rows||[]).find(r=>r.kind===kind&&r.key===key);
@@ -2215,19 +2233,21 @@ function wdaPanel(){if(!WDA.on||!isAdminU())return '';
  return '<div class="cb" id="wda"><div class="row" style="margin:0"><b>Upload work done (all brands)</b><span style="flex:1"></span><button onclick="wdaOpen()">Close</button></div><p class="s">Upload what your team or posting tool sent back today, in any layout: Excel, CSV, Word, PDF or text, as many files as you like, or paste it below. I find each published Reddit link, work out which brand and exact task it belongs to (same post, same wording, brand names in the file, and what I learned before), fill the link in and check whether it is live. Anything I am unsure of is shown for you to pick.</p><label class="wdadrop" ondragover="event.preventDefault();this.classList.add(\'over\')" ondragleave="this.classList.remove(\'over\')" ondrop="event.preventDefault();this.classList.remove(\'over\');wdaFiles({files:event.dataTransfer.files,set value(v){}})"><b>Drop files here</b><span>or click to choose. As many as you like at once: Excel, CSV, Word, PDF, text, JSON or web pages. Long files are fine.</span><input type="file" multiple accept=".xlsx,.xls,.csv,.ods,.docx,.pdf,.txt,.md,.json,.html,.htm,.rtf,.log" hidden onchange="wdaFiles(this)"></label><textarea id="wda_paste" rows="8" style="width:100%;margin-top:10px" placeholder="Or paste messages, WhatsApp chats, reports or lists of links here (any length)"></textarea><div class="row" style="margin-top:6px"><button onclick="wdaPaste()">Read pasted text</button></div><div id="wda_box">'+wdaBody()+'</div></div>'}
 
 /* ===== Viko assistant: type or talk; answers from your data; a summary after each job ===== */
-const BOT={open:false,msgs:[],speak:false,busy:false,jobs:{},rec:null};
+const BOT={open:false,msgs:[],speak:false,busy:false,jobs:{},rec:null,att:[],wide:false,engine:''};
 function botKey(){return 'rm_bot_'+((me&&me.id)||'x')}
 function botLoad(){if(BOT.loaded)return;BOT.loaded=true;try{const o=JSON.parse(localStorage.getItem(botKey())||'{}');BOT.msgs=Array.isArray(o.msgs)?o.msgs:[];BOT.speak=!!o.speak}catch(e){}}
 function botSave(){try{localStorage.setItem(botKey(),JSON.stringify({msgs:BOT.msgs.slice(-60),speak:BOT.speak}))}catch(e){}}
 function botMount(){if(!me||!isStaffU()||ST.tok)return;botLoad();if(!$('botfab')){const b=document.createElement('button');b.id='botfab';b.type='button';b.setAttribute('aria-label','Ask Viko');b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M8.5 11h.01M12 11h.01M15.5 11h.01"/></svg><span class="thmtip">Ask Viko</span><i id="botdot"></i>';b.onclick=()=>botOpen(!BOT.open);document.body.appendChild(b)}
  if(!$('botp')){const d=document.createElement('aside');d.id='botp';d.setAttribute('aria-label','Viko assistant');document.body.appendChild(d);botDraw()}}
-function botOpen(on){BOT.open=on;const d=$('botp');if(d){const h=document.querySelector('header');d.style.top=Math.max(0,h?h.getBoundingClientRect().bottom:0)+'px';d.classList.toggle('on',on)}const dot=$('botdot');if(on&&dot)dot.className='';if(on)setTimeout(()=>{const i=$('bot_in');if(i)i.focus();const L=$('bot_list');if(L)L.scrollTop=L.scrollHeight},50)}
+function botWide(){BOT.wide=!BOT.wide;const d=$('botp');if(d)d.classList.toggle('wide',BOT.wide);botDraw()}
+function botOpen(on){BOT.open=on;document.body.classList.toggle('botopen',on&&innerWidth<700);const d=$('botp');if(d){const h=document.querySelector('header');d.style.top=Math.max(0,h?h.getBoundingClientRect().bottom:0)+'px';d.classList.toggle('on',on)}const dot=$('botdot');if(on&&dot)dot.className='';if(on)setTimeout(()=>{const i=$('bot_in');if(i)i.focus();const L=$('bot_list');if(L)L.scrollTop=L.scrollHeight},50)}
 function botFmt(t){return esc(t).replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/\n/g,'<br>')}
 function botDraw(){const d=$('botp');if(!d)return;
- d.innerHTML='<div class="bothead"><b>Viko assistant</b><span style="flex:1"></span><label class="botsp"><input type="checkbox" '+(BOT.speak?'checked':'')+' onchange="BOT.speak=this.checked;botSave();if(!this.checked)try{speechSynthesis.cancel()}catch(e){}"> Read answers aloud</label><button class="sm" onclick="botOpen(false)" aria-label="Close">Close</button></div>'
+ d.innerHTML='<div class="bothead"><b>Viko assistant</b><span style="flex:1"></span><label class="botsp"><input type="checkbox" '+(BOT.speak?'checked':'')+' onchange="BOT.speak=this.checked;botSave();if(!this.checked)try{speechSynthesis.cancel()}catch(e){}"> Read aloud</label><button class="sm botwide" onclick="botWide()">'+(BOT.wide?'Smaller':'Full screen')+'</button><button class="sm" onclick="botOpen(false)" aria-label="Close">Close</button></div>'
  +'<div id="bot_list">'+(BOT.msgs.length?'':'<div class="botm bot">Hi! Ask me anything about the work, for example <b>what was done today?</b>, <b>how is Swap Discovery doing?</b> or <b>what is left to publish?</b> You can also press the microphone and talk. After uploads, imports and reports I post a short summary here.</div>')+BOT.msgs.map(m=>'<div class="botm '+m.r+'">'+botFmt(m.t)+'<small>'+new Date(m.ts).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+'</small></div>').join('')+(BOT.busy?'<div class="botm bot">Thinking...</div>':'')+'</div>'
- +'<div class="botin"><textarea id="bot_in" rows="2" placeholder="Type a question, or press the microphone" onkeydown="if(event.key===\'Enter\'&&!event.shiftKey){event.preventDefault();botSend()}"></textarea><button class="sm" id="bot_mic" onclick="botMic()" aria-label="Talk">'+(BOT.rec?'Stop':'Talk')+'</button><button class="sm p" onclick="botSend()">Send</button></div>'
- +'<div class="botfoot"><button class="sm" onclick="botAsk(\'what was done today\')">Today</button><button class="sm" onclick="botAsk(\'what is left to publish\')">Left to publish</button><button class="sm" onclick="botAsk(\'what was deleted this week\')">Deleted this week</button><button class="sm" onclick="if(confirm(\'Clear this conversation?\')){BOT.msgs=[];botSave();botDraw()}">Clear</button></div>';
+ +(BOT.att.length?'<div class="botatt">Reading with your next question: '+BOT.att.map(a=>'<span class="chip">'+esc(a.name)+'</span>').join(' ')+' <button class="sm" onclick="BOT.att=[];botDraw()">Remove</button></div>':'')
+ +'<div class="botin"><textarea id="bot_in" rows="2" placeholder="Ask anything, or say: remember that..." oninput="this.style.height=\'auto\';this.style.height=Math.min(this.scrollHeight,180)+\'px\'" onkeydown="if(event.key===\'Enter\'&&!event.shiftKey){event.preventDefault();botSend()}"></textarea><div class="botbtns"><label class="btn sm">Add file<input type="file" multiple hidden accept=".xlsx,.xls,.csv,.ods,.docx,.pdf,.txt,.md,.json,.html,.htm" onchange="botFiles(this)"></label><button class="sm" id="bot_mic" onclick="botMic()" aria-label="Talk">'+(BOT.rec?'Stop':'Talk')+'</button><button class="sm p" onclick="botSend()">Send</button></div></div>'
+ +'<div class="botfoot">'+(BOT.engine?'<span class="s" style="width:100%">Thinking with '+esc(BOT.engine)+'</span>':'')+'<button class="sm" onclick="botAsk(\'what was done today\')">Today</button><button class="sm" onclick="botMemShow()">What I remember</button><button class="sm" onclick="botAsk(\'what is left to publish\')">Left to publish</button><button class="sm" onclick="botAsk(\'what was deleted this week\')">Deleted this week</button><button class="sm" onclick="if(confirm(\'Clear this conversation?\')){BOT.msgs=[];botSave();botDraw()}">Clear</button></div>';
  const L=$('bot_list');if(L)L.scrollTop=L.scrollHeight}
 function botSpeak(t){if(!BOT.speak||!window.speechSynthesis)return;try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(String(t).replace(/\*\*/g,'').slice(0,900));u.rate=1.02;speechSynthesis.speak(u)}catch(e){}}
 function botSay(t,o){o=o||{};botMount();BOT.msgs.push({r:'bot',t:String(t),ts:Date.now()});botSave();botDraw();botSpeak(t);if(o.open)botOpen(true);else if(!BOT.open){const dot=$('botdot');if(dot)dot.className='on'}}
@@ -2239,6 +2259,35 @@ function botMic(){const SR=window.SpeechRecognition||window.webkitSpeechRecognit
  r.onresult=e=>{const t=[...e.results].map(x=>x[0].transcript).join(' ');const i=$('bot_in');if(i)i.value=t;if(e.results[e.results.length-1].isFinal){try{r.stop()}catch(_){}}};
  r.onerror=e=>{BOT.rec=null;botDraw();if(e.error==='not-allowed')botSay('I could not use the microphone. Allow it for this site in the browser, then try again.');else if(e.error==='network')botSay('Voice typing is blocked in this browser (Brave does this). Press the Windows key + H to use Windows voice typing in the box instead.')};
  r.onend=()=>{BOT.rec=null;botDraw();const i=$('bot_in');if(i&&i.value.trim())botSend()};try{r.start()}catch(e){BOT.rec=null;botDraw()}}
+
+async function botReadFile(f){const n=f.name.toLowerCase(),buf=await f.arrayBuffer();
+ if(/\.(xlsx|xls|csv|ods)$/.test(n)){const wb=XLSX.read(buf,{type:'array'});return wb.SheetNames.map(sn=>'Sheet '+sn+':\n'+XLSX.utils.sheet_to_csv(wb.Sheets[sn])).join('\n\n')}
+ if(/\.docx$/.test(n))return await fqDocxText(buf);if(/\.pdf$/.test(n))return await fqPdfText(buf);
+ let t=new TextDecoder().decode(buf);if(/\.html?$/.test(n)){const d=new DOMParser().parseFromString(t,'text/html');t=d.body?d.body.innerText||d.body.textContent:t}return t}
+async function botFiles(inp){const fs=[...inp.files];try{inp.value=''}catch(e){}if(!fs.length)return;await lrLoad();const got=[];
+ for(const f of fs){try{const t=String(await botReadFile(f)||'').replace(/\n{3,}/g,'\n\n').trim();if(!t){botSay('I could not find any text in '+f.name+'.');continue}
+  BOT.att.push({name:f.name,text:t});await lrSave('botdoc',bNorm(f.name).slice(0,80)||('doc'+Date.now()),{name:f.name,text:t.slice(0,60000),at:Date.now(),words:t.split(/\s+/).length});got.push(f.name+' ('+t.split(/\s+/).length+' words)')}catch(e){botSay('I could not read '+f.name+': '+(e.message||e))}}
+ if(got.length)botSay('I read '+got.join(', ')+' and saved '+(got.length==1?'it':'them')+' so I can use '+(got.length==1?'it':'them')+' later too. Ask me anything about '+(got.length==1?'it':'them')+'.',{open:true});botDraw()}
+function botMem(){return (LR.rows||[]).filter(r=>r.kind==='botmem').sort((a,b)=>(a.rule.at||0)-(b.rule.at||0))}
+function botDocs(){return (LR.rows||[]).filter(r=>r.kind==='botdoc')}
+function botMemShow(){const m=botMem(),d=botDocs();botSay((m.length?'**Things you told me to remember**\n'+m.map((x,i)=>(i+1)+'. '+x.rule.t).join('\n'):'You have not told me to remember anything yet. Say for example: remember that Agentisend posts only in r/SaaS.')+(d.length?'\n\n**Files I have read**\n'+d.map(x=>x.rule.name+' ('+(x.rule.words||'?')+' words)').join('\n'):'')+'\n\nSay "forget" and the number to remove a note.')}
+const botWords=q=>String(q||'').toLowerCase().match(/[a-z0-9]{4,}/g)||[];
+function botPickDocs(q,max){const w=new Set(botWords(q));const sc=botDocs().map(d=>{const t=(d.rule.name+' '+d.rule.text.slice(0,20000)).toLowerCase();let n=0;w.forEach(x=>{if(t.includes(x))n++});return [d,n+(/file|doc|sheet|pdf|upload|read/.test(q)?1:0)]}).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]);
+ let out='',left=max;for(const [d] of sc){if(left<500)break;const piece=d.rule.text.slice(0,left);out+='\n--- File: '+d.rule.name+' ---\n'+piece;left-=piece.length+40}return out}
+function botCtxBig(q){const now=Date.now(),day=dayStart(),wk=now-7*864e5,B=(ST.brands||[]).filter(x=>!x.archived_at),P=(ST.pieces||[]).filter(p=>!p._arc);
+ const L=['Today: '+new Date().toString().slice(0,24)+'. User: '+((me&&me.name)||'')+' ('+((me&&me.role)||'')+'). Page open: '+(ST.tab||'')+(ST.bid&&ST.bmap[ST.bid]?', brand '+ST.bmap[ST.bid].name:'')+'.',
+  'Status words: live = still on Reddit; deleted = removed; being confirmed = checking; draft = written, not yet published.',
+  '','BRANDS (name | client | live | deleted | being confirmed | drafts to publish | published today | published last 7 days):'];
+ B.slice(0,80).forEach(b=>{const ps=P.filter(p=>p.brand_id===b.id),c=k=>ps.filter(p=>p.status===k).length,pub=t=>ps.filter(p=>p.published_at&&new Date(p.published_at).getTime()>=t).length;const cl=(ST.clients||[]).find(x=>x.id===b.client_id);
+  L.push(b.name+' | '+(cl?cl.name:'-')+' | '+c('live')+' | '+c('removed')+' | '+c('checking')+' | '+ps.filter(p=>!p.url&&p.status==='todo').length+' | '+pub(day)+' | '+pub(wk))});
+ const recent=P.filter(p=>p.url&&p.published_at).sort((a,b)=>new Date(b.published_at)-new Date(a.published_at)).slice(0,40);
+ L.push('','LATEST PUBLISHED (date | brand | type | community | status | text):');recent.forEach(p=>{const t=ST.tmap[p.task_id]||{};L.push(String(p.published_at).slice(0,10)+' | '+((ST.bmap[p.brand_id]||{}).name||'')+' | '+p.kind+' | r/'+(t.sub||'?')+' | '+p.status+' | '+String(p.kind==='post'?p.ptitle||p.body:p.body||'').replace(/\s+/g,' ').slice(0,110))});
+ const gone=P.filter(p=>p.status==='removed').map(p=>[p,([...(p.hist||[])].reverse().find(x=>x&&x.s==='removed')||{}).t||0]).sort((a,b)=>b[1]-a[1]).slice(0,20);
+ if(gone.length){L.push('','LATEST DELETED (date | brand | type | community | why):');gone.forEach(([p,t])=>{const tk=ST.tmap[p.task_id]||{};const e=[...(p.hist||[])].reverse().find(x=>x&&x.s==='removed')||{};L.push((t?new Date(t).toISOString().slice(0,10):'?')+' | '+((ST.bmap[p.brand_id]||{}).name||'')+' | '+p.kind+' | r/'+(tk.sub||'?')+' | '+String(e.m||'').slice(0,90))})}
+ const team=(ST.profiles||ST.team||[]).filter(x=>x&&x.name).slice(0,30);if(team.length)L.push('','TEAM: '+team.map(x=>x.name+' ('+(x.role||'')+')').join(', '));
+ const mem=botMem();if(mem.length){L.push('','NOTES THE USER ASKED YOU TO REMEMBER:');mem.forEach(x=>L.push('- '+x.rule.t))}
+ return L.join('\n').slice(0,16000)}
+
 /* answers from your own data (free) */
 const dayStart=(d)=>{const x=new Date(d||Date.now());x.setHours(0,0,0,0);return x.getTime()};
 function botBrandIn(q){const n=bNorm(q);let best=null;(ST.brands||[]).forEach(b=>{const k=bNorm(b.name);if(k.length>=3&&n.includes(k)&&(!best||k.length>bNorm(best.name).length))best=b});if(!best){(LR.rows||[]).filter(r=>r.kind==='brandalias').forEach(r=>{if(r.key.length>=3&&n.includes(r.key)&&ST.bmap[r.rule.b])best=ST.bmap[r.rule.b]})}return best}
@@ -2266,10 +2315,18 @@ function botCtx(q){const b=botBrandIn(q),s=botStats(''),d=botDone(dayStart(),Dat
  if(b){const x=botStats(b.id);parts.push(b.name+': '+x.live+' live, '+x.del+' deleted, '+x.chk+' being confirmed, '+x.todo+' drafts.')}
  const top=(ST.brands||[]).filter(x=>!x.archived_at).map(x=>[x,botStats(x.id)]).sort((a,c)=>(c[1].live+c[1].todo)-(a[1].live+a[1].todo)).slice(0,10);parts.push('Brands: '+top.map(([x,v])=>x.name+' '+v.live+'L/'+v.del+'D/'+v.todo+'T').join('; '));
  return parts.join('\n').slice(0,1050)}
-async function botAsk(q){q=String(q||'').trim();if(!q)return;botMount();botOpen(true);BOT.msgs.push({r:'me',t:q,ts:Date.now()});botSave();
- const a=botLocal(q);if(a){BOT.msgs.push({r:'bot',t:a,ts:Date.now()});botSave();botDraw();botSpeak(a);return}
+async function botAsk(q){q=String(q||'').trim();if(!q)return;botMount();botOpen(true);BOT.msgs.push({r:'me',t:q+(BOT.att.length?' [with '+BOT.att.map(a=>a.name).join(', ')+']':''),ts:Date.now()});botSave();await lrLoad();
+ const rm=q.match(/^\s*(?:please\s+)?(?:remember|note|learn|keep in mind)(?:\s+that)?[\s:,-]+(.{3,})$/i);
+ if(rm){const t=rm[1].trim();await lrSave('botmem','m'+Date.now(),{t,at:Date.now(),by:(me&&me.name)||''});const a='Got it, I will remember: '+t;BOT.msgs.push({r:'bot',t:a,ts:Date.now()});botSave();botDraw();botSpeak(a);return}
+ const fg=q.match(/^\s*forget\s+(?:note\s+)?#?(\d+)\s*$/i);
+ if(fg){const m=botMem()[+fg[1]-1];let a='There is no note number '+fg[1]+'.';if(m){await lrSave('botmem',m.key,{t:'',at:0,gone:1});LR.rows=LR.rows.filter(r=>r!==m);try{await sb.from('learned_rules').delete().eq('kind','botmem').eq('key',m.key)}catch(e){}a='Forgotten: '+m.rule.t}BOT.msgs.push({r:'bot',t:a,ts:Date.now()});botSave();botDraw();return}
+ const a=BOT.att.length?null:botLocal(q);if(a){BOT.msgs.push({r:'bot',t:a,ts:Date.now()});botSave();botDraw();botSpeak(a);return}
  BOT.busy=true;botDraw();let ans='';
- try{const hist=BOT.msgs.slice(-5,-1).map(m=>(m.r==='me'?'Q: ':'A: ')+m.t.replace(/\*\*/g,'').slice(0,120)).join('\n');const d=await apiCall({op:'chat',q:q.slice(0,400),ctx:botCtx(q),hist:hist.slice(0,300)});ans=d&&d.answer?String(d.answer):'I could not get an answer just now. Try again in a moment.'}
+ try{const hist=BOT.msgs.slice(-13,-1).map(m=>({r:m.r==='me'?'user':'assistant',t:m.t.replace(/\*\*/g,'').slice(0,1500)}));
+  const att=BOT.att.map(a=>'--- Attached file: '+a.name+' ---\n'+a.text).join('\n\n').slice(0,40000);
+  const docs=att?'':botPickDocs(q,12000);
+  const d=await apiCall({op:'chat',q:q.slice(0,4000),ctx:botCtx(q),big:botCtxBig(q),docs:(att||docs).slice(0,40000),hist2:hist,hist:hist.slice(-4).map(h=>(h.r==='user'?'Q: ':'A: ')+h.t.slice(0,70)).join('\n').slice(0,300)});
+  ans=d&&d.answer?String(d.answer):'I could not get an answer just now. Try again in a moment.';if(d&&d.engine){BOT.engine=d.engine}BOT.att=[]}
  catch(e){ans='I could not reach the AI just now ('+String(e&&e.message||e).slice(0,120)+'). I can still answer questions about today, this week, deleted links, drafts left and each brand.'}
  BOT.busy=false;BOT.msgs.push({r:'bot',t:ans,ts:Date.now()});botSave();botDraw();botSpeak(ans)}
 /* report finished: tell the assistant */
