@@ -77,6 +77,8 @@ let shape: 'flat' | 'input' | '' = ''
 async function post(sku: string, input: Record<string, unknown>, key: string, route: Record<string, unknown> | null = null) {
   const tries: ('flat' | 'input')[] = shape ? [shape] : ['flat', 'input']
   let last: { status: number; json: any; text: string } = { status: 0, json: null, text: '' }
+  // AnyAPI now wants "source" as a list (["anonymous-giraffe"]); a single word was refused with 400 on every call
+  if (route && route.source != null && !Array.isArray(route.source)) route = { ...route, source: [route.source] }
   for (const t of tries) {
     const r = await fetch(BASE + sku, {
       method: 'POST',
