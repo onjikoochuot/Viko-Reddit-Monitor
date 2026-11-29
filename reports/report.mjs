@@ -20,6 +20,7 @@ for (const f of ['settings.env', '.env']) {
   } catch {}
 }
 import { chromium } from 'playwright';
+import { groupItems, headings, counts } from './group.mjs';
 
 const SB = process.env.SB_URL || 'https://fkrgiaeglingmogcsyik.supabase.co';
 const SERVICE = process.env.SUPABASE_SERVICE_KEY || '';     // secret: GitHub Secret SUPABASE_SERVICE_KEY
@@ -495,6 +496,8 @@ function reportHtml(job, items) {
   let sub = !G.length ? 'Named in ' + pl(named, 'comment') + ' across ' + pl(nSub, 'subreddit') + (inPost ? ', and in ' + pl(inPost, 'post') + '.' : '.')
     : !L.length ? pl(G.length, 'engagement') + ' that ' + (G.length === 1 ? 'was' : 'were') + ' published and later deleted, across ' + pl(nSub, 'subreddit') + '.'
     : L.length + ' live and ' + G.length + ' deleted across ' + pl(nSub, 'subreddit') + '. Named in ' + pl(named2, 'live comment') + '.';
+  items = groupItems(items); // the brand's own post first, then the comments under it
+  const HD = headings(items), CT = counts(items);
   const total = items.length;
   const pages = items.map((it, i) => {
     const where = it.hits ? (it.hits.post > 0 && it.hits.comment > 0 ? 'Post &amp; Comment' : it.hits.post > 0 ? 'Post' : it.hits.comment > 0 ? 'Comment' : '') : '';
@@ -506,11 +509,11 @@ function reportHtml(job, items) {
     const first = i === 0;
     return `<section class="pg${first ? ' p1' : ''}"><div class="topbar"></div>
    ${first ? `<div class="hero"><div class="kick">REDDIT POST REPORT</div><h1>${esc(brand)}</h1><p class="sb">${esc(sub)}</p>
-     ${!G.length ? `<div class="stats"><div><b>${items.length}</b><span>TOTAL POSTS</span></div><div><b>${nSub}</b><span>SUBREDDITS</span></div><div><b>${inCom}</b><span>MENTIONS IN COMMENTS</span></div><div><b>${inPost}</b><span>MENTIONS IN POST BODY</span></div></div>`
+     ${!G.length ? `<div class="stats"><div><b>${CT.nPost} &middot; ${CT.nCom}</b><span>POSTS &middot; COMMENTS</span></div><div><b>${nSub}</b><span>SUBREDDITS</span></div><div><b>${inCom}</b><span>MENTIONS IN COMMENTS</span></div><div><b>${inPost}</b><span>MENTIONS IN POST BODY</span></div></div>`
        : `<div class="stats"><div><b>${items.length}</b><span>TOTAL</span></div><div><b>${L.length}</b><span>LIVE</span></div><div><b>${G.length}</b><span>DELETED</span></div><div><b>${nSub}</b><span>SUBREDDITS</span></div></div>`}</div>`
        : `<div class="run"><span>${esc(brand.toUpperCase())}</span><span>REDDIT POST REPORT</span></div>`}
-   <div class="eh"><div class="num${it.gone ? ' ng' : ''}">${String(i + 1).padStart(2, '0')}</div><div class="et"><h2>POST ${i + 1}</h2><div class="rs">${it.sub ? 'r/' + esc(it.sub) : ''}${pub ? ' &middot; published ' + esc(pub) : ''}</div></div>${it.gone ? '<div class="pill gp"><i></i>Deleted</div>' : where ? `<div class="pill"><i></i>Brand mentioned in: ${where}</div>` : ''}</div>
-   <div class="links"><div class="lb">POST LINK</div><a href="${esc(it.post)}">${esc(it.post)}</a>${it.comment ? `<div class="lb c">COMMENT LINK</div><a href="${esc(it.comment)}">${esc(it.comment)}</a>` : ''}${pubHtml}${!it.gone && it.typed ? '<div class="lb c">NOTE</div><div class="why">A screenshot of this page was not possible, so ' + (it.comment ? 'the post and the comment are' : 'the post is') + ' typed up below from Reddit data (same wording, upvotes and comments). ' + (it.comment ? 'They are' : 'It is') + ' marked as typed-up copies.</div>' : ''}</div>
+   <div class="eh"><div class="num${it.gone ? ' ng' : ''}">${String(i + 1).padStart(2, '0')}</div><div class="et"><h2>${HD[i].h}</h2><div class="rs">${it.sub ? 'r/' + esc(it.sub) : ''}${pub ? ' &middot; published ' + esc(pub) : ''}</div></div>${it.gone ? '<div class="pill gp"><i></i>Deleted</div>' : where ? `<div class="pill"><i></i>Brand mentioned in: ${where}</div>` : ''}</div>
+   <div class="links"><div class="lb">POST LINK</div><a href="${esc(it.post)}">${esc(it.post)}</a>${it.comment ? `<div class="lb c">COMMENT LINK</div><a href="${esc(it.comment)}">${esc(it.comment)}</a>` : ''}${pubHtml}${HD[i].under ? '<div class="lb c">WHERE</div><div class="why">A comment under the brand&#39;s own post (POST ' + HD[i].under + ' above).</div>' : ''}${!it.gone && it.typed ? '<div class="lb c">NOTE</div><div class="why">A screenshot of this page was not possible, so ' + (it.comment ? 'the post and the comment are' : 'the post is') + ' typed up below from Reddit data (same wording, upvotes and comments). ' + (it.comment ? 'They are' : 'It is') + ' marked as typed-up copies.</div>' : ''}</div>
    ${it.gone ? `<div class="gone"><div class="gx">&times;</div><div><div class="gt">${goneTxt}</div><div class="gw">${goneWhy}</div></div></div>`
      : `<div class="shots"><div class="si" style="flex:${(sp.h / sp.w).toFixed(3)} 1 0"><img src="data:image/png;base64,${it.postImg}"></div>${it.comImg ? `<div class="si" style="flex:${(sc.h / sc.w).toFixed(3)} 1 0"><img src="data:image/png;base64,${it.comImg}"></div>` : ''}</div>`}
    <div class="ft"><span>${esc(brand)} &bull; Reddit Post Report</span><span>Page ${i + 1} of ${total}</span></div></section>`;
