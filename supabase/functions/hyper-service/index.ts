@@ -113,7 +113,9 @@ Deno.serve(async () => {
     try {
       const res: any = await look(p.url, p.kind, p);
       const stage = (p.stage ?? 0) + 1;
-      const pub = new Date(p.published_at).getTime();
+      // a link with no (or a broken) publish date used to crash here and was checked again and again
+      const pub0 = p.published_at ? new Date(p.published_at).getTime() : NaN;
+      const pub = Number.isFinite(pub0) ? pub0 : now;
       upd = {
         status: res.s, stage,
         hist: [...(p.hist ?? []), { t: now, s: res.s, ...(res.s === "removed" && res.why ? { m: "api: " + String(res.why).slice(0, 300) } : res.via && res.via !== "api" ? { m: res.via } : {}) }].slice(-400),
