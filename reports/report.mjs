@@ -576,7 +576,10 @@ async function redditListing(path) { // one search page, with patience when Redd
 }
 async function runFind(job) {
   const k = job.keywords || {}, list = (a) => (Array.isArray(a) ? a : []).map((x) => String(x).trim()).filter(Boolean);
-  const topics = list(k.topics).slice(0, 15), exclude = list(k.exclude), subs = list(k.subs).map((x) => x.replace(/^\/?r\//i, '')).filter((x) => /^\w+$/.test(x)), brand = list(k.brand);
+  // the subreddit filter chosen on the website: only these (searched inside them), also these (extra searches), never these
+  const sf = k.sf && Array.isArray(k.sf.subs) && k.sf.subs.length ? { mode: k.sf.mode, subs: k.sf.subs.map((x) => String(x).toLowerCase()).filter((x) => /^\w+$/.test(x)) } : null;
+  const topics = list(k.topics).slice(0, 15), exclude = list(k.exclude), subs = (sf && sf.mode === 'only' ? sf.subs : list(k.subs).map((x) => x.replace(/^\/?r\//i, ''))).filter((x) => /^\w+$/.test(x)), brand = list(k.brand);
+  const sfOk = (sub) => { if (!sf) return true; const s = String(sub || '').toLowerCase(); return sf.mode === 'never' ? !sf.subs.includes(s) : sf.mode === 'only' ? sf.subs.includes(s) : true; };
   const want = Math.max(1, Math.min(200, +job.want || 20));
   const now = Math.floor(Date.now() / 1000);
   const fromTs = Date.parse((job.date_from || '1970-01-01') + 'T00:00:00Z') / 1000, toTs = Date.parse((job.date_to || '2999-01-01') + 'T23:59:59Z') / 1000;
@@ -609,10 +612,21 @@ async function runFind(job) {
     }
     bump(ti + 1);
   }
+  if (sf && sf.mode === 'also') { // also search inside these subreddits
+    const ab = '/r/' + sf.subs.slice(0, 10).join('+') + '/search.json?restrict_sr=1&';
+    for (const t of topics) {
+      if (reqs >= (+process.env.MAX_REQS || 90) + 15) break; reqs++;
+      try { const d = await redditListing(ab + 'q=' + encodeURIComponent(/\s/.test(t) ? '"' + t + '"' : t) + '&sort=relevance&t=' + T + '&type=link&limit=100&raw_json=1'); ok++; for (const c of d.children || []) if (c.kind === 't3' && c.data && !found.has(c.data.id)) found.set(c.data.id, c.data); }
+      catch (e) { failed++; lastErr = String(e.message || e).slice(0, 120); if (e.net) throw e; }
+      await sleep(GAP_MS);
+    }
+  }
   log('collected', found.size, 'posts from', ok, 'searches,', failed, 'problems');
+  let nSf = 0;
   const bad = [], res = [];
   for (const p of found.values()) {
     if (p.created_utc < fromTs || p.created_utc > toTs) continue;
+    if (!sfOk(p.subreddit)) { nSf++; continue; }
     const gone = p.removed_by_category || GONE.includes(String(p.selftext || '').trim()) || p.author === '[deleted]' || p.locked || p.archived || p.over_18 || p.quarantine;
     if (gone) { bad.push(p.id); continue; }
     const sc = scorePost(p, { topics, brand, exclude, subs, now });
@@ -628,7 +642,7 @@ async function runFind(job) {
   }
   const note = top.length ? (top.length < want ? 'Found ' + top.length + ' fitting posts in this period (you asked for ' + want + '). Try wider dates or more keywords for more.' : null) : 'No live posts fitted these keywords in this period. Try wider dates or more keywords.';
   const rules = {}; // community rules are not collected any more (slow, and Reddit blocks them)
-  const doneRow = { status: 'done', retry_local: false, results: top, found: top.length, progress: topics.length, note: (note || '') + (failed ? (note ? ' ' : '') + failed + ' search' + (failed === 1 ? '' : 'es') + ' could not be completed, so some posts may be missing.' : '') || null, finished_at: new Date().toISOString() };
+  const doneRow = { status: 'done', retry_local: false, results: top, found: top.length, progress: topics.length, note: (note || '') + (nSf ? (note ? ' ' : '') + 'The subreddit filter hid ' + nSf + ' post' + (nSf === 1 ? '' : 's') + '.' : '') + (failed ? (note ? ' ' : '') + failed + ' search' + (failed === 1 ? '' : 'es') + ' could not be completed, so some posts may be missing.' : '') || null, finished_at: new Date().toISOString() };
   try { await patchFind(job.id, Object.keys(rules).length ? { ...doneRow, rules } : doneRow); }
   catch (e) { log('saving the community rules failed (is supabase_update_20.sql run?), saving the posts without them:', String(e.message || e).slice(0, 100)); await patchFind(job.id, doneRow); }
   log('find saved:', top.length, 'posts');
