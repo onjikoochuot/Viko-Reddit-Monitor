@@ -334,25 +334,29 @@ function anyTranscript(j: any): string {
 // <truth>  (same as reports/rules.js; a test keeps them equal)
 // Proof of deletion: shown as [removed]/[deleted] to a logged-out visitor or in the API, the whole thread read without
 // it, gone from the account that posted it, or marked by hand. A note from the old report check "(checked on the page)"
-// is NOT proof: that check could look at the wrong comment. A check with no proof never counts either way.
+// is NOT proof: that check could look at the wrong comment. An old entry with no reason written is not proof either
+// (some came from old code that could not open short links). A check with no proof never counts either way.
 const PROOF_GONE = /by hand|not in the API answer|not on u\/|shown as \[|uploaded file says deleted|logged-out view/
 const OLD_PAGE_CHECK = /checked on the page/
-function isProofGone(e: any) { const m = String((e && e.m) || ''); return !OLD_PAGE_CHECK.test(m) && (m === '' || PROOF_GONE.test(m)) }
+function isProofGone(e: any) { const m = String((e && e.m) || ''); return m !== '' && !OLD_PAGE_CHECK.test(m) && PROOF_GONE.test(m) }
 function decisive(e: any) { return !!e && (e.s === 'live' || e.s === 'removed') && !/^no proof/.test(String(e.m || '')) }
 // -> { s: 'live' | 'removed' | 'checking', proven: true/false }. 'checking' = not sure (shown as "Being confirmed"),
-// never as deleted. Live when the last proven answer is live, or the link was added in the last 24 hours.
+// never as deleted. Live when the last proven answer is live (and no newer unproven 'deleted' casts doubt on it), or the
+// link was added in the last 24 hours.
 function truthOf(hist: any, publishedAt: any, now: any) {
   const h: any[] = Array.isArray(hist) ? hist : []
   now = now || Date.now()
+  let doubt = false // a newer 'deleted' without proof makes an older 'live' uncertain: then it is 'checking'
   for (let i = h.length - 1; i >= 0; i--) {
     const e = h[i]
     if (!decisive(e)) continue
-    if (e.s === 'live') return { s: 'live', proven: true }
+    if (e.s === 'live') return doubt ? { s: 'checking', proven: false } : { s: 'live', proven: true }
     if (isProofGone(e)) return { s: 'removed', proven: true }
+    doubt = true
   }
-  if (h.some((e: any) => e && e.s === 'live')) return { s: 'live', proven: false }
+  if (!doubt && h.some((e: any) => e && e.s === 'live')) return { s: 'live', proven: false }
   const pub = publishedAt ? new Date(publishedAt).getTime() : 0
-  if (pub && now - pub < 864e5) return { s: 'live', proven: false }
+  if (!doubt && pub && now - pub < 864e5) return { s: 'live', proven: false }
   return { s: 'checking', proven: false }
 }
 // </truth>

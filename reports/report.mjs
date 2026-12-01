@@ -120,7 +120,7 @@ async function prove(url, s, why, pieceId, score) {
     const sel = '/rest/v1/pieces?select=id,url,status,hist,published_at,score';
     const rows = pieceId && /^[0-9a-f-]{36}$/i.test(pieceId) ? await sb(sel + '&id=eq.' + pieceId) : await sb(sel + '&url=ilike.*' + encodeURIComponent(id) + '*&limit=5');
     for (const r of rows || []) {
-      if ((RULES.commentIdOf(r.url) || RULES.postIdOf(r.url)) !== id) continue;
+      if (!(pieceId && r.id === pieceId) && (RULES.commentIdOf(r.url) || RULES.postIdOf(r.url)) !== id) continue; // a short link saved in the app still matches by its id
       const tr = RULES.truthOfPiece(r), fresh = s === 'live' && score != null && Number.isFinite(+score) && +score !== r.score;
       if (tr.s === s && tr.proven) { if (fresh) await sb('/rest/v1/pieces?id=eq.' + r.id, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: { score: +score } }); continue; } // the upvotes seen now
       const t = Date.now(), msg = s === 'removed' ? 'report check: shown as [removed] to a logged-out visitor (' + String(why || '').replace(/checked on the page/gi, 'seen on the page').slice(0, 140) + ')' : 'report check: seen live on Reddit by a logged-out visitor';
