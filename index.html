@@ -1076,7 +1076,8 @@ const gonePast=p=>{let n=0;const h=p.hist||[];for(let i=h.length-1;i>=0&&h[i].s=
 async function runCheck(p,pre){
  const now=Date.now(),OFF=[1,30,60,480];let u;
  try{const r=pre||await rcheck(p.url,p.kind),stage=(p.stage||0)+1,pub=+new Date(p.published_at);
-  u={status:r.s,stage,hist:(p.hist||[]).concat([{t:now,s:r.s}]).slice(-400),score:r.score==null?p.score:r.score,replies:r.replies==null?p.replies:r.replies,title:r.title||p.title,...(r.resolved?{url:r.resolved}:{}),last_check:new Date(now).toISOString(),next_check:r.s==='removed'?(gonePast(p)>=3?null:new Date(now+DAY).toISOString()):new Date(stage<4?pub+OFF[stage]*6e4:now+DAY).toISOString()}}
+  const nh=(p.hist||[]).concat([{t:now,s:r.s,m:r.s==='removed'?'api: shown as [removed] (browser check)':'browser check'}]).slice(-400),R2=await rrGet();
+  u={status:R2?R2.truthOf(nh,p.published_at,now).s:r.s,stage,hist:nh, /* the shared rule decides the status */score:r.score==null?p.score:r.score,replies:r.replies==null?p.replies:r.replies,title:r.title||p.title,...(r.resolved?{url:r.resolved}:{}),last_check:new Date(now).toISOString(),next_check:r.s==='removed'?(gonePast(p)>=3?null:new Date(now+DAY).toISOString()):new Date(stage<4?pub+OFF[stage]*6e4:now+DAY).toISOString()}}
  catch(e){u={hist:(p.hist||[]).concat([{t:now,s:'error',m:'browser: '+String(e&&e.message||e).slice(0,60)}]).slice(-400),last_check:new Date(now).toISOString(),next_check:new Date(now+6e5).toISOString()}}
  await sb.from('pieces').update(u).eq('id',p.id);
 }
@@ -1966,7 +1967,7 @@ function listHtml(b){
 function openBrand(id){ST.bid=id;ST.panel='';ST.tf='all';ST.q='';ST.lim=30;draw();ensureAtt(id).then(()=>{if(ST.bid===id)draw(true)})}
 function brandCard(b){const ps=ST.pieces.filter(p=>p.brand_id===b.id),n=x=>ps.filter(p=>p.status===x).length,cl=ST.clients.find(c=>c.id===b.client_id),ns=ST.sugg.filter(x=>x.brand_id===b.id&&x.status==='new').length;
  const tk=bsCan()?'<input type="checkbox" class="bsel" title="Tick to work on several brands" style="width:auto;margin:0 10px 0 0;transform:scale(1.25)" '+((ST.bsel||{})[b.id]?'checked ':'')+'onclick="event.stopPropagation();bsTick(\''+b.id+'\',this.checked)">':'';
- return '<div class="card'+((ST.bsel||{})[b.id]?' bsel-on':'')+'" onclick="openBrand(\''+b.id+'\')"><div class="row" style="margin:0;align-items:center">'+tk+'<div style="flex:1;min-width:0"><div class="t">'+esc(b.name)+'</div><div class="s">'+(cl?'Client: '+esc(cl.name)+' &middot; ':'')+n('live')+' live &middot; '+n('checking')+' confirming &middot; '+n('removed')+' deleted &middot; '+n('todo')+' drafts</div><div class="sbar">'+[['live',SC.live],['checking',SC.checking],['removed',SC.removed],['todo',SC.todo]].map(x=>n(x[0])?'<i title="'+x[0]+'" style="flex:'+n(x[0])+';background:'+x[1]+'"></i>':'').join('')+'</div></div>'+(ns?'<span class="chip todo">'+ns+' suggestion(s)</span>':'')+(b.archived_at?'<span class="chip todo">Archived</span>':'<span class="chip '+(b.status==='live'?'live':'todo')+'">'+(b.status==='live'?'Live':'Draft')+'</span>')+(me&&me.role==='admin'?brandBtns(b):'')+G('brand_delete','<button class="sm dng" title="Move this brand to Trash" onclick="event.stopPropagation();bsTrash([\''+b.id+'\'])">Trash</button>')+'</div></div>'}
+ return '<div class="card'+((ST.bsel||{})[b.id]?' bsel-on':'')+'" onclick="openBrand(\''+b.id+'\')"><div class="row" style="margin:0;align-items:center">'+tk+'<div style="flex:1;min-width:0"><div class="t">'+esc(b.name)+'</div><div class="s">'+(cl?'Client: '+esc(cl.name)+' &middot; ':'')+([['live','live'],['checking','being confirmed'],['removed','deleted'],['todo','drafts']].filter(x=>n(x[0])).map(x=>n(x[0])+' '+x[1]).join(' &middot; ')||'Nothing published yet')+'</div><div class="sbar">'+[['live',SC.live],['checking',SC.checking],['removed',SC.removed],['todo',SC.todo]].map(x=>n(x[0])?'<i title="'+x[0]+'" style="flex:'+n(x[0])+';background:'+x[1]+'"></i>':'').join('')+'</div></div>'+(ns?'<span class="chip todo">'+ns+' suggestion(s)</span>':'')+(b.archived_at?'<span class="chip todo">Archived</span>':'<span class="chip '+(b.status==='live'?'live':'todo')+'">'+(b.status==='live'?'Live':'Draft')+'</span>')+(me&&me.role==='admin'?brandBtns(b):'')+G('brand_edit','<button class="sm" title="Pause this brand (nothing is deleted). It moves to Paused; checks stop until you resume it." onclick="event.stopPropagation();pzOpen(\'b\',\''+b.id+'\')">Pause</button>')+G('brand_delete','<button class="sm dng" title="Move this brand to Trash" onclick="event.stopPropagation();bsTrash([\''+b.id+'\'])">Trash</button>')+'</div></div>'}
 function brandsList(){
  const q=ST.bq.trim().toLowerCase(),cn=b=>((ST.clients.find(c=>c.id===b.client_id)||{}).name||'');
  const bs=(ST.bv==='trash'?ST.trashB:ST.brands.filter(b=>ST.bv==='archived'?!!b.archived_at:!b.archived_at)).filter(b=>(ST.bf==='all'||b.status===ST.bf)&&(!q||b.name.toLowerCase().includes(q)||cn(b).toLowerCase().includes(q))).sort((a,b)=>a.name.localeCompare(b.name));
@@ -2055,13 +2056,16 @@ async function pzSave(kind,id){const r=$('pz_r').value,o=String($('pz_o').value|
   let q=await sb.from('clients').update({paused_at:now,paused_reason:why,resume_on:d}).eq('id',id);if(!noErr(q.error))return;
   if(bs.length){q=await sb.from('brands').update({paused_at:now,paused_reason:why,resume_on:null,paused_with_client:true}).in('id',bs.map(b=>b.id));if(!noErr(q.error))return}}
  else{const q=await sb.from('brands').update({paused_at:now,paused_reason:why,resume_on:d,paused_with_client:false}).eq('id',id);if(!noErr(q.error))return;if(ST.bid===id){ST.bid=null;ST.panel=''}}
- pzClose();toast('Paused. It is under Paused in the side menu.');await refresh()}
+ pzClose();let msg='Paused. It is under Paused in the side menu.';
+ if(kind==='b'){const b=ST.allB.find(x=>x.id===id),c=b&&b.client_id&&ST.clients.find(x=>x.id===b.client_id);if(c&&!c.paused_at&&!ST.brands.some(x=>x.client_id===c.id&&x.id!==id))msg='Paused. It was the last active brand of '+c.name+', so the client is paused too.'}
+ toast(msg);await refresh()}
 async function pzResume(kind,id){const off={paused_at:null,paused_reason:null,resume_on:null};
  if(kind==='c'){const c=ST.clients.find(x=>x.id===id),bs=(ST.pausedB||[]).filter(b=>b.client_id===id);
   let q=await sb.from('clients').update(off).eq('id',id);if(!noErr(q.error))return;
   if(bs.length&&confirm('Resume '+c.name+'. Resume all '+bs.length+' of its paused brands too ('+bs.map(b=>b.name).join(', ')+')?\n\nOK = resume them all. Cancel = only the client (its brands stay under Paused).')){q=await sb.from('brands').update({...off,paused_with_client:false}).in('id',bs.map(b=>b.id));if(!noErr(q.error))return}
   else if(bs.length){await sb.from('brands').update({paused_with_client:false}).in('id',bs.map(b=>b.id))}}
- else{const q=await sb.from('brands').update({...off,paused_with_client:false}).eq('id',id);if(!noErr(q.error))return}
+ else{const b=ST.allB.find(x=>x.id===id),c=b&&b.client_id&&ST.clients.find(x=>x.id===b.client_id);const q=await sb.from('brands').update({...off,paused_with_client:false}).eq('id',id);if(!noErr(q.error))return;
+  if(c&&c.paused_at){toast('Resumed. Its client '+c.name+' is active again too.');return refresh()}}
  toast('Resumed: back exactly as it was. Its links are checked again shortly.');await refresh()}
 async function pzDate(kind,id,v){const q=await sb.from(kind==='c'?'clients':'brands').update({resume_on:v||null}).eq('id',id);if(!noErr(q.error))return;toast(v?'The bell will remind you on '+D_(v):'Reminder removed');await refresh()}
 function pzWork(bid){const ps=(ST.allP||[]).filter(p=>p.brand_id===bid),tk={};(ST.allT||[]).forEach(t=>{tk[t.id]=t});const pub=ps.filter(p=>p.url&&p.status!=='todo');
@@ -3371,7 +3375,7 @@ async function start(){
 }
 
 /* ---- Make reports (admin only): screenshots of live posts and comments, built into a PDF by the GitHub worker ---- */
-const RP_PRESETS=[['today','Today'],['week','This week'],['two','Past two weeks'],['month','This month'],['custom','Custom dates']];
+const RP_PRESETS=[['today','Today'],['d7','Past 7 days'],['two','Past 14 days'],['week','This week'],['month','This month'],['all','All time'],['custom','Custom dates']];
 const RQ=()=>ST.rq||(ST.rq={src:'brand',bid:'',preset:'week',from:'',to:'',kw:'',kwDone:false,title:'',titleDone:false,layout:'modern',rows:[],msg:'',jobs:null,jerr:'',timer:0,parsing:false});
 const RQ_LIBS={zip:'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js',pdf:'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js'};
 const rqLib=k=>new Promise((res,rej)=>{if(k==='zip'&&window.JSZip||k==='pdf'&&window.pdfjsLib)return res();const s=document.createElement('script');s.src=RQ_LIBS[k];s.onload=()=>{if(k==='pdf')pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';res()};s.onerror=()=>rej(new Error('Could not load the '+(k==='pdf'?'PDF':'Word')+' reader. Check your internet connection and try again.'));document.head.appendChild(s)});
@@ -3435,7 +3439,7 @@ async function rqFiles(list){const q=RQ();q.parsing=true;q.msg='Reading...';rqDr
  q.parsing=false;q.msg=notes.join(' | ')+(q.rows.length?'':'. No Reddit links were found. Check that the file has the post link and the comment link.');rqDraw()}
 /* The shared report rules (reports/rules.js): the same pairing, Nairobi dates and live/deleted rule as the report worker
    and the checker. Loaded once; until it has loaded, the older built-in rules below are used. */
-let RR=null;const RR_V='31a';
+let RR=null;const RR_V='34a';
 function rrGet(){return RR?Promise.resolve(RR):import('./reports/rules.js?v='+RR_V).then(m=>(RR=m)).catch(e=>{console.warn('report rules not loaded',e);return null})}
 /* The brand's tasks and links, read fresh from the database (not from what this page loaded earlier), so work added or
    imported since the page was opened is included, with its latest status. */
@@ -3446,9 +3450,9 @@ async function rqFresh(bid,force){const q=RQ();if(!bid)return null;if(!force&&q.
  catch(e){q.freshErr=String(e&&e.message||e);return null}}
 function rqRange(){const q=RQ();if(RR)return RR.rangeOf(q.preset||'today',q.from,q.to);const t=todayS();let a=t,z=t;
  if(q.preset==='week'){const d=new Date(t+'T00:00:00');a=ymd(new Date(d.getFullYear(),d.getMonth(),d.getDate()-((d.getDay()+6)%7)))}
- else if(q.preset==='two')a=addD(t,-13);else if(q.preset==='month')a=t.slice(0,8)+'01';else if(q.preset==='custom'){a=q.from||'';z=q.to||t}
+ else if(q.preset==='d7')a=addD(t,-6);else if(q.preset==='two')a=addD(t,-13);else if(q.preset==='all')a='';else if(q.preset==='month')a=t.slice(0,8)+'01';else if(q.preset==='custom'){a=q.from||'';z=q.to||t}
  return[a,z]}
-const rqRangeTxt=()=>{const q=RQ(),r=rqRange();return (RP_PRESETS.find(p=>p[0]===q.preset)||[0,''])[1]+(q.preset==='custom'||q.preset==='today'?'':' ('+D_(r[0])+' to '+D_(r[1])+')').replace(/^ \(/,' (')};
+const rqRangeTxt=()=>{const q=RQ(),r=rqRange();return (RP_PRESETS.find(p=>p[0]===q.preset)||[0,''])[1]+(q.preset==='custom'||q.preset==='today'||q.preset==='all'?'':' ('+D_(r[0])+' to '+D_(r[1])+')').replace(/^ \(/,' (')};
 const RQINC=[['live','Only live'],['all','All (live and deleted)'],['gone','Only deleted']];
 const rqInc=()=>RQ().inc||'live';
 function rqBrandRows(){const q=RQ();if(!q.bid)return[];const[a,z]=rqRange(),inc=rqInc();
@@ -3481,12 +3485,12 @@ function rqPieceIds(bid,a,z){const q=RQ(),src=RR&&q.fresh&&q.fresh.bid===bid?q.f
 function mkRepCount(bid){const[a,z]=rqRange();return rqPieceIds(bid,a,z).length}
 function mkRepHtml(b){if(ST.panel!=='mkrep')return '';const q=RQ();if(q.bid!==b.id)return '';const[a,z]=rqRange(),n=mkRepCount(b.id);
  return '<div class="cb"><div class="row" style="margin:0"><b>Make a report of work done</b><span style="flex:1"></span><button onclick="pn(\'\')">Close</button></div>'
- +'<p class="s" style="margin:6px 0 10px">1) Every post and comment published in these dates (Nairobi time) is read fresh and checked again, so nothing is wrongly shown as deleted or live. 2) The report is made: each post with your comments under it, a real screenshot where Reddit allows it, a typed-up copy where it does not. You can watch it work and download a part-way copy at any time.</p>'
+ +'<p class="s" style="margin:6px 0 10px">The latest work in these dates (Nairobi time) is read, and the report starts at once. It opens every link as a logged-out visitor (the same check everyone uses), so live and deleted are decided right there, with a screenshot of each post and comment. You can watch it work and download a part-way copy at any time.</p>'
  +'<div class="row" style="margin:0;gap:6px;align-items:center"><span class="s" style="font-weight:700;margin-right:4px">Dates</span>'+RP_PRESETS.map(x=>'<button class="tb'+(q.preset===x[0]?' on':'')+'" onclick="RQ().preset=\''+x[0]+'\';draw(true)">'+x[1]+'</button>').join('')
  +(q.preset==='custom'?'<input type="date" value="'+esc(q.from||'')+'" onchange="RQ().from=this.value;draw(true)"><span class="s">to</span><input type="date" value="'+esc(q.to||'')+'" onchange="RQ().to=this.value;draw(true)">':'')+'<span class="s">'+(a?D_(a):'start')+' to '+D_(z)+' &middot; <b>'+n+'</b> item'+(n==1?'':'s')+(q.fresh&&q.fresh.bid===b.id?'':' (loading the latest...)')+'</span></div>'
  +'<div class="row" style="margin:10px 0 0;gap:6px;align-items:center"><span class="s" style="font-weight:700;margin-right:4px">Include</span>'+RQINC.map(x=>'<button class="tb'+(rqInc()===x[0]?' on':'')+'" onclick="RQ().inc=\''+x[0]+'\';draw(true)">'+x[1]+'</button>').join('')+'</div>'
  +'<div class="row" style="margin:10px 0 0;align-items:flex-end"><label style="flex:1;min-width:220px"><span class="s">Report title</span><input style="width:100%" value="'+esc(q.title)+'" oninput="RQ().title=this.value;RQ().titleDone=true"></label><label style="flex:1;min-width:200px"><span class="s">Word to highlight in yellow</span><input style="width:100%" value="'+esc(q.kw)+'" oninput="RQ().kw=this.value;RQ().kwDone=true"></label></div>'
- +'<div class="row" style="margin:12px 0 0;align-items:center"><button class="p" onclick="mkRepGo(\''+b.id+'\')"'+(q.checking||!n?' disabled':'')+'>'+(q.checking?'Working...':'Check the links and make the report')+'</button><button onclick="ST.tab=\'reports\';draw()">Open Make reports</button><span class="s" id="mkrep_msg">'+esc(q.msg||'')+'</span></div></div>'}
+ +'<div class="row" style="margin:12px 0 0;align-items:center"><button class="p" onclick="mkRepGo(\''+b.id+'\')"'+(q.checking||!n?' disabled':'')+'>'+(q.checking?'Starting...':'Make the report')+'</button><button onclick="ST.tab=\'reports\';draw()">Open Make reports</button><span class="s" id="mkrep_msg">'+esc(q.msg||'')+'</span></div></div>'}
 async function mkRepGo(bid){const q=RQ();q.src='brand';q.bid=bid;q.msg='Reading the latest work...';draw(true);await rqFresh(bid,true);q.rows=rqBrandRows();await rqGo();draw(true)}
 async function repPrecheck(bid,a,z,say){await rqFresh(bid,true);const ids=rqPieceIds(bid,a,z);let live=0,del=0,unk=0;
  const before=jcSnap(ids);jcStart('Report step 1 of 2: checking '+ids.length+' link'+(ids.length==1?'':'s'),ids.length);
@@ -3495,7 +3499,8 @@ async function repPrecheck(bid,a,z,say){await rqFresh(bid,true);const ids=rqPiec
   jcStep(Math.min(i+3,ids.length),{live,del,unk},'Checked '+Math.min(i+3,ids.length)+' of '+ids.length+'...')}
  try{await refresh()}catch(e){}await rqFresh(bid,true);
  jcFinish('Links checked. The report is being made now: this card shows its progress.',jcChanges(before));return{n:ids.length,live,del,unk}}
-async function rqPre(q){if(q.src!=='brand'||!q.bid||q.checking)return true;q.checking=true;const keep={};(q.rows||[]).forEach(r=>{keep[r.comment||r.post]=r.on});
+async function rqPre(q){if(q.src!=='brand'||!q.bid||q.checking)return true;q.checking=true;
+ if(!q.precheck){try{const keep={};(q.rows||[]).forEach(r=>{keep[r.comment||r.post]=r.on});await rqFresh(q.bid,true);q.rows=rqBrandRows();q.rows.forEach(x=>{const k=x.comment||x.post;if(k in keep&&!x.locked)x.on=keep[k]});q.checked=''}finally{q.checking=false}return true}const keep={};(q.rows||[]).forEach(r=>{keep[r.comment||r.post]=r.on});
  const say=t=>{q.msg=t;rqDraw();const e=$('mkrep_msg');if(e)e.textContent=t};
  const back=()=>{q.rows=rqBrandRows();q.rows.forEach(x=>{const k=x.comment||x.post;if(k in keep&&!x.locked)x.on=keep[k]})};
  try{const[a,z]=rqRange(),r=await repPrecheck(q.bid,a,z,say);back();q.checked='Checked '+r.n+' link'+(r.n==1?'':'s')+' first: '+r.live+' live, '+r.del+' deleted'+(r.unk?', '+r.unk+' not sure yet (checked again in the report, never called deleted without proof)':'')+'.';say(q.checked+' Step 2 of 2: making the report...');return true}
@@ -3591,7 +3596,7 @@ function rqMain(){const q=RQ(),brandSrc=q.src==='brand';
   +'<div class="cb"><div class="row" style="margin:0;align-items:flex-end"><label style="flex:1;min-width:240px"><span class="s">Report title</span><input id="rq_t" style="width:100%" value="'+esc(q.title)+'" placeholder="Brand Reddit Engagement Report" oninput="RQ().title=this.value;RQ().titleDone=true"></label>'
   +'<label style="flex:1;min-width:200px"><span class="s">Word to highlight in yellow (separate several with commas)</span><input id="rq_k" style="width:100%" value="'+esc(q.kw)+'" placeholder="for example Dripify" oninput="RQ().kw=this.value;RQ().kwDone=true"></label></div></div>'
   +(q.msg?'<div class="hint">'+esc(q.msg)+'</div>':'')
-  +'<div class="cb"><div id="rq_rows">'+rqRowsHtml()+'</div><div class="row" style="margin-top:14px"><button class="p" onclick="rqGo()"'+(q.checking?' disabled':'')+'>'+(q.checking?'Checking the links...':'Check the links and generate the report')+'</button><span class="s">First every link in the dates is checked with the Reddit API (false deleted or false live are fixed), then the report is made in the background (usually 5 to 15 minutes). Screenshots where Reddit allows them, typed-up copies where it does not.</span></div></div>'}
+  +'<div class="cb"><div id="rq_rows">'+rqRowsHtml()+'</div><div class="row" style="margin-top:14px"><button class="p" onclick="rqGo()"'+(q.checking?' disabled':'')+'>'+(q.checking?'Starting...':'Make the report')+'</button><span class="s">It starts within about a minute. Every link is opened as a logged-out visitor, which decides live or deleted for the whole app, and gets a screenshot (a typed-up copy where Reddit will not show it).</span></div></div>'}
 function reportsView(){const q=RQ();if(q.jobs==null&&!q.jerr)setTimeout(rqJobs,30);else rqPoll();
  if(q.src==='brand'&&q.bid&&!q.rows.length)q.rows=rqBrandRows();
  if(q.src==='brand'&&q.bid&&(!q.fresh||q.fresh.bid!==q.bid||Date.now()-q.fresh.at>120000)&&!q.loadingFresh){q.loadingFresh=true;setTimeout(()=>rqReload(true).finally(()=>{q.loadingFresh=false}),30)}else rrGet();

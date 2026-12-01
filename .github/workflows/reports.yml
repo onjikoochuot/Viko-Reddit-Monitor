@@ -30,6 +30,11 @@ jobs:
           AUTH=""
           case "$KEY" in eyJ*) AUTH="header = \"Authorization: Bearer $KEY\"" ;; esac
           ANS=$(printf 'silent\nshow-error\nheader = "apikey: %s"\n%s\nurl = "%s/rest/v1/report_jobs?select=id&or=(status.eq.pending,and(status.eq.running,started_at.lt.%s))&limit=1"\n' "$KEY" "$AUTH" "$SB_URL" "$STALE" | curl -K -) || { echo "Could not reach the database."; exit 1; }
+          if [ "$ANS" = "[]" ]; then # links waiting for a page check ("Being confirmed")?
+            NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+            ANS2=$(printf 'silent\nshow-error\nheader = "apikey: %s"\n%s\nurl = "%s/rest/v1/pieces?select=id&status=eq.checking&url=not.is.null&or=(confirm_at.is.null,confirm_at.lt.%s)&limit=1"\n' "$KEY" "$AUTH" "$SB_URL" "$NOW" | curl -K -) || ANS2="[]"
+            case "$ANS2" in "[{"*) echo "Links are waiting for a page check."; ANS="$ANS2" ;; esac
+          fi
           case "$ANS" in
             "[]") echo "No report waiting."; echo "go=no" >> "$GITHUB_OUTPUT" ;;
             "[{"*) echo "A report is waiting."; echo "go=yes" >> "$GITHUB_OUTPUT" ;;
@@ -41,12 +46,16 @@ jobs:
         with:
           node-version: 20
 
-      - name: Install the browser
+      # GitHub's machines already have Google Chrome: using it saves about a minute at every start.
+      # Only if it is missing is Playwright's own browser downloaded.
+      - name: Get ready
         if: steps.peek.outputs.go == 'yes'
         working-directory: reports
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
         run: |
           npm install --no-audit --no-fund
-          npx playwright install --with-deps chromium
+          if command -v google-chrome >/dev/null 2>&1; then echo "BROWSER_CHANNEL=chrome" >> "$GITHUB_ENV"; google-chrome --version; else PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD= npx playwright install --with-deps chromium; fi
 
       - name: Make the report
         if: steps.peek.outputs.go == 'yes'

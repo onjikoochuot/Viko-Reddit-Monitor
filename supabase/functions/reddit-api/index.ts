@@ -332,21 +332,35 @@ function anyTranscript(j: any): string {
 // When a check finds no proof either way, the last proven answer is kept. Never proven either way: 'checking'
 // (shown as "Being confirmed"), never Deleted, and checked again. Links added in the last 24 hours count as live.
 // <truth>  (same as reports/rules.js; a test keeps them equal)
-// Proof of deletion: shown as [removed]/[deleted] to a logged-out visitor or in the API, the whole thread read without
-// it, gone from the account that posted it, or marked by hand. A note from the old report check "(checked on the page)"
-// is NOT proof: that check could look at the wrong comment. An old entry with no reason written is not proof either
-// (some came from old code that could not open short links). A check with no proof never counts either way.
-const PROOF_GONE = /by hand|not in the API answer|not on u\/|shown as \[|uploaded file says deleted|logged-out view/
+// THE answer, used by the app, the checker, the teammates' "Check" and the reports alike:
+// 1) What a logged-out visitor sees when the link itself is opened (a "page check"), or a person's mark "by hand", decides.
+//    That is what clients see. A different answer from Reddit's data feed only reopens it after a day (the page is then
+//    opened again), so the answer cannot flip back and forth between checks.
+// 2) Without a page check: Reddit's data feed. Proof of deletion: shown as [removed]/[deleted], the whole thread read
+//    without it, or gone from the account that posted it. A note from the old report check "(checked on the page)" and an
+//    old entry with no reason are not proof. A check with no proof never counts either way.
+// Not sure = 'checking' ("Being confirmed", never deleted); those links get a page check within about 30 minutes.
+const PROOF_GONE = /by hand|not in the API answer|not on u\/|shown as \[|uploaded file says deleted|logged-out view|page check/
+const STRONG = /^page check:|^report check: seen live|logged-out view:|by hand/
 const OLD_PAGE_CHECK = /checked on the page/
 function isProofGone(e: any) { const m = String((e && e.m) || ''); return m !== '' && !OLD_PAGE_CHECK.test(m) && PROOF_GONE.test(m) }
 function decisive(e: any) { return !!e && (e.s === 'live' || e.s === 'removed') && !/^no proof/.test(String(e.m || '')) }
-// -> { s: 'live' | 'removed' | 'checking', proven: true/false }. 'checking' = not sure (shown as "Being confirmed"),
-// never as deleted. Live when the last proven answer is live (and no newer unproven 'deleted' casts doubt on it), or the
-// link was added in the last 24 hours.
+function isStrong(e: any) { const m = String((e && e.m) || ''); return decisive(e) && !OLD_PAGE_CHECK.test(m) && STRONG.test(m) }
+// -> { s: 'live' | 'removed' | 'checking', proven: true/false }
 function truthOf(hist: any, publishedAt: any, now: any) {
   const h: any[] = Array.isArray(hist) ? hist : []
   now = now || Date.now()
-  let doubt = false // a newer 'deleted' without proof makes an older 'live' uncertain: then it is 'checking'
+  let newer: any = null
+  for (let i = h.length - 1; i >= 0; i--) { // 1) the newest page check (or mark by hand)
+    const e = h[i]
+    if (!decisive(e)) continue
+    if (isStrong(e)) {
+      if (newer && newer.s !== e.s && now - (Number(e.t) || 0) > 864e5) return { s: 'checking', proven: false }
+      return { s: e.s, proven: true }
+    }
+    if (!newer) newer = e
+  }
+  let doubt = false // 2) a newer 'deleted' without proof makes an older 'live' uncertain: then it is 'checking'
   for (let i = h.length - 1; i >= 0; i--) {
     const e = h[i]
     if (!decisive(e)) continue
@@ -1041,6 +1055,10 @@ Deno.serve(async (req) => {
             last_check: new Date(now).toISOString(),
             next_check: s === 'removed' ? (goneRun(hist) >= 3 ? null : new Date(now + EVERY(p)).toISOString()) : new Date(stage < OFF.length ? pub + OFF[stage] * 60000 : now + EVERY(p)).toISOString(),
           }
+          // the status saved is always THE answer of the shared rule (a page check is not overwritten by this check)
+          const fin = truthOf(upd.hist, p.published_at, now).s
+          if (fin !== s) { upd.status = fin; r = { ...r, via: (fin === 'checking' ? 'not sure: the page view and Reddit\'s data disagree, the page is opened again shortly' : 'the page check stands') } }
+          s = fin
         } else {
           // no proof this time: still a definite answer (the last proven one, see lastProven). Checked again in
           // 1 hour, 6 hours, then once a day; a Deleted one with no proof for 14 days is not checked any more.

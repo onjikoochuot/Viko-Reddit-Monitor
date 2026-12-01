@@ -76,3 +76,16 @@ test('the client page says politely that work is paused, and never shows zero ti
   expect(html).toContain('3</b>mentions'); expect(html).not.toMatch(/<b>0<\/b>/); expect(html).not.toContain('0 pending')
   expect(errors).toEqual([])
 })
+
+test('each brand on the Brands page has a Pause button; Make reports has Past 7 days, Past 14 days and All time', async ({ page }) => {
+  const errors = await open(page)
+  await page.evaluate(async () => { MOCK_DB.brands[0].paused_at = null; await refresh(); ST.tab = 'brands'; ST.bid = null; draw() })
+  await expect(page.locator('.card button:has-text("Pause")').first()).toBeVisible()
+  await page.locator('.card button:has-text("Pause")').first().click()
+  await expect(page.locator('#pzdlg')).toContainText('Pause brand: Acme Tools')
+  await page.evaluate(() => { pzClose(); ST.tab = 'reports'; draw() })
+  for (const t of ['Past 7 days', 'Past 14 days', 'All time']) await expect(page.locator('#rq_main')).toContainText(t)
+  const r = await page.evaluate(async () => { await rrGet(); const q = RQ(); q.preset = 'all'; const a = rqRange(); q.preset = 'd7'; return [a[0], rqRange()[0] < rqRange()[1]] })
+  expect(r).toEqual(['', true])
+  expect(errors).toEqual([])
+})
