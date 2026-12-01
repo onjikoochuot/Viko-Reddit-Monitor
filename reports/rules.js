@@ -194,7 +194,7 @@ export function counts(items) {
 // Which failures are worth another go (network, proxy, Reddit busy or blocking, page not loaded), and which are final.
 export function retryable(reason) {
   const r = String(reason || '')
-  if (/no post link|not a reddit comment link|deleted-only|is live, so|no longer live|was deleted|post could not be worked out/i.test(r)) return false
-  return /network|proxy|socks|tunnel|timeout|timed out|slow down|blocked|could not capture|could not check|could not read|not found on the page|short .*link could not|not sure|429|5\d\d/i.test(r)
+  if (/no post link|not a reddit comment link|deleted-only|is live, so|no longer live|was deleted|not proven deleted|post could not be worked out/i.test(r)) return false
+  return /network|proxy|socks|tunnel|timeout|timed out|slow down|blocked|could not capture|could not check|could not read|not found on the page|short .*link could not|not sure|needs manual check|429|5\d\d/i.test(r)
 }
 export const isProxyError = (msg) => /SOCKS|PROXY|TUNNEL|ERR_CONNECTION|ECONNRESET|ECONNREFUSED|EHOSTUNREACH/i.test(String(msg || ''))
