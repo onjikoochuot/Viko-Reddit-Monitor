@@ -70,24 +70,42 @@ async function lookOld(url: string, kind: string) {
     if (!c) throw new Error("the comment was not in Reddit's answer"); // not proof of anything
     const d = c.data;
     const gone = GONE.includes(d.body) || d.author === "[deleted]";
+    if (gone) return { s: "removed", why: "logged-out view: shown as " + (d.author === "[deleted]" ? "[deleted]" : d.body), score: d.score, title: po.title };
     const replies = d.replies?.data?.children?.filter((x: any) => x.kind === "t1").length ?? 0;
     return { s: gone ? "removed" : "live", score: d.score, replies, title: po.title };
   }
   const gone = !!po.removed_by_category || GONE.includes(po.selftext) || po.author === "[deleted]";
-  return { s: gone ? "removed" : "live", score: po.score, replies: po.num_comments, title: po.title };
+  return { s: gone ? "removed" : "live", score: po.score, replies: po.num_comments, title: po.title, ...(gone ? { why: "logged-out view: shown as [removed] (the post)" } : {}) };
 }
 
-// No proof this time: still a definite answer. A proven deletion stands; otherwise Live if it was ever confirmed live
-// or was posted in the last 24 hours; otherwise Deleted. (The same rule as the reddit-api helper.)
-const PROOF_GONE = /by hand|not in the API answer|not on u\/|shown as \[|uploaded file says deleted/;
-function lastProven(h: any[], publishedAt?: string | null): string {
-  h = Array.isArray(h) ? h : [];
-  const last = [...h].reverse().find((e) => e && (e.s === "live" || e.s === "removed") && !/^no proof/.test(String(e.m || "")));
-  if (last && last.s === "removed" && PROOF_GONE.test(String(last.m || ""))) return "removed";
-  if (h.some((e) => e && e.s === "live")) return "live";
-  const pub = publishedAt ? new Date(publishedAt).getTime() : 0;
-  return pub && Date.now() - pub < 864e5 ? "live" : "removed";
+// No proof this time: the last proven answer is kept; never proven either way -> 'checking' ("Being confirmed"),
+// never Deleted. (The same rule as reddit-api and the reports.)
+// <truth>  (same as reports/rules.js; a test keeps them equal)
+// Proof of deletion: shown as [removed]/[deleted] to a logged-out visitor or in the API, the whole thread read without
+// it, gone from the account that posted it, or marked by hand. A note from the old report check "(checked on the page)"
+// is NOT proof: that check could look at the wrong comment. A check with no proof never counts either way.
+const PROOF_GONE = /by hand|not in the API answer|not on u\/|shown as \[|uploaded file says deleted|logged-out view/
+const OLD_PAGE_CHECK = /checked on the page/
+function isProofGone(e: any) { const m = String((e && e.m) || ''); return !OLD_PAGE_CHECK.test(m) && (m === '' || PROOF_GONE.test(m)) }
+function decisive(e: any) { return !!e && (e.s === 'live' || e.s === 'removed') && !/^no proof/.test(String(e.m || '')) }
+// -> { s: 'live' | 'removed' | 'checking', proven: true/false }. 'checking' = not sure (shown as "Being confirmed"),
+// never as deleted. Live when the last proven answer is live, or the link was added in the last 24 hours.
+function truthOf(hist: any, publishedAt: any, now: any) {
+  const h: any[] = Array.isArray(hist) ? hist : []
+  now = now || Date.now()
+  for (let i = h.length - 1; i >= 0; i--) {
+    const e = h[i]
+    if (!decisive(e)) continue
+    if (e.s === 'live') return { s: 'live', proven: true }
+    if (isProofGone(e)) return { s: 'removed', proven: true }
+  }
+  if (h.some((e: any) => e && e.s === 'live')) return { s: 'live', proven: false }
+  const pub = publishedAt ? new Date(publishedAt).getTime() : 0
+  if (pub && now - pub < 864e5) return { s: 'live', proven: false }
+  return { s: 'checking', proven: false }
 }
+// </truth>
+function lastProven(h: any[], publishedAt?: string | null): string { return truthOf(h, publishedAt, Date.now()).s; }
 const errWait = (p: any) => { let n = 0; const h = p.hist ?? []; for (let i = h.length - 1; i >= 0 && (h[i].s === "error" || h[i].s === "checking" || /^no proof/.test(String(h[i].m || ""))); i--) n++; return [10, 60, 360][n] !== undefined ? [10, 60, 360][n] * 60000 : EVERY(p); };
 // links older than a week are checked every 2 days (to save API credit); newer ones once a day
 const EVERY = (p: any) => (p.published_at && Date.now() - new Date(p.published_at).getTime() > 7 * 864e5 ? 2 * 864e5 : 864e5);
@@ -118,7 +136,7 @@ Deno.serve(async () => {
       const pub = Number.isFinite(pub0) ? pub0 : now;
       upd = {
         status: res.s, stage,
-        hist: [...(p.hist ?? []), { t: now, s: res.s, ...(res.s === "removed" && res.why ? { m: "api: " + String(res.why).slice(0, 300) } : res.via && res.via !== "api" ? { m: res.via } : {}) }].slice(-400),
+        hist: [...(p.hist ?? []), { t: now, s: res.s, ...(res.s === "removed" && res.why ? { m: (/^logged-out view/.test(String(res.why)) ? "" : "api: ") + String(res.why).slice(0, 300) } : res.via && res.via !== "api" ? { m: res.via } : {}) }].slice(-400),
         ...(res.author && !p.author ? { author: res.author } : {}),
         score: res.score ?? p.score, replies: res.replies ?? p.replies, title: res.title ?? p.title,
         ...(res.url ? { url: res.url } : {}),

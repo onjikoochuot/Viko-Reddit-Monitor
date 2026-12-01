@@ -329,21 +329,34 @@ function anyTranscript(j: any): string {
   return Array.isArray(direct) ? direct.map((x: any) => typeof x === 'string' ? x : str(pick(x, ['text']))).join(' ').slice(0, 200000) : ''
 }
 // ---------- live or deleted ----------
-// When a check finds no proof either way, the answer is still always Live or Deleted:
-//  - a proven deletion stands (found as [removed]/[deleted], the whole thread read without it, gone from the
-//    account that posted it, or marked by hand);
-//  - otherwise Live if it was ever confirmed live, or was posted in the last 24 hours (the team just pasted its link);
-//  - otherwise Deleted.
-const PROOF_GONE = /by hand|not in the API answer|not on u\/|shown as \[/
-function lastProven(hist: any[], publishedAt?: string | null): 'live' | 'removed' {
-  const h = Array.isArray(hist) ? hist : []
-  const last = [...h].reverse().find((e) => e && (e.s === 'live' || e.s === 'removed') && !/^no proof/.test(String(e.m || '')))
-  if (last && last.s === 'removed' && PROOF_GONE.test(String(last.m || ''))) return 'removed'
-  if (h.some((e) => e && e.s === 'live')) return 'live'
+// When a check finds no proof either way, the last proven answer is kept. Never proven either way: 'checking'
+// (shown as "Being confirmed"), never Deleted, and checked again. Links added in the last 24 hours count as live.
+// <truth>  (same as reports/rules.js; a test keeps them equal)
+// Proof of deletion: shown as [removed]/[deleted] to a logged-out visitor or in the API, the whole thread read without
+// it, gone from the account that posted it, or marked by hand. A note from the old report check "(checked on the page)"
+// is NOT proof: that check could look at the wrong comment. A check with no proof never counts either way.
+const PROOF_GONE = /by hand|not in the API answer|not on u\/|shown as \[|uploaded file says deleted|logged-out view/
+const OLD_PAGE_CHECK = /checked on the page/
+function isProofGone(e: any) { const m = String((e && e.m) || ''); return !OLD_PAGE_CHECK.test(m) && (m === '' || PROOF_GONE.test(m)) }
+function decisive(e: any) { return !!e && (e.s === 'live' || e.s === 'removed') && !/^no proof/.test(String(e.m || '')) }
+// -> { s: 'live' | 'removed' | 'checking', proven: true/false }. 'checking' = not sure (shown as "Being confirmed"),
+// never as deleted. Live when the last proven answer is live, or the link was added in the last 24 hours.
+function truthOf(hist: any, publishedAt: any, now: any) {
+  const h: any[] = Array.isArray(hist) ? hist : []
+  now = now || Date.now()
+  for (let i = h.length - 1; i >= 0; i--) {
+    const e = h[i]
+    if (!decisive(e)) continue
+    if (e.s === 'live') return { s: 'live', proven: true }
+    if (isProofGone(e)) return { s: 'removed', proven: true }
+  }
+  if (h.some((e: any) => e && e.s === 'live')) return { s: 'live', proven: false }
   const pub = publishedAt ? new Date(publishedAt).getTime() : 0
-  if (pub && Date.now() - pub < 864e5) return 'live'
-  return 'removed'
+  if (pub && now - pub < 864e5) return { s: 'live', proven: false }
+  return { s: 'checking', proven: false }
 }
+// </truth>
+function lastProven(hist: any[], publishedAt?: string | null): string { return truthOf(hist, publishedAt, Date.now()).s }
 const GONE_ = ['[removed]', '[deleted]']
 async function call(sku: string, input: Record<string, unknown>, key: string, acc: { cost: number; log?: string[] }): Promise<any | null> {
   const r = await run(sku, input, key)
@@ -1081,6 +1094,23 @@ Deno.serve(async (req) => {
           } catch { /* optional */ }
         }
         res.target = want ? all.find((c) => c.id === want) || null : null
+        // not in the first pages (Reddit's API often leaves replies out): read the thread deeply, then look on the
+        // profile of the account that posted it, so the report can still type it up instead of leaving it out
+        if (want && !res.target) {
+          try {
+            const acc = { cost: 0 }
+            const d = await readDeep(url, key, acc, Number(post && post.num_comments) || 0, want, '', Date.now() + 60000)
+            if (d.hit) res.target = d.hit
+            else {
+              let author = ''
+              if (b.pid && /^[0-9a-f-]{36}$/i.test(String(b.pid))) { const svc = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!); const q = await svc.from('pieces').select('author').eq('id', String(b.pid)).maybeSingle(); author = String((q.data as any)?.author || '') }
+              const st: any = await commentState(url.replace(/(\/comments\/\w+\/).*/, '$1'), want, '', key, acc, String(b.comment || ''), { author })
+              if (st.found && st.r && st.r.s === 'live' && st.r.snip) res.target = { id: want, body: st.r.snip, author: st.r.author || author, score: st.r.score, created_utc: 0, from: 'profile' }
+              if (st.found && st.r && st.r.s === 'removed') res.gone = true
+            }
+            cost += acc.cost; res.cost = cost
+          } catch (e) { const c = (e as any).code; if (c === 'no_credit' || c === 'bad_key') return out({ ok: false, code: c, message: (e as Error).message }) }
+        }
       }
       if (!all.length) res.shape = shape
       return out(res)

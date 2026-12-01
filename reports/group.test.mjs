@@ -15,7 +15,7 @@ test('a post comes first, then the comments under it, and other comments keep th
   const g = groupItems(items)
   assert.deepEqual(g.map((x) => x.comment ? x.comment.split('/').slice(-2)[0] : 'POST'), ['POST', 'c2', 'c3', 'o1'])
   assert.deepEqual(headings(g).map((h) => h.h), ['POST 1', 'COMMENT 1 OF 2 UNDER POST 1', 'COMMENT 2 OF 2 UNDER POST 1', 'COMMENT 1'])
-  assert.deepEqual(counts(items), { nPost: 1, nCom: 3 })
+  const c = counts(items); assert.deepEqual([c.nPost, c.nCom], [1, 3])
 })
 
 test('only comments: numbered as comments, never called posts', () => {
