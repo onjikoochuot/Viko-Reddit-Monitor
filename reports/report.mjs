@@ -880,8 +880,8 @@ async function runJob(job) {
       try { const t = await typedPostOnly(ctx, pair.post, kws); if (t && t.removed) { prove(pair.post, 'removed', 'shown as [removed] in Reddit\'s data', raw.piece_id, null, 'api'); return want === 'live' ? miss('Post is no longer live (shown as [removed] in Reddit\'s data)') : goneItem('post'); } shot = t; if (t && t.score != null) base.score = t.score; }
       catch (e) { errs.push('typed copy: ' + String(e.message).split('\n')[0].slice(0, 100)); }
       const fin = RULES.decide({ page: page1, api: api !== 'unknown' ? api : shot ? 'live' : 'unknown', saved });
-      if (want === 'gone') return fin === 'removed' ? goneItem('post') : miss(fin === 'live' ? 'The post is live, so it is not in a deleted-only report' : 'Not sure yet whether it was deleted, so it is not called deleted', fin !== 'live');
-      if (!shot) return miss(fin === 'unsure' ? 'Not sure yet whether it is live: Reddit would not show it (' + errs.join('; ').slice(0, 200) + ')' : 'Could not capture the post (' + errs.join('; ').slice(0, 200) + ')', true);
+      if (want === 'gone') return fin === 'removed' ? goneItem('post') : miss(fin === 'live' ? 'The post is live, so it is not in a deleted-only report' : 'Needs manual check: not proven deleted to a logged-out visitor, so it is not called deleted', fin !== 'live');
+      if (!shot) return miss(fin === 'unsure' ? 'Needs manual check: Reddit would not show it to a logged-out visitor (' + errs.join('; ').slice(0, 200) + ')' : 'Needs manual check: could not capture the post (' + errs.join('; ').slice(0, 200) + ')', true);
       if (api === 'live' || shot.typed) prove(pair.post, 'live', '', raw.piece_id, base.score, 'api'); // seen live in Reddit's data (and its upvotes)
       log(tag, 'post typed up');
       return { item: { ...base, post: raw.post || pair.post, typed: true, hits: shot.hits, postImg: shot.post.toString('base64'), comImg: '', created: shot.created || 0 } };
@@ -949,8 +949,8 @@ async function runJob(job) {
       if (typedState === 'removed') prove(pair.comment, 'removed', 'api: shown as [removed] in Reddit\'s data', raw.piece_id, null, 'api');
       return want === 'live' ? miss('Comment is no longer live (deleted or removed on Reddit)') : goneItem('comment');
     }
-    if (want === 'gone') return miss(fin === 'live' ? 'The comment is live, so it is not in a deleted-only report' : 'Not sure yet whether it was deleted, so it is not called deleted', fin !== 'live');
-    if (!shot) return miss((fin === 'unsure' ? 'Not sure yet whether it is live: ' : 'Could not capture the page: ') + errs.join(' || ').slice(0, 300), true);
+    if (want === 'gone') return miss(fin === 'live' ? 'The comment is live, so it is not in a deleted-only report' : 'Needs manual check: not proven deleted to a logged-out visitor, so it is not called deleted', fin !== 'live');
+    if (!shot) return miss('Needs manual check: ' + (fin === 'unsure' ? 'not proven live or deleted to a logged-out visitor. ' : 'could not capture the page. ') + 'Each attempt: ' + errs.join(' || ').slice(0, 300), true);
     if (kws.length && !shot.hits.comment) noHit++;
     if (shot.score != null && base.score == null) base.score = shot.score;
     if (!shot.typed && pageState === 'live') prove(pair.comment, 'live', '', raw.piece_id, base.score, 'page');
@@ -1029,6 +1029,12 @@ async function runJob(job) {
   const parts = [CT.live + ' live' + (CT.deleted ? ', ' + CT.deleted + ' deleted' : '') + ' included'];
   if (stats.typed) parts.push(stats.typed + ' typed up from Reddit data because a screenshot was not possible (marked in the PDF)');
   if (missing.length) parts.push(pl2(missing.length, 'item') + ' not included, see the last page' + (escalate ? '. Your computer will try to add ' + (retryable === 1 ? 'it' : 'them') + ' (Keep_running window)' : ''));
+  // Final check: anything left out that is not proven deleted needs a person (open the link, add a screenshot or mark it).
+  const needCheck = (skipped || []).filter((s) => /^Needs manual check/i.test(String(s.reason || '')));
+  if (needCheck.length) {
+    parts.push('Needs your check (' + needCheck.length + ')');
+    alertSet('report_check_' + String(job.id).slice(0, 8), 'Report needs your check (' + needCheck.length + ')', 'Report "' + (job.title || '') + '": ' + pl2(needCheck.length, 'item') + ' could not be proven live or deleted to a logged-out visitor (Reddit currently hides many comments from logged-out visitors). Open each link and check it; the PDF can still be downloaded.', 'warning');
+  }
   if (kws.length && noHit) parts.push(pl2(noHit, 'comment') + ' did not show the highlight word');
   if (fatal) parts.push('the report stopped early (' + String(fatal.message || fatal).slice(0, 100) + '), so this is everything done before that');
   await patchJob(job.id, { status: 'done', retry_local: escalate, file_path: saved.objPath, partial_path: null, stage: 'done', detail: null, stats, included: items.length, skipped, progress: total, finished_at: new Date().toISOString(), note: parts.join('. ') + '.' });

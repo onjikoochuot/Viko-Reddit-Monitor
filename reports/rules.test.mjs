@@ -159,7 +159,7 @@ test('counts for the cover: posts, comments, live, deleted, upvotes, communities
 
 /* ---------- retries ---------- */
 test('retry rules: network, proxy, blocks and not-sure are retried; deleted and bad links are final', () => {
-  for (const r of ['Network or proxy problem: x', 'Could not capture the page. screenshot: page.goto: net::ERR_SOCKS_CONNECTION_FAILED', 'Reddit asked us to slow down', 'Not sure yet whether it is live']) assert.ok(R.retryable(r), r)
-  for (const r of ['Comment is no longer live (removed or deleted)', 'No post link', 'Link is not a Reddit comment link', 'The comment is live, so it is not in a deleted-only report']) assert.ok(!R.retryable(r), r)
+  for (const r of ['Network or proxy problem: x', 'Could not capture the page. screenshot: page.goto: net::ERR_SOCKS_CONNECTION_FAILED', 'Reddit asked us to slow down', 'Not sure yet whether it is live', 'Needs manual check: could not capture the page. Each attempt: screenshot: our comment was not found on the page']) assert.ok(R.retryable(r), r)
+  for (const r of ['Comment is no longer live (removed or deleted)', 'No post link', 'Link is not a Reddit comment link', 'The comment is live, so it is not in a deleted-only report', 'Needs manual check: not proven deleted to a logged-out visitor, so it is not called deleted']) assert.ok(!R.retryable(r), r)
   assert.ok(R.isProxyError('net::ERR_SOCKS_CONNECTION_FAILED')); assert.ok(!R.isProxyError('Timeout 45000ms exceeded'))
 })
