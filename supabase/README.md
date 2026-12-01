@@ -1,7 +1,7 @@
 # Server code (copy of what runs in Supabase project fkrgiaeglingmogcsyik)
 
-- functions/reddit-api   – Reddit reading (deployed v22)
-- functions/hyper-service – link checker + alert bell (v14, deploy with --no-verify-jwt)
+- functions/reddit-api   – Reddit reading, link checks, typed-up copies for reports (deployed v25)
+- functions/hyper-service – link checker + alert bell (v17, deploy with --no-verify-jwt). Its live/deleted rule is a copy of reports/rules.js (between the <truth> markers); the report tests check they are equal.
 - functions/other-api    – Google search, AI file reader, Viko assistant chat (v6, --no-verify-jwt)
 - functions/team-admin   – team management
 - sql/                   – the setup script and the numbered updates, in the order they were applied (history; the live database is the truth)
