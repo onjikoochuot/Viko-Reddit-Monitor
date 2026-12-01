@@ -52,3 +52,8 @@ end $$;
 revoke all on function report_heal() from public, anon, authenticated;
 do $$ begin perform cron.unschedule('report-heal'); exception when others then null; end $$;
 select cron.schedule('report-heal', '*/5 * * * *', 'select report_heal()');
+
+-- 3 ------------------------------------------------------------------------------------------------
+-- The client page paired a comment with its task's post even when the comment sits under a different thread.
+-- Now a comment's post is the one in its own link (the task's post only when it is the same thread, or for a short link).
+-- (Applied as migration reports_31b_client_brand_own_post; see the live database for the full function.)

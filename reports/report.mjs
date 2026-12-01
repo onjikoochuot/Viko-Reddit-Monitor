@@ -92,10 +92,17 @@ if (!SERVICE && !process.argv.includes('--login')) { console.error('SUPABASE_SER
 
 /* ---------------- Supabase (REST, with the service key) ---------------- */
 async function sb(path, { method = 'GET', body, headers = {}, raw } = {}) {
-  const r = await fetch(SB + path, {
-    method, body: raw ? body : body ? JSON.stringify(body) : undefined,
-    headers: { apikey: SERVICE, ...(SERVICE.startsWith('eyJ') ? { Authorization: 'Bearer ' + SERVICE } : {}), ...(raw ? {} : { 'Content-Type': 'application/json' }), ...headers },
-  });
+  let r;
+  for (let a = 0; ; a++) { // a short network blip is tried again (3 times), instead of losing the update
+    try {
+      r = await fetch(SB + path, {
+        method, body: raw ? body : body ? JSON.stringify(body) : undefined,
+        headers: { apikey: SERVICE, ...(SERVICE.startsWith('eyJ') ? { Authorization: 'Bearer ' + SERVICE } : {}), ...(raw ? {} : { 'Content-Type': 'application/json' }), ...headers },
+      });
+      if (r.status >= 500 && a < 3) { await sleep(2000 * (a + 1)); continue; }
+      break;
+    } catch (e) { if (a >= 3) throw e; await sleep(2000 * (a + 1)); }
+  }
   const t = await r.text();
   if (!r.ok) throw new Error('db ' + r.status + ' ' + t.slice(0, 200));
   try { return t ? JSON.parse(t) : null; } catch { return t; }
@@ -106,17 +113,18 @@ async function sb(path, { method = 'GET', body, headers = {}, raw } = {}) {
 const proofDone = new Set();
 // Only called with real proof: the exact comment/post seen with its words by a logged-out visitor (live), or shown as
 // [removed]/[deleted] to a logged-out visitor or in the API (removed). "Not sure" is never written back.
-async function prove(url, s, why, pieceId) {
+async function prove(url, s, why, pieceId, score) {
   try {
     if (!url || (s === 'live' && LOCAL)) return; // on your own logged-in browser, your own removed comments look live
     const id = RULES.commentIdOf(url) || RULES.postIdOf(url); if (!id || proofDone.has(id + s)) return; proofDone.add(id + s);
-    const sel = '/rest/v1/pieces?select=id,url,status,hist,published_at';
+    const sel = '/rest/v1/pieces?select=id,url,status,hist,published_at,score';
     const rows = pieceId && /^[0-9a-f-]{36}$/i.test(pieceId) ? await sb(sel + '&id=eq.' + pieceId) : await sb(sel + '&url=ilike.*' + encodeURIComponent(id) + '*&limit=5');
     for (const r of rows || []) {
       if ((RULES.commentIdOf(r.url) || RULES.postIdOf(r.url)) !== id) continue;
-      const tr = RULES.truthOfPiece(r); if (tr.s === s && tr.proven) continue;
+      const tr = RULES.truthOfPiece(r), fresh = s === 'live' && score != null && Number.isFinite(+score) && +score !== r.score;
+      if (tr.s === s && tr.proven) { if (fresh) await sb('/rest/v1/pieces?id=eq.' + r.id, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: { score: +score } }); continue; } // the upvotes seen now
       const t = Date.now(), msg = s === 'removed' ? 'report check: shown as [removed] to a logged-out visitor (' + String(why || '').replace(/checked on the page/gi, 'seen on the page').slice(0, 140) + ')' : 'report check: seen live on Reddit by a logged-out visitor';
-      await sb('/rest/v1/pieces?id=eq.' + r.id, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: { status: s, last_check: new Date(t).toISOString(), hist: [...(Array.isArray(r.hist) ? r.hist : []), { t, s, m: msg }].slice(-400) } });
+      await sb('/rest/v1/pieces?id=eq.' + r.id, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: { status: s, ...(fresh ? { score: +score } : {}), last_check: new Date(t).toISOString(), hist: [...(Array.isArray(r.hist) ? r.hist : []), { t, s, m: msg }].slice(-400) } });
       log('app updated:', id, '->', s);
     }
   } catch (e) { log('could not update the app for', String(url).slice(-40), String(e.message).slice(0, 100)); }
@@ -846,7 +854,7 @@ async function runJob(job) {
       const fin = RULES.decide({ page: page1, api: api !== 'unknown' ? api : shot ? 'live' : 'unknown', saved });
       if (want === 'gone') return fin === 'removed' ? goneItem('post') : miss(fin === 'live' ? 'The post is live, so it is not in a deleted-only report' : 'Not sure yet whether it was deleted, so it is not called deleted', fin !== 'live');
       if (!shot) return miss(fin === 'unsure' ? 'Not sure yet whether it is live: Reddit would not show it (' + errs.join('; ').slice(0, 200) + ')' : 'Could not capture the post (' + errs.join('; ').slice(0, 200) + ')', true);
-      if (page1 === 'live') prove(pair.post, 'live', '', raw.piece_id);
+      if (page1 === 'live' || (shot.typed && RULES.truthOfPiece(fresh.get(raw.piece_id) || {}).s === 'live')) prove(pair.post, 'live', '', raw.piece_id, base.score); // seen live now (and its upvotes)
       log(tag, shot.typed ? 'post typed up' : 'post screenshotted');
       return { item: { ...base, post: raw.post || pair.post, typed: !!shot.typed, hits: shot.hits, postImg: shot.post.toString('base64'), comImg: '', created: shot.created || 0 } };
     }
@@ -903,8 +911,8 @@ async function runJob(job) {
     if (want === 'gone') return miss(fin === 'live' ? 'The comment is live, so it is not in a deleted-only report' : 'Not sure yet whether it was deleted, so it is not called deleted', fin !== 'live');
     if (!shot) return miss((fin === 'unsure' ? 'Not sure yet whether it is live: ' : 'Could not capture the page: ') + errs.join(' || ').slice(0, 300), true);
     if (kws.length && !shot.hits.comment) noHit++;
-    if (!shot.typed && pageState === 'live') prove(pair.comment, 'live', '', raw.piece_id);
     if (shot.score != null && base.score == null) base.score = shot.score;
+    if (!shot.typed && pageState === 'live') prove(pair.comment, 'live', '', raw.piece_id, base.score);
     log(tag, 'captured' + (shot.typed ? ' (typed copy)' : '') + ' (highlights: post ' + shot.hits.post + ', comment ' + shot.hits.comment + ')');
     return { item: { ...base, comment: pair.comment, typed: !!shot.typed, sub: pair.sub || lc.sub || subOf(pair.comment), hits: shot.hits, postImg: shot.post ? shot.post.toString('base64') : '', comImg: shot.com.toString('base64'), created: shot.created || 0 } };
   }
