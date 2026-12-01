@@ -121,9 +121,14 @@ Deno.serve(async () => {
   if (!bq.error && used >= cap) { await bell("checker_cap", "Today's limit of live checks is used up", "The checker did " + used + " checks today (the limit is " + cap + "). It starts again tomorrow. Raise the limit in the checker_budget table if you need more.", "warning"); return new Response(JSON.stringify({ checked: 0, capped: true, used, cap }), { headers: { "Content-Type": "application/json" } }); }
   if (!bq.error) bellOk("checker_cap");
   const room = bq.error ? 50 : Math.min(50, cap - used);
-  const { data } = await sb.from("pieces").select("*")
+  // paused brands (and brands of paused clients) are not checked while paused: saves API credit
+  const pz = await sb.from("brands").select("id").not("paused_at", "is", null);
+  const pausedIds = pz.error ? [] : (pz.data ?? []).map((x: any) => String(x.id));
+  let q = sb.from("pieces").select("*")
     .not("url", "is", null).neq("status", "todo")
-    .lte("next_check", new Date(now).toISOString()).order("next_check", { ascending: true }).limit(room);
+    .lte("next_check", new Date(now).toISOString());
+  if (pausedIds.length) q = q.not("brand_id", "in", "(" + pausedIds.join(",") + ")");
+  const { data } = await q.order("next_check", { ascending: true }).limit(room);
 
   let checked = 0;
   for (const p of data ?? []) {
