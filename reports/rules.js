@@ -24,7 +24,9 @@ export const inRange = (day, from, to) => !!day && !(from && day < from) && !(to
 export function rangeOf(preset, from, to, now = Date.now()) {
   const t = nbToday(now)
   if (preset === 'week') { const wd = (new Date(t + 'T12:00:00Z').getUTCDay() + 6) % 7; return [addDays(t, -wd), t] }
+  if (preset === 'd7') return [addDays(t, -6), t]
   if (preset === 'two') return [addDays(t, -13), t]
+  if (preset === 'all') return ['', t]
   if (preset === 'month') return [t.slice(0, 8) + '01', t]
   if (preset === 'custom') return [from || '', to || t]
   return [t, t]
@@ -47,21 +49,35 @@ export const keyOf = (u) => { const c = commentIdOf(u), p = postIdOf(u); return 
 
 /* ---------------- live / deleted / not sure ---------------- */
 // <truth>  (copied as-is into supabase/functions/reddit-api and hyper-service; keep it plain JavaScript)
-// Proof of deletion: shown as [removed]/[deleted] to a logged-out visitor or in the API, the whole thread read without
-// it, gone from the account that posted it, or marked by hand. A note from the old report check "(checked on the page)"
-// is NOT proof: that check could look at the wrong comment. An old entry with no reason written is not proof either
-// (some came from old code that could not open short links). A check with no proof never counts either way.
-const PROOF_GONE = /by hand|not in the API answer|not on u\/|shown as \[|uploaded file says deleted|logged-out view/
+// THE answer, used by the app, the checker, the teammates' "Check" and the reports alike:
+// 1) What a logged-out visitor sees when the link itself is opened (a "page check"), or a person's mark "by hand", decides.
+//    That is what clients see. A different answer from Reddit's data feed only reopens it after a day (the page is then
+//    opened again), so the answer cannot flip back and forth between checks.
+// 2) Without a page check: Reddit's data feed. Proof of deletion: shown as [removed]/[deleted], the whole thread read
+//    without it, or gone from the account that posted it. A note from the old report check "(checked on the page)" and an
+//    old entry with no reason are not proof. A check with no proof never counts either way.
+// Not sure = 'checking' ("Being confirmed", never deleted); those links get a page check within about 30 minutes.
+const PROOF_GONE = /by hand|not in the API answer|not on u\/|shown as \[|uploaded file says deleted|logged-out view|page check/
+const STRONG = /^page check:|^report check: seen live|logged-out view:|by hand/
 const OLD_PAGE_CHECK = /checked on the page/
 function isProofGone(e) { const m = String((e && e.m) || ''); return m !== '' && !OLD_PAGE_CHECK.test(m) && PROOF_GONE.test(m) }
 function decisive(e) { return !!e && (e.s === 'live' || e.s === 'removed') && !/^no proof/.test(String(e.m || '')) }
-// -> { s: 'live' | 'removed' | 'checking', proven: true/false }. 'checking' = not sure (shown as "Being confirmed"),
-// never as deleted. Live when the last proven answer is live (and no newer unproven 'deleted' casts doubt on it), or the
-// link was added in the last 24 hours.
+function isStrong(e) { const m = String((e && e.m) || ''); return decisive(e) && !OLD_PAGE_CHECK.test(m) && STRONG.test(m) }
+// -> { s: 'live' | 'removed' | 'checking', proven: true/false }
 function truthOf(hist, publishedAt, now) {
   const h = Array.isArray(hist) ? hist : []
   now = now || Date.now()
-  let doubt = false // a newer 'deleted' without proof makes an older 'live' uncertain: then it is 'checking'
+  let newer = null
+  for (let i = h.length - 1; i >= 0; i--) { // 1) the newest page check (or mark by hand)
+    const e = h[i]
+    if (!decisive(e)) continue
+    if (isStrong(e)) {
+      if (newer && newer.s !== e.s && now - (Number(e.t) || 0) > 864e5) return { s: 'checking', proven: false }
+      return { s: e.s, proven: true }
+    }
+    if (!newer) newer = e
+  }
+  let doubt = false // 2) a newer 'deleted' without proof makes an older 'live' uncertain: then it is 'checking'
   for (let i = h.length - 1; i >= 0; i--) {
     const e = h[i]
     if (!decisive(e)) continue
@@ -75,7 +91,7 @@ function truthOf(hist, publishedAt, now) {
   return { s: 'checking', proven: false }
 }
 // </truth>
-export { truthOf, isProofGone, PROOF_GONE }
+export { truthOf, isProofGone, isStrong, PROOF_GONE }
 // a piece (row of the pieces table) -> 'live' | 'removed' | 'checking'
 export const truthOfPiece = (p, now) => truthOf(p && p.hist, p && p.published_at, now)
 

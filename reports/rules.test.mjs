@@ -62,6 +62,23 @@ test('status rules: proof wins, "no proof" never decides, not sure is never dele
   assert.equal(T([], new Date(NOW - 3600e3).toISOString()), 'live', 'just added: live for its first day')
   assert.equal(T([{ t: 1, s: 'live' }, { t: 2, s: 'removed', m: 'api: shown as [deleted] in the thread' }, { t: 3, s: 'live', m: 'no proof this time' }]), 'removed')
 })
+test('one answer for everyone: a page check decides; the data feed cannot flip it back, only reopen it after a day', () => {
+  const H = (ms) => NOW - ms
+  const T = (h) => R.truthOf(h, '2026-11-01T00:00:00Z', NOW).s
+  const pageGone = { t: H(3600e3), s: 'removed', m: 'page check: shown as [removed] to a logged-out visitor' }
+  const apiLive = { t: H(600e3), s: 'live', m: 'api' }
+  assert.equal(T([pageGone, apiLive]), 'removed', 'teammate check (data feed) right after a page check: the page stands')
+  assert.equal(T([{ ...pageGone, t: H(3 * DAY) }, apiLive]), 'checking', 'a day later the disagreement reopens it for a page check')
+  assert.equal(T([{ t: H(DAY), s: 'live', m: 'page check: seen live by a logged-out visitor' }, { t: H(1000), s: 'removed', m: 'api: shown as [removed]' }]), 'live')
+  assert.equal(T([{ t: 1, s: 'live', m: 'report check: seen live on Reddit by a logged-out visitor' }]), 'live')
+  assert.equal(T([{ t: 1, s: 'removed', m: 'page check: shown as [removed] to a logged-out visitor' }, { t: 2, s: 'live', m: 'by hand' }]), 'live', 'a person marking it by hand decides')
+  assert.equal(T([{ t: 1, s: 'removed', m: 'report check: shown as [removed] (checked on the page)' }, apiLive]), 'live', 'the old buggy page check is not a page check')
+})
+test('date presets include past 7 days and all time', () => {
+  const tue = Date.parse('2026-12-01T09:00:00Z')
+  assert.deepEqual(R.rangeOf('d7', '', '', tue), ['2026-11-25', '2026-12-01'])
+  assert.deepEqual(R.rangeOf('all', '', '', tue), ['', '2026-12-01'])
+})
 test('decide: a logged-out [removed] counts as deleted; the exact page wins; unsure stays unsure', () => {
   assert.equal(R.decide({ page: 'removed', api: 'live' }), 'removed')
   assert.equal(R.decide({ page: 'live', api: 'removed' }), 'live')
