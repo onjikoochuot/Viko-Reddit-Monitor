@@ -3,7 +3,7 @@
 - Install once: `cd dev && npm install`
 - Browser tests (uses the Microsoft Edge on this computer, a pretend Supabase, no real data): `npx playwright test`
 - Server tests: `cd supabase/functions && ../../dev/node_modules/.bin/deno test other-api/lib_test.ts`
-- Report grouping tests: `node --test reports/group.test.mjs`
+- Report tests (pairing, Nairobi dates, live/deleted rule, retries, PDF): `cd reports && node --test`
 - App icons from `icons/icon.svg`: `node dev/make-icons.js`
 
 ## When you change a script file
