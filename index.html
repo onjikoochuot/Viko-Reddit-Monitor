@@ -9,6 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Hanken+Grotesk:wght@300..700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="importer.js?v=1"></script>
 <style>:root{--ink:#0E2A2E;--ink2:#16383D;--tx:#1B3438;--mu:#52666A;--soft:#7E8F8E;--bg:#F0F3F2;--ln:#DCE4E2;--bl:#1E6F78;--bl2:#165860;--blbg:#DDEDEE;--co:#C77D1A;--gr:#1E8A5E;--grbg:#DDF2E7;--rd:#C23B4E;--rdbg:#FBE3E6;--am:#B7791F;--ambg:#FBF0D6;--sh:0 1px 2px rgba(14,42,46,.08),0 10px 28px rgba(14,42,46,.07)}
 *{box-sizing:border-box}
 body{margin:0;font:500 15px/1.55 "Plus Jakarta Sans","Segoe UI",system-ui,-apple-system,Roboto,sans-serif;color:var(--tx);background:var(--bg)}
@@ -852,6 +853,16 @@ html[data-theme=dark] .tsel input{accent-color:#ff8a9b}
 .imphow{margin:10px 0;padding:10px 12px;border:1px solid var(--ln,#D9E1E0);border-radius:12px}
 .imphow summary{cursor:pointer}
 .imphow select{min-width:200px}
+.impc{border:1px solid var(--hair);border-left:4px solid var(--accent);border-radius:14px;padding:12px 14px;margin:10px 0;background:var(--surface)}
+.impc.off{border-left-color:var(--n300);opacity:.78}
+.impc select,.impc input{max-width:100%}
+.impl{display:block;margin:8px 0 2px;font-size:13px;font-weight:600;color:var(--n600)}
+.impl input,.impl textarea{display:block;width:100%;margin-top:3px;font-weight:400;white-space:pre-wrap}
+.impf{margin:6px 0;padding:7px 10px;border-radius:10px;background:var(--n50);font-size:13px}
+.impf.warn{background:#FBF0D6;color:#5C4010}.impf.bad{background:#FBE3E6;color:#7A1A2A}.impf.s{background:none;padding:2px 0}
+.impf input{min-width:220px}.impcb .sm{font-size:12px}
+.tnote{margin-top:3px}
+html[data-theme=dark] .impf.warn{background:#3a2f16;color:#f2dab3}html[data-theme=dark] .impf.bad{background:#3d1d22;color:#f6c4cc}
 
 #wda{border:2px solid var(--accent,#FF5A1F)}
 .prog{height:8px;border-radius:6px;background:rgba(14,42,46,.1);overflow:hidden;margin:8px 0}
@@ -1239,142 +1250,160 @@ const lrGet=(kind,key)=>(LR.rows||[]).find(r=>r.kind===kind&&r.key===key);
 async function lrSave(kind,key,rule){if(!LR.rows)await lrLoad();const o=lrGet(kind,key);if(o)o.rule=rule;else LR.rows.push({kind,key,rule,uses:0});
  try{localStorage.setItem('rm_learned',JSON.stringify(LR.rows.slice(-400)))}catch(e){}
  if(!LR.local){try{const{error}=await sb.from('learned_rules').upsert({kind,key,rule,updated_at:new Date().toISOString()});if(error)LR.local=true}catch(e){LR.local=true}}}
-const IF={title:'Post title',body:'Post body',text:'Text (post body or comment)',comment:'Comment (one per column)',thread:'Link of the post to comment under',sub:'Subreddit',type:'Type (post or comment)',task:'Task number or group',links:'Links to include',ignore:'Not used (ignore)'};
+/* The reading itself lives in importer.js (IMPX), shared with Upload work done and Write a batch, and tested there. */
+const IF=IMPX.IF,RTHREAD=IMPX.RTHREAD;
 const hNorm=h=>String(h||'').toLowerCase().replace(/\s+/g,' ').trim();
-const RTHREAD=/reddit\.com\/r\/[^\s/]+\/comments\/[a-z0-9]+/i;
-function colGuess(h,vals){const k=hNorm(h),L=lrGet('col',k);if(L&&L.rule&&IF[L.rule.f])return {f:L.rule.f,how:'learned'};
- const v=vals.filter(x=>String(x).trim()),n=v.length||1,share=re=>v.filter(x=>re.test(String(x))).length/n,avg=v.reduce((a,x)=>a+String(x).length,0)/n;
- const by=f=>({f,how:'name'});
- if(/published|live link|your link|final link|^date|^due|status|^step$|what to do|how to|^notes?$|assigned|^owner|^posted by|^account/.test(k))return by('ignore');
- if(/^(task|task ?(no\.?|#|id|number)|group|^no\.?$|^#$|^id$)$/.test(k))return by('task');
- if(/^category$/.test(k))return by('ignore');if(/^(type|kind|post or comment|post\/comment)$/.test(k))return by('type');
- if(/subreddit|^sub$|communit/.test(k))return by('sub');
- if(/comment (goes )?under|thread|parent|post (link|url)|reddit (link|url)|original post|^link to post/.test(k))return by('thread');
- if(/links? to include|website|landing|^links$/.test(k))return by('links');
- if(/title|headline|subject|question/.test(k))return by('title');
- if(/text to publish|^text$|content|draft|copy|message/.test(k))return by('text');
- if(/post body|^body$|description|post text|^post$/.test(k))return by('body');
- if(/comment|reply|response|answer/.test(k))return by('comment');
- if(/^(link|url|links)$/.test(k))return share(RTHREAD)>=.5?by('thread'):by('links');
- if(!v.length)return {f:'ignore',how:'empty'};
- if(share(RTHREAD)>=.5)return {f:'thread',how:'content'};
- if(share(/^\s*\/?r\/[A-Za-z0-9_]+\s*$/)>=.5)return {f:'sub',how:'content'};
- if(share(/^\s*(new )?(post|comment)s?\b/i)>=.6)return {f:'type',how:'content'};
- if(share(/^\s*\d+\s*$/)>=.8)return {f:'task',how:'content'};
- if(avg<=140&&share(/\?\s*$/)>=.3)return {f:'title',how:'content'};
- if(avg>40)return {f:'text',how:'content'};
- return {f:'ignore',how:'unsure'}}
-function rowsToTasks(rows,map){
- const tasks=[],groups={};let t=null;const cols=Object.keys(map||{});
- const get=(r,f)=>cols.filter(c=>map[c]===f).map(c=>String(r[c]==null?'':r[c]).trim()).filter(Boolean);
- rows.forEach(r=>{
-  const g=get(r,'task')[0]||'',ty=(get(r,'type')[0]||'').toLowerCase(),sub=(get(r,'sub')[0]||'').replace(/^\/?r\//i,''),thAll=get(r,'thread').join(' '),th=(thAll.match(RTHREAD)?thAll.match(/https?:\/\/\S+/)||[thAll]:[''])[0],ti=get(r,'title').join(' '),bd=get(r,'body').join('\n\n'),tx=get(r,'text').join('\n\n'),cms=get(r,'comment'),ln=get(r,'links').join(' ');
-  if(!ti&&!bd&&!tx&&!cms.length&&!th)return;
-  const kind=/comment/.test(ty)?'comment':/post/.test(ty)?'post':(ti||bd)?'post':'comment';let tk;
-  if(g&&groups[g])tk=groups[g];
-  else if(!g&&kind==='comment'&&t&&!ti&&(!th||t.thread===norm(th)))tk=t;
-  else{tk={label:g&&isNaN(g)?g:'',sub,thread:kind==='comment'&&th?norm(th):'',pieces:[]};tasks.push(tk);if(g)groups[g]=tk}
-  if(!tk.sub)tk.sub=sub;
-  if(kind==='comment'&&th&&!tk.pieces.some(p=>p.kind==='post'))tk.thread=norm(th);
-  if(kind==='post'){const body=bd||tx;tk.pieces.push({kind:'post',ptitle:ti,body,links:lk(ln)});if(bd&&tx)tk.pieces.push({kind:'comment',body:tx,links:[]})}
-  else if(tx)tk.pieces.push({kind:'comment',body:tx,links:lk(ln)});
-  cms.forEach(c=>tk.pieces.push({kind:'comment',body:c,links:[]}));t=tk});
- return tasks}
-/* text, Word and PDF: labels such as "Title:" or "Reply:" are read; unknown labels can be taught once */
-const LBL={task:/^(task|post \d+ title)$/,tasknum:/^(task number|task no\.?|number)$/,sub:/^(subreddit|community|sub)$/,thread:/^(thread|post to comment under|comment under|thread link|post link|post url|reddit link|parent post|link to post|original post)$/,link:/^(link|url)$/,title:/^(post title|title|headline|subject|question)$/,body:/^(post body|body|post text|description|post)$/,comment:/^(comment text|comment|comment \d+|first comment|reply|reply \d+|response|answer|comment reply)$/,links:/^(links|links to include|website|landing page)$/,ignore:/^(category|step|what to do|attachments|status|published link|due|deadline|notes?|assigned to|account|date|type|kind)$/};
-function lblField(k){k=hNorm(k);const L=lrGet('label',k);if(L&&L.rule&&L.rule.f)return L.rule.f;for(const f in LBL)if(LBL[f].test(k))return f;return ''}
-function textLabels(s){const c={};String(s).split(/\r?\n/).forEach(l=>{const m=l.match(/^\s*[-*•]?\s*\**([A-Za-z][A-Za-z0-9 #()\/]{0,32}?)\**\s*:\s*\S/);if(m){const k=hNorm(m[1]);if(k.split(' ').length<=5)c[k]=(c[k]||0)+1}});return c}
-function parseText(s){
- const tasks=[];let t=null,cur=null,last=null;
- const nt=lbl=>{t={label:lbl||'',sub:'',thread:'',pieces:[]};tasks.push(t);cur=null;last=null};
- const post=()=>{let p=t.pieces.find(x=>x.kind==='post');if(!p){p={kind:'post',ptitle:'',body:'',links:[]};t.pieces.unshift(p)}return p};
- String(s).replace(/\*\*|__/g,'').split(/\r?\n/).forEach(raw=>{const line=raw.replace(/^\s*#+\s*/,'');
-  if(/^\s*(={3,}|-{3,}|_{3,})\s*$/.test(line)){t=null;cur=null;last=null;return}
-  const hd=line.match(/^\s*(task|post|comment)\s*#?\s*(\d+)\s*[:.)\-–—]?\s*(.{0,80})$/i);
-  if(hd&&!/:\s*\S/.test(line.replace(/^\s*\w+\s*#?\s*\d+\s*:/,''))){nt((hd[1][0].toUpperCase()+hd[1].slice(1).toLowerCase())+' '+hd[2]);if(/post/i.test(hd[1])&&hd[3].trim()&&!/^r\//i.test(hd[3].trim()))post().ptitle=hd[3].trim();return}
-  const m=line.match(/^\s*[-*•]?\s*([A-Za-z][A-Za-z0-9 #()\/]{0,32}?)\s*:\s*(.*)$/),f=m?lblField(m[1]):'';
-  if(m&&f&&f!=='ignore'){const v=m[2];
-   if(f==='task'){nt(v.trim());return}
-   if(!t)nt();
-   if(f==='tasknum'){cur=null;return}
-   if(f==='sub'){t.sub=v.trim().replace(/^\/?r\//i,'');cur=null}
-   else if(f==='thread'||f==='link'){if(RTHREAD.test(v))t.thread=norm((v.match(/https?:\/\/\S+/)||[v])[0]);else if(last)last.links=last.links.concat(lk(v));cur=null}
-   else if(f==='title'){const p=post();p.ptitle=v.trim();last=p;cur={o:p,f:'ptitle'}}
-   else if(f==='body'){const p=post();p.body=v;last=p;cur={o:p,f:'body'}}
-   else if(f==='comment'){const p={kind:'comment',body:v,links:[]};t.pieces.push(p);last=p;cur={o:p,f:'body'}}
-   else if(f==='links'){if(last)last.links=last.links.concat(lk(v));cur=null}
-   return}
-  if(m&&f==='ignore'){cur=null;return}
-  if(!cur&&t&&RTHREAD.test(line)&&/^\s*\S+\s*$/.test(line)&&!t.thread&&!t.pieces.some(p=>p.kind==='post')){t.thread=norm(line.trim());return}
-  if(!cur&&t&&/^\s*\/?r\/[A-Za-z0-9_]+\s*$/.test(line)&&!t.sub){t.sub=line.trim().replace(/^\/?r\//i,'');return}
-  if(cur)cur.o[cur.f]+='\n'+line;
- });
- tasks.forEach(x=>x.pieces.forEach(p=>{p.body=(p.body||'').trim();if(p.ptitle!=null)p.ptitle=p.ptitle.trim()}));
- if(tasks.length)return tasks;
- /* no labels at all: every paragraph is one task */
- return String(s).split(/\n\s*\n/).map(b=>b.trim()).filter(Boolean).map(b=>{const u=(b.match(RTHREAD)?b.match(/https?:\/\/\S*reddit\.com\/r\/\S+/i):null);
-  if(u){const txt=b.replace(u[0],'').trim();return {label:'',sub:'',thread:norm(u[0]),pieces:txt?[{kind:'comment',body:txt,links:[]}]:[],guess:true}}
-  const ls=b.split('\n');return {label:'',sub:'',thread:'',pieces:[{kind:'post',ptitle:ls[0].trim(),body:ls.slice(1).join('\n').trim(),links:[]}],guess:true}})}
-function vet(tasks){
- tasks.forEach(t=>{t.err='';t.fix='';t.pieces=t.pieces.filter(p=>p.kind==='post'?(p.ptitle||p.body):p.body);
-  const hp=t.pieces.some(p=>p.kind==='post'),po=t.pieces.find(p=>p.kind==='post');
-  if(po&&!po.ptitle&&po.body){const fl=po.body.split(/\n|(?<=[.?!])\s/)[0].trim();po.ptitle=fl.slice(0,200);po.body=po.body.slice(fl.length).trim()||po.body;t.fix='Title taken from the first line'}
-  if(!t.sub&&t.thread)t.sub=info(t.thread).sub;
-  if(!t.pieces.length)t.err='Nothing to post';
-  else if(!hp&&!RTHREAD.test(t.thread))t.err='needlink'});
- return tasks.filter(t=>t.pieces.length||t.err)}
-let IMP=[],IMS=null;
-async function onFile(inp){
- const f=inp.files[0];if(!f)return;inp.value='';const ext=f.name.split('.').pop().toLowerCase();$('imp').innerHTML='<p class="s">Reading '+esc(f.name)+'...</p>';await lrLoad();
+const lrLabel=k=>{const L=lrGet('label',k);return L&&L.rule&&L.rule.f?L.rule.f:''};
+const lrCol=k=>{const L=lrGet('col',k);return L&&L.rule&&IF[L.rule.f]?L.rule.f:''};
+const colGuess=(h,vals)=>IMPX.colGuess(h,vals,lrCol);
+const lblField=k=>IMPX.lblField(k,lrLabel);
+/* IMS = the import in progress (kept while the panel is closed or redrawn); IMP = its tasks; IMPT = the paste box */
+let IMP=[],IMS=null,IMPT='';try{IMPT=localStorage.getItem('rm_imp_paste')||''}catch(e){}
+function impKeep(v){IMPT=String(v||'');try{localStorage.setItem('rm_imp_paste',IMPT.slice(0,300000))}catch(e){}}
+/* safe redraw: never fails when the panel is closed, and a redraw started from inside a redraw (a box losing focus) waits its turn */
+function impDraw(){if(impDraw.on){impDraw.again=1;return}const e=$('imp');if(!e)return;impDraw.on=1;try{e.innerHTML=impBody()}finally{impDraw.on=0}if(impDraw.again){impDraw.again=0;setTimeout(impDraw,0)}}
+function impNew(o){IMS=Object.assign({id:Date.now()+Math.random(),bid:ST.bid,busy:null,note:'',mode:''},o);IMP=[];return IMS}
+const impSay=(S,msg,a,b)=>{if(S!==IMS)return;S.busy={msg,a:a||0,b:b||0};impDraw()};
+const impText=()=>{const S=IMS;if(!S)return '';return S.kind==='rows'?IMPX.rowsText(S.rows,S.heads):S.text||''};
+const impName=id=>(ST.bmap[id]||{}).name||'this brand';
+async function impRules(S){if(S.rules)return;S.rules={};try{const{data}=await sb.from('brand_profiles').select('brand_id,rules');(data||[]).forEach(r=>{S.rules[r.brand_id]=r.rules&&typeof r.rules==='object'?r.rules:{}})}catch(e){}}
+function impHave(){const L=ST.allP||ST.pieces||[];return L.map(p=>({kind:p.kind,body:p.body,ptitle:p.ptitle,thread:(ST.tmap[p.task_id]||{}).thread||''}))}
+/* the checks every reading gets: brand, already done, community rules, missing pieces */
+function impPrep(tasks,src,isAI){const S=IMS;if(isAI)IMPX.verify(tasks,src);IMPX.vet(tasks);
+ S.moved=IMPX.place(tasks,n=>wdaBrandOf(n),S.bid);S.dup=IMPX.dupes(tasks,impHave());
+ tasks.forEach(t=>{t.flags=t.flags.filter(f=>f.k!=='rules');const r=(S.rules||{})[t.bid||S.bid]||{},k=String(t.sub||'').toLowerCase();if(k&&String(r[k]||'').trim())t.flags.push({k:'rules',m:'r/'+t.sub+' has community rules saved for '+impName(t.bid||S.bid)+': '+String(r[k]).trim().slice(0,300)});
+  t.on=!IMPX.blocking(t)&&!IMPX.needsLook(t)});
+ S.left=IMPX.leftover(tasks,src);return tasks}
+function impUnsure(){const S=IMS;if(!S)return false;if(!IMP.length)return true;if(IMP.some(t=>t.guess||IMPX.blocking(t)))return true;
+ return S.kind==='rows'&&S.heads.some(h=>S.how[h]==='unsure'&&S.rows.some(r=>String(r[h]==null?'':r[h]).trim()))}
+function impFree(){const S=IMS;if(!S)return;S.ai=null;S.mode='free';const ts=S.kind==='rows'?IMPX.rowsToTasks(S.rows,S.map):IMPX.parseText(S.text,{label:lrLabel});IMP=impPrep(ts,impText(),false);S.freeN=IMP.reduce((a,t)=>a+t.pieces.length,0)}
+async function docxRead(buf){await lsc(MJ);const html=(await mammoth.convertToHtml({arrayBuffer:buf})).value,doc=new DOMParser().parseFromString(html,'text/html');
+ const cell=c=>[...c.querySelectorAll('p')].map(p=>p.textContent).join(String.fromCharCode(10))||c.textContent||'';let best=null;
+ doc.querySelectorAll('table').forEach(tb=>{const trs=[...tb.querySelectorAll('tr')];if(trs.length<2)return;const hd=[...trs[0].children].map(c=>cell(c).trim()||'Column');if(hd.length<2)return;if(!best||trs.length>best.trs.length)best={trs,hd}});
+ const text=(await mammoth.extractRawText({arrayBuffer:buf})).value;if(!best)return {text};
+ const heads=best.hd.map((h,i)=>best.hd.indexOf(h)<i?h+' '+(i+1):h),rows=best.trs.slice(1).map(tr=>{const o={};[...tr.children].forEach((c,i)=>{if(heads[i])o[heads[i]]=cell(c).trim()});return o}).filter(o=>Object.values(o).some(v=>v));
+ return {rows,heads,text}}
+async function onFile(inp){const f=inp.files&&inp.files[0];if(!f)return;try{inp.value=''}catch(e){}const ext=f.name.split('.').pop().toLowerCase();
+ const S=impNew({kind:'text',name:f.name,text:''});impSay(S,'Reading '+f.name+'...');await lrLoad();await impRules(S);
  try{
   if(['xlsx','xls','csv','ods'].includes(ext)){const wb=XLSX.read(await f.arrayBuffer(),{type:'array'});let best=null;
    wb.SheetNames.forEach(sn=>{if(/how to read|instructions|readme/i.test(sn))return;const rows=XLSX.utils.sheet_to_json(wb.Sheets[sn],{defval:''});if(!best||rows.length>best.length)best=rows});
    const rows=best||[],heads=[];rows.slice(0,200).forEach(r=>Object.keys(r).forEach(k=>{if(!heads.includes(k))heads.push(k)}));
-   const map={},how={};heads.forEach(h=>{const g=colGuess(h,rows.slice(0,60).map(r=>r[h]));map[h]=g.f;how[h]=g.how});
-   IMS={kind:'rows',name:f.name,rows,heads,map,how}}
+   const map={},how={};heads.forEach(h=>{const g=colGuess(h,rows.slice(0,60).map(r=>r[h]));map[h]=g.f;how[h]=g.how});Object.assign(S,{kind:'rows',rows,heads,map,how})}
   else{let text='';
-   if(ext==='docx'){await lsc(MJ);text=(await mammoth.extractRawText({arrayBuffer:await f.arrayBuffer()})).value}
-   else if(ext==='pdf')text=await pdfText(await f.arrayBuffer());
-   else if(['txt','md','text','rtf'].includes(ext))text=await f.text();
-   else return($('imp').innerHTML=''),alert('Please use an Excel, CSV, Word (.docx), PDF or text file');
-   IMS={kind:'text',name:f.name,text}}
- }catch(e){$('imp').innerHTML='';return alert('That file could not be read: '+(e.message||e))}
- impRun();if(IMS&&(IMS.kind==='text'?IMS.text.trim():IMS.rows.length))impAI(true)}
-async function impPaste(ai){const t=String(($('imp_paste')||{}).value||'').trim();if(t.length<10)return alert('Paste some tasks first.');await lrLoad();
- IMS={kind:'text',name:'Pasted text',text:t};impRun();if(ai||!IMP.filter(x=>!x.err&&!x.guess).length)impAI(true)}
-function impRun(){if(!IMS)return;const S=IMS;S.ai=null;IMP=vet(S.kind==='rows'?rowsToTasks(S.rows,S.map):parseText(S.text));impDraw()}
-async function impCol(h,f){const S=IMS;S.map[h]=f;S.how[h]='you';await lrSave('col',hNorm(h),{f});toast('Learned: the column "'+h+'" is '+IF[f].toLowerCase()+'. It will be read this way next time.');impRun()}
-async function impLbl(k,f){await lrSave('label',k,{f:f||'none'});toast(f&&f!=='none'?'Learned: "'+k+':" means '+(IF[f==='link'?'thread':f]||f).toLowerCase()+'.':'Learned: "'+k+':" is part of the text.');impRun()}
-function impLink(i,v){const t=IMP[i];if(!t)return;v=String(v||'').trim();if(RTHREAD.test(v)){t.thread=norm(v.match(/https?:\/\/\S+/)?v.match(/https?:\/\/\S+/)[0]:v);t.err='';if(!t.sub)t.sub=info(t.thread).sub}impDraw()}
-function impAsPost(i){const t=IMP[i];if(!t)return;const c=t.pieces[0];t.pieces[0]={kind:'post',ptitle:c.body.split(/\n|(?<=[.?!])\s/)[0].slice(0,200),body:c.body,links:c.links||[]};t.err='';t.fix='Made into a new post';impDraw()}
-function impDraw(){const S=IMS;if(!S)return;const ok=IMP.filter(t=>!t.err);
- let how='';
- if(S.kind==='rows'){how='<details class="imphow"'+(ok.length&&ok.length===IMP.length?'':' open')+'><summary><b>How I read the columns</b> (change any that are wrong: I remember it for next time)</summary><div class="scrollx"><table class="et"><tr><th>Column in your file</th><th>Example</th><th>Read as</th></tr>'+S.heads.map(h=>{const ex=(S.rows.find(r=>String(r[h]).trim())||{})[h];return '<tr><td><b>'+esc(h)+'</b>'+(S.how[h]==='learned'||S.how[h]==='you'?' <span class="chip ok">learned</span>':'')+'</td><td class="s">'+esc(clip(String(ex==null?'':ex),70))+'</td><td><select onchange="impCol(\''+esc(String(h).replace(/\\/g,'\\\\').replace(/'/g,"\\'"))+'\',this.value)">'+Object.keys(IF).map(f=>'<option value="'+f+'"'+(S.map[h]===f?' selected':'')+'>'+IF[f]+'</option>').join('')+'</select></td></tr>'}).join('')+'</table></div></details>'}
- else{const c=textLabels(S.text),unk=Object.keys(c).filter(k=>c[k]>=2&&!lblField(k)&&!lrGet('label',k)),known=Object.keys(c).filter(k=>lblField(k)&&lblField(k)!=='ignore');
-  how='<details class="imphow"'+(unk.length||!ok.length?' open':'')+'><summary><b>How I read the text</b>'+(unk.length?' ('+unk.length+' label'+(unk.length==1?'':'s')+' I do not know yet)':'')+'</summary>'
-   +(known.length?'<p class="s">Understood: '+known.map(k=>'<b>'+esc(k)+':</b> = '+esc(({task:'new task',tasknum:'task number',link:'link',thread:'post link'})[lblField(k)]||(IF[lblField(k)]||lblField(k)).toLowerCase())).join(', ')+'</p>':'')
-   +(unk.length?'<p class="s">Tell me what these labels mean once and I will remember it for every future upload:</p><div class="scrollx"><table class="et">'+unk.map(k=>'<tr><td><b>'+esc(k)+':</b> <span class="s">('+c[k]+' times)</span></td><td><select onchange="impLbl(\''+esc(k.replace(/'/g,"\\'"))+'\',this.value)"><option value="">Choose...</option><option value="none">Part of the text (not a label)</option><option value="task">Starts a new task</option><option value="title">Post title</option><option value="body">Post body</option><option value="comment">A comment</option><option value="thread">Link of the post to comment under</option><option value="sub">Subreddit</option><option value="links">Links to include</option><option value="ignore">Not used (ignore)</option></select></td></tr>').join('')+'</table></div>':'')
-   +(IMP.some(t=>t.guess)?'<p class="s">No labels were found, so each paragraph was read as one task (a paragraph with a Reddit link is a comment under that post, any other paragraph is a new post). Check the preview.</p>':'')+'</details>'}
- const rows=IMP.map((t,i)=>{const po=t.pieces.find(p=>p.kind==='post'),nc=t.pieces.filter(p=>p.kind==='comment').length;
-  const chk=t.err==='needlink'?'<div class="s rd">Needs the link of the post to comment under</div><input placeholder="Paste the Reddit post link" style="min-width:220px" onchange="impLink('+i+',this.value)"> <button class="sm" onclick="impAsPost('+i+')">Make it a new post instead</button>':t.err?'<span class="rd">'+esc(t.err)+' (will be skipped)</span>':'<span class="gr">OK</span>'+(t.fix?'<div class="s">'+esc(t.fix)+'</div>':'');
-  return '<tr><td>'+(t.label?esc(t.label)+' ':'')+'<span class="chip '+(po?'at':'mut')+'">'+(po&&nc?'Post + '+nc+' comment'+(nc==1?'':'s')+' under it':po?'New post':nc+' comment'+(nc==1?'':'s')+' on an existing post')+'</span></td><td>'+(t.sub?'r/'+esc(t.sub):'-')+'</td><td>'+esc(clip(po?po.ptitle:(t.pieces[0]?t.pieces[0].body:''),90))+'</td><td>'+(nc?'<details><summary>'+nc+'</summary>'+t.pieces.filter(p=>p.kind==='comment').map((p,k)=>'<div class="s">'+(k+1)+'. '+esc(clip(p.body,140))+'</div>').join('')+'</details>':'0')+'</td><td>'+chk+'</td></tr>'}).join('');
- $('imp').innerHTML='<div class="cb"><b>'+esc(S.name)+'</b>: found '+IMP.length+' task'+(IMP.length==1?'':'s')+', '+ok.length+' ready to import.'+how
-  +(IMP.length?'<div class="scrollx"><table class="et"><tr><th>Task</th><th>Subreddit</th><th>Post title or first text</th><th>Comments (click to read)</th><th>Check</th></tr>'+rows+'</table></div>':'<p class="s">Nothing was found yet. Open <b>How I read</b> above and tell me what the columns or labels mean.</p>')
-  +(S.ai?'<p class="s">Read with AI in '+S.ai.parts+' part'+(S.ai.parts==1?'':'s')+' (cost $'+S.ai.cost.toFixed(4)+')'+(S.ai.bad?'. '+S.ai.bad+' part'+(S.ai.bad==1?'':'s')+' could not be read, check nothing is missing':'')+'.</p>':'')
-  +'<div class="row">'+(ok.length?'<button class="p" onclick="doImport()">Import '+ok.length+' task'+(ok.length==1?'':'s')+'</button>':'')+(S.ai?'':'<button'+(ok.length&&ok.length===IMP.length?'':' class="p"')+' onclick="impAI()">Read it with AI instead (about $'+aiCost(impText()).toFixed(3)+')</button>')+'<button onclick="IMS=null;IMP=[];$(\'imp\').innerHTML=\'\'">Cancel</button></div>'+(LR.local?'<p class="s">What I learn is kept in this browser until the database update is installed.</p>':'')+'</div>'}
-async function doImport(){
- const ok=IMP.filter(t=>!t.err);$('imp').innerHTML='<p class="s">Importing...</p>';
- for(const t of ok){
-  const bid=t.bid||ST.bid;const{data:r,error}=await insTask({brand_id:bid,label:t.label,sub:t.sub,thread:t.pieces.some(p=>p.kind==='post')?'':t.thread},t.pieces.some(p=>p.kind==='post')?'post':'comment');
-  if(error){alert(error.message);break}
-  const{error:e2}=await sb.from('pieces').insert(t.pieces.map((p,i)=>({task_id:r.id,brand_id:bid,sort:i,kind:p.kind,ptitle:p.ptitle||null,body:p.body||'',links:p.links||[]})));
-  if(e2){await sb.from('tasks').delete().eq('id',r.id);alert(e2.message);break}
- }
- if(IMS&&IMS.kind==='rows')for(const h of IMS.heads)if(IMS.how[h]!=='learned'&&IMS.how[h]!=='you'&&IMS.map[h]!=='ignore')await lrSave('col',hNorm(h),{f:IMS.map[h]});
- IMP=[];IMS=null;$('imp').innerHTML='';delete ST.attBrands[ST.bid];await load();draw();
- const nP=ok.filter(t=>t.pieces.some(p=>p.kind==='post')).length,nC=ok.reduce((a,t)=>a+t.pieces.filter(p=>p.kind==='comment').length,0);
- botSay('**Import done for '+((ST.bmap[ST.bid]||{}).name||'the brand')+'**\n'+ok.length+' task'+(ok.length==1?'':'s')+' added: '+nP+' new post'+(nP==1?'':'s')+' and '+nC+' comment'+(nC==1?'':'s')+'. They are in Drafts, ready to publish.',{open:true});
-}
+   if(ext==='docx'){const d=await docxRead(await f.arrayBuffer());if(d.rows){const heads=d.heads,map={},how={};heads.forEach(h=>{const g=colGuess(h,d.rows.slice(0,60).map(r=>r[h]));map[h]=g.f;how[h]=g.how});Object.assign(S,{kind:'rows',rows:d.rows,heads,map,how,extra:d.text})}text=d.text}
+   else if(ext==='pdf')text=await fqPdfText(await f.arrayBuffer());
+   else if(['txt','md','text','rtf','csv','json'].includes(ext))text=await f.text();
+   else{if(S===IMS){IMS=null;impDraw()}return alert('Please use an Excel, CSV, Word (.docx), PDF or text file')}
+   if(S.kind!=='rows')S.text=text}
+ }catch(e){if(S===IMS){IMS=null;impDraw()}return alert('That file could not be read: '+(e.message||e))}
+ if(S!==IMS)return;S.busy=null;impFree();
+ if(impText().trim()&&impUnsure()){S.note='The free reading was not sure about this file, so the AI read it too.';await impAI()}else impDraw()}
+async function impPaste(ai){const box=$('imp_paste');if(box)impKeep(box.value);const t=IMPT.trim();if(t.length<10)return alert('Paste some tasks first.');
+ const S=impNew({kind:'text',name:'Pasted text',text:t});impSay(S,'Reading...');await lrLoad();await impRules(S);if(S!==IMS)return;S.busy=null;impFree();
+ if(ai)await impAI();else impDraw()}
+/* AI reading: in parts that fit one AI question; a part the AI cannot read is read the free way, so nothing is lost */
+async function impAI(){const S=IMS;if(!S)return;const src=impText();const P=aiPlanOf(src,'tasks',S.bid);if(!P.parts.length){S.note='There is no text to read.';return impDraw()}
+ if(P.est>0.05&&!confirm('Read this with AI?\n\nIt is long, so it is read in '+P.parts.length+' parts: about $'+P.est.toFixed(2)+' from your AnyAPI wallet. You still check everything before it is imported.')){S.busy=null;return impDraw()}
+ impSay(S,'The AI is reading',0,P.parts.length);
+ const R=await aiRun(P,(a,b)=>impSay(S,'The AI is reading',a,b));if(S!==IMS)return;S.busy=null;
+ let ts=IMPX.fromAI(R.rows);
+ R.free.forEach(i=>{IMPX.parseText(P.parts[i],{label:lrLabel}).forEach(t=>{t.flags.push({k:'check',m:'The AI could not read this part, so it was read without AI. Check it.'});ts.push(t)})});
+ if(!ts.length){S.note=(R.stop?'The AI could not be used ('+R.stop+')':'The AI found no tasks')+'. This is the free reading.';return impDraw()}
+ IMP=impPrep(ts,src,true);S.mode='ai';S.ai={cost:R.cost,parts:P.parts.length,bad:R.free.length,stop:R.stop};
+ if(R.stop)S.note='The AI stopped part way ('+R.stop+'). The rest was read without AI: check it.';impDraw()}
+async function impCol(h,f){const S=IMS;if(!S)return;S.map[h]=f;S.how[h]='you';await lrSave('col',hNorm(h),{f});toast('Learned: the column "'+h+'" is '+IF[f].toLowerCase()+'. It will be read this way next time.');impFree();impDraw()}
+async function impLbl(k,f){await lrSave('label',k,{f:f||'none'});toast(f&&f!=='none'?'Learned: "'+k+':" means '+(IF[f==='link'?'thread':f]||f).toLowerCase()+'.':'Learned: "'+k+':" is part of the text.');if(IMS){impFree();impDraw()}}
+/* edits in the preview (nothing is saved until Import) */
+const impT=i=>IMP[i];
+function impRe(t){IMPX.vet([t])}
+function impSet(i,f,v){const t=impT(i);if(!t)return;if(f==='thread'){const th=IMPX.threadIn(v);t.thread=th||String(v||'').trim();t.reply=!!th&&IMPX.isReplyLink(th);const was=IMPX.blocking(t);impRe(t);if(was||IMPX.blocking(t))t.on=!IMPX.blocking(t)&&!IMPX.needsLook(t);impDraw();return}
+ if(f==='sub')t.sub=String(v||'').replace(/^\/?r\//i,'').trim();else if(f==='due')t.due=v;else if(f==='note')t.note=v;else if(f==='label')t.label=v}
+function impPc(i,k,f,v){const t=impT(i);if(t&&t.pieces[k])t.pieces[k][f]=v}
+function impOn(i,on){const t=impT(i);if(!t)return;if(on&&IMPX.blocking(t)){alert('Fix the red note on this task first.');return impDraw()}t.on=on;impDraw()}
+function impOk(i){const t=impT(i);if(!t)return;t.flags=t.flags.filter(f=>f.k!=='check'&&f.k!=='dup');t.on=!IMPX.blocking(t);impDraw()}
+function impDel(i){IMP.splice(i,1);impDraw()}
+function impBrand(i,bid){const t=impT(i);if(!t)return;const S=IMS;t.bid=bid&&bid!==S.bid?bid:undefined;
+ if(t.brandName&&bNorm(t.brandName).length>=2){lrSave('brandalias',bNorm(t.brandName),{b:bid,name:t.brandName});toast('Learned: "'+t.brandName+'" means '+impName(bid)+'.')}impDraw()}
+function impKind(i,k){const t=impT(i);if(!t)return;const po=t.pieces.find(p=>p.kind==='post');
+ if(k==='post'&&!po){const c=t.pieces[0];if(!c)return;const fl=c.body.split(/\n/)[0];t.pieces[0]={kind:'post',ptitle:fl.slice(0,300),body:c.body.slice(fl.length).trim(),links:c.links||[]};t.thread='';t.reply=false}
+ else if(k!=='post'&&po){po.kind='comment';po.body=[po.ptitle,po.body].filter(Boolean).join('\n\n');delete po.ptitle;t.reply=k==='reply'}
+ else t.reply=k==='reply';
+ const sn=String((t.pieces[0]||{}).ptitle||(t.pieces[0]||{}).body||'').replace(/\s+/g,' ').trim().slice(0,90);if(sn.length>=12)lrSave('aiex',bNorm(sn).slice(0,60),{s:sn,k});
+ impRe(t);t.on=!IMPX.blocking(t);impDraw()}
+function impCom(i,k,what){const t=impT(i);if(!t)return;const p=t.pieces[k];if(!p)return;
+ if(what==='del')t.pieces.splice(k,1);
+ else if(what==='join'){const n=t.pieces[k+1];if(!n||n.kind!=='comment')return;p.body=p.body+'\n'+n.body;p.links=(p.links||[]).concat(n.links||[]);t.pieces.splice(k+1,1);t.flags=t.flags.filter(f=>f.k!=='maybeOne')}
+ else if(what==='split'){const bits=String(p.body).split(/\n\s*\n/).map(x=>x.trim()).filter(Boolean);if(bits.length<2)return alert('Put an empty line where the comment should be split, then click Split again.');t.pieces.splice(k,1,...bits.map((b,j)=>({kind:'comment',body:b,links:j?[]:(p.links||[])})))}
+ else if(what==='add')t.pieces.push({kind:'comment',body:'',links:[]});
+ impRe(t);impDraw()}
+function impMerge(i){const a=IMP[i-1],b=IMP[i];if(!a||!b)return;b.pieces.forEach(p=>{if(p.kind==='post'&&a.pieces.some(x=>x.kind==='post')){p.kind='comment';p.body=[p.ptitle,p.body].filter(Boolean).join('\n\n');delete p.ptitle}a.pieces.push(p)});
+ if(!a.sub)a.sub=b.sub;if(!a.thread&&b.thread)a.thread=b.thread;IMP.splice(i,1);impRe(a);a.on=!IMPX.blocking(a);impDraw()}
+function impSplitTask(i){const t=IMP[i];if(!t)return;const k=t.pieces.findIndex((p,j)=>j>0&&p.kind==='comment'&&!t.pieces.some(x=>x.kind==='post'));
+ const at=t.pieces.length-1;if(at<1)return;const n=IMPX.newTask({sub:t.sub,thread:t.pieces.some(p=>p.kind==='post')?'':t.thread,pieces:t.pieces.splice(at,1),bid:t.bid});void k;IMP.splice(i+1,0,n);impRe(t);impRe(n);n.on=!IMPX.blocking(n);impDraw()}
+const IMPK={post:'New post','post+':'New post + comments under it',comment:'Comment(s) on a Reddit thread',reply:'Reply to a comment'};
+function impCard(t,i){const S=IMS,k=IMPX.kindOf(t),po=t.pieces.find(p=>p.kind==='post'),coms=t.pieces.map((p,j)=>[p,j]).filter(x=>x[0].kind==='comment'),bid=t.bid||S.bid;
+ const B=ST.brands.filter(b=>!b.archived_at&&!b.trashed_at),bad=IMPX.blocking(t);
+ const fl=t.flags.map(f=>{const c=f.k==='needlink'||f.k==='empty'?'rd':f.k==='fixed'?'s':'';
+  if(f.k==='needlink')return '<div class="impf bad"><b>Needs the Reddit link</b> of the post (or comment) this goes under. <input placeholder="Paste the Reddit link" onchange="impSet('+i+',\'thread\',this.value)"> <button class="sm" onclick="impKind('+i+',\'post\')">Make it a new post instead</button>'+(i?' <button class="sm" onclick="impMerge('+i+')">It goes under the task above</button>':'')+'</div>';
+  if(f.k==='check')return '<div class="impf warn"><b>Check this.</b> '+esc(f.m)+' <button class="sm" onclick="impOk('+i+')">It is right</button></div>';
+  if(f.k==='dup')return '<div class="impf warn"><b>Left out:</b> '+esc(f.m)+'. <button class="sm" onclick="impOk('+i+')">Import it anyway</button></div>';
+  if(f.k==='maybeOne')return '<div class="impf">'+esc(f.m)+'. <button class="sm" onclick="impCom('+i+','+(coms[f.i]?coms[f.i][1]:0)+',\'join\')">Join them</button></div>';
+  if(f.k==='rules')return '<details class="impf"><summary>Community rules for r/'+esc(t.sub)+'</summary><div class="s">'+esc(f.m)+'</div></details>';
+  return '<div class="impf '+c+'">'+esc(f.m)+'</div>'}).join('');
+ return '<div class="impc'+(t.on?'':' off')+'"><div class="row" style="margin:0;gap:8px;align-items:center"><label style="flex-direction:row;align-items:center;gap:6px;font-weight:600"><input type="checkbox" '+(t.on?'checked ':'')+(bad?'disabled ':'')+'onchange="impOn('+i+',this.checked)"> Task '+(i+1)+(t.label?': '+esc(clip(t.label,40)):t.num?' (no. '+esc(t.num)+')':'')+'</label>'
+  +'<select aria-label="Kind of work" onchange="impKind('+i+',this.value)">'+['post','comment','reply'].map(x=>'<option value="'+x+'"'+((x==='post'&&po)||(x===k)?' selected':'')+'>'+(x==='post'?(coms.length&&po?IMPK['post+']:IMPK.post):IMPK[x])+'</option>').join('')+'</select>'
+  +'<select aria-label="Brand" onchange="impBrand('+i+',this.value)">'+B.map(b=>'<option value="'+b.id+'"'+(b.id===bid?' selected':'')+'>'+esc(b.name)+'</option>').join('')+'</select>'
+  +'<input aria-label="Subreddit" style="width:150px" placeholder="r/subreddit" value="'+esc(t.sub?'r/'+t.sub:'')+'" onchange="impSet('+i+',\'sub\',this.value)">'
+  +'<span style="flex:1"></span>'+(i?'<button class="sm" title="Put this task\'s pieces into the task above" onclick="impMerge('+i+')">Merge up</button>':'')+(t.pieces.length>1?'<button class="sm" title="Make the last piece its own task" onclick="impSplitTask('+i+')">Split off last</button>':'')+'<button class="sm dng" onclick="impDel('+i+')">Delete</button></div>'
+  +(t.bid?'<div class="impf"><b>Goes to '+esc(impName(t.bid))+'</b> (the text names it). <button class="sm" onclick="impBrand('+i+',\''+S.bid+'\')">Keep it in '+esc(impName(S.bid))+'</button></div>':'')+fl
+  +(po?'<label class="impl">Title<input value="'+esc(po.ptitle||'')+'" oninput="impPc('+i+','+t.pieces.indexOf(po)+',\'ptitle\',this.value)"></label><label class="impl">Post text<textarea rows="'+Math.min(10,Math.max(3,String(po.body||'').split('\n').length+1))+'" oninput="impPc('+i+','+t.pieces.indexOf(po)+',\'body\',this.value)">'+esc(po.body||'')+'</textarea></label>'
+     :(t.thread?'<label class="impl">'+(t.reply?'Reply under this comment':'Comment on this thread')+'<input value="'+esc(t.thread)+'" onchange="impSet('+i+',\'thread\',this.value)"></label>':''))
+  +coms.map(([p,j],n)=>'<label class="impl">'+(po?'Comment '+(n+1)+' of '+coms.length+' under the post':t.reply?'Reply '+(n+1):'Comment '+(n+1)+(coms.length>1?' of '+coms.length:''))+(p.v==='miss'?' <span class="chip warn">not found in your text</span>':'')+'<textarea rows="'+Math.min(8,Math.max(2,String(p.body||'').split('\n').length+1))+'" oninput="impPc('+i+','+j+',\'body\',this.value)">'+esc(p.body||'')+'</textarea></label><div class="row impcb" style="margin:0 0 6px">'+(n<coms.length-1?'<button class="sm" onclick="impCom('+i+','+j+',\'join\')">Join with next</button>':'')+'<button class="sm" onclick="impCom('+i+','+j+',\'split\')">Split at empty line</button><button class="sm" onclick="impCom('+i+','+j+',\'del\')">Remove</button></div>').join('')
+  +'<div class="row" style="margin:4px 0 0;gap:8px;align-items:center"><button class="sm" onclick="impCom('+i+',0,\'add\')">+ Comment</button><label class="dl"><span class="s">Due</span><input type="date" value="'+esc(t.due||'')+'" onchange="impSet('+i+',\'due\',this.value)"></label>'+(t.dueText&&!t.due?'<span class="s">The text says "'+esc(t.dueText)+'"</span>':'')+'<input style="flex:1;min-width:160px" placeholder="Note for the writer (optional)" value="'+esc(t.note||'')+'" onchange="impSet('+i+',\'note\',this.value)"></div>'
+  +(t.pieces.some(p=>(p.links||[]).length)||t.media.length?'<div class="s" style="margin-top:6px">'+(t.pieces.some(p=>(p.links||[]).length)?'Links to use: '+[...new Set(t.pieces.flatMap(p=>p.links||[]))].map(u=>'<a href="'+hrefOk(u)+'" target="_blank" rel="noopener">'+esc(clip(u,50))+'</a>').join(', '):'')+(t.media.length?' &middot; Pictures/videos: '+t.media.length:'')+'</div>':'')+'</div>'}
+function impHow(){const S=IMS;if(S.kind==='rows'){const ok=IMP.filter(t=>t.on).length;return '<details class="imphow"'+(ok&&ok===IMP.length?'':' open')+'><summary><b>How I read the columns</b> (change any that are wrong: I remember it for everyone)</summary><div class="scrollx"><table class="et"><tr><th>Column in your file</th><th>Example</th><th>Read as</th></tr>'+S.heads.map(h=>{const ex=(S.rows.find(r=>String(r[h]).trim())||{})[h];return '<tr><td><b>'+esc(h)+'</b>'+(S.how[h]==='learned'||S.how[h]==='you'?' <span class="chip ok">learned</span>':'')+'</td><td class="s">'+esc(clip(String(ex==null?'':ex),70))+'</td><td><select onchange="impCol(\''+esc(String(h).replace(/\\/g,'\\\\').replace(/'/g,"\\'"))+'\',this.value)">'+Object.keys(IF).map(f=>'<option value="'+f+'"'+(S.map[h]===f?' selected':'')+'>'+IF[f]+'</option>').join('')+'</select></td></tr>'}).join('')+'</table></div></details>'}
+ const c=IMPX.textLabels(S.text),unk=Object.keys(c).filter(k=>c[k]>=2&&!lblField(k)&&!lrGet('label',k)&&!/^https?$/.test(k)),known=Object.keys(c).filter(k=>lblField(k)&&lblField(k)!=='ignore');
+ if(!unk.length&&!known.length)return '';
+ return '<details class="imphow"'+(unk.length?' open':'')+'><summary><b>Labels in your text</b>'+(unk.length?' ('+unk.length+' I do not know yet)':'')+'</summary>'
+  +(known.length?'<p class="s">Understood: '+known.map(k=>'<b>'+esc(k)+':</b> = '+esc(({task:'new task',tasknum:'task number',link:'link',thread:'post link'})[lblField(k)]||(IF[lblField(k)]||lblField(k)).toLowerCase())).join(', ')+'</p>':'')
+  +(unk.length?'<p class="s">Tell me what these labels mean once and I will remember it for everyone (the AI gets it too):</p><div class="scrollx"><table class="et">'+unk.map(k=>'<tr><td><b>'+esc(k)+':</b> <span class="s">('+c[k]+' times)</span></td><td><select onchange="impLbl(\''+esc(k.replace(/'/g,"\\'"))+'\',this.value)"><option value="">Choose...</option><option value="none">Part of the text (not a label)</option><option value="task">Starts a new task</option><option value="title">Post title</option><option value="body">Post body</option><option value="comment">A comment</option><option value="thread">Link of the post to comment under</option><option value="sub">Subreddit</option><option value="links">Links to include</option><option value="brand">Brand</option><option value="due">Deadline</option><option value="note">Notes for the writer</option><option value="ignore">Not used (ignore)</option></select></td></tr>').join('')+'</table></div>':'')+'</details>'}
+function impBody(){const S=IMS;if(!S)return '';
+ if(S.done)return '<div class="hint"><b>Import done.</b> '+esc(S.done)+' <button class="sm" onclick="IMS=null;impDraw()">OK</button></div>';
+ if(S.busy){const b=S.busy;return '<div class="cb"><b>'+esc(b.msg)+(b.b?'...':'')+'</b>'+(b.b?'<div class="prog"><i style="width:'+Math.round(b.a/b.b*100)+'%"></i></div><p class="s">'+(S.mode==='import'?b.a+' of '+b.b+' tasks':'Part '+b.a+' of '+b.b)+'. You can close this panel: the work goes on, and it is here when you come back.</p>':'')+'</div>'}
+ const on=IMP.filter(t=>t.on),look=IMP.filter(t=>!t.on&&IMPX.needsLook(t)&&!IMPX.blocking(t)),blk=IMP.filter(t=>IMPX.blocking(t));
+ const nP=on.filter(t=>t.pieces.some(p=>p.kind==='post')).length,nC=on.reduce((a,t)=>a+t.pieces.filter(p=>p.kind==='comment').length,0),aiN=IMP.reduce((a,t)=>a+t.pieces.length,0);
+ let h='<div class="cb"><div class="row" style="margin:0"><b>'+esc(S.name)+'</b><span style="flex:1"></span><span class="chip '+(S.mode==='ai'?'at':'mut')+'">'+(S.mode==='ai'?'Read by the AI and checked against your text':'Read without AI (free)')+'</span></div>'
+  +'<p>Found <b>'+IMP.length+' task'+(IMP.length==1?'':'s')+'</b>. Ready to import: <b>'+on.length+'</b> ('+nP+' new post'+(nP==1?'':'s')+', '+nC+' comment'+(nC==1?'':'s')+')'+(look.length?'. Need a look: <b>'+look.length+'</b>':'')+(blk.length?'. Missing a piece: <b>'+blk.length+'</b>':'')+'.</p>';
+ if(S.note)h+='<div class="hint">'+esc(S.note)+'</div>';
+ if(S.moved)h+='<div class="warn"><b>'+S.moved+' task'+(S.moved==1?' names':'s name')+' another brand</b>, so '+(S.moved==1?'it goes':'they go')+' there when you import. <button class="sm" onclick="IMP.forEach(x=>delete x.bid);IMS.moved=0;impDraw();toast(\'All tasks stay in '+esc(impName(S.bid)).replace(/'/g,'')+'\')">Keep all in '+esc(impName(S.bid))+'</button></div>';
+ if(S.dup)h+='<div class="hint"><b>'+S.dup+' task'+(S.dup==1?' is':'s are')+' already done</b> (the same text is in the app, or twice in this list), so '+(S.dup==1?'it is':'they are')+' left out. You can still tick '+(S.dup==1?'it':'them')+'.</div>';
+ if(S.mode==='ai'&&S.freeN&&Math.abs(S.freeN-aiN)>0)h+='<p class="s">For comparison: the free reading found '+S.freeN+' piece'+(S.freeN==1?'':'s')+', the AI found '+aiN+'.</p>';
+ if(S.left&&S.left.length)h+='<details class="imphow"><summary><b>'+S.left.length+' bit'+(S.left.length==1?'':'s')+' of your text '+(S.left.length==1?'is':'are')+' not in any task</b> (check nothing is missing)</summary>'+S.left.map(x=>'<div class="s" style="white-space:pre-wrap;border-left:3px solid var(--hair);padding-left:8px;margin:6px 0">'+esc(clip(x,600))+'</div>').join('')+'</details>';
+ h+=impHow();
+ h+=IMP.length?IMP.map(impCard).join(''):'<p class="s">Nothing was found yet. Try <b>Read with AI</b>, or open the box above and tell me what the columns or labels mean.</p>';
+ if(S.ai)h+='<p class="s">The AI read '+S.ai.parts+' part'+(S.ai.parts==1?'':'s')+' (cost $'+S.ai.cost.toFixed(4)+')'+(S.ai.bad?'. '+S.ai.bad+' part'+(S.ai.bad==1?'':'s')+' could not be read by the AI and '+(S.ai.bad==1?'was':'were')+' read without it':'')+'.</p>';
+ const est=aiPlanOf(impText(),'tasks',S.bid).est;
+ h+='<div class="row">'+(on.length?'<button class="p" onclick="doImport()">Import '+on.length+' task'+(on.length==1?'':'s')+'</button>':'')+(S.mode==='ai'?'<button onclick="impFree();impDraw()">Show the free reading</button>':'<button'+(on.length&&on.length===IMP.length?'':' class="p"')+' onclick="impAI()">Read with AI (about $'+Math.max(est,0.001).toFixed(3)+')</button>')+'<button onclick="IMS=null;IMP=[];impDraw()">Cancel</button></div>'
+  +'<p class="s">Nothing is added until you press Import. What you pasted stays in the box until the import is done.'+(LR.local?' What I learn is kept in this browser until the database update is installed.':'')+'</p></div>';
+ return h}
+async function doImport(){const S=IMS;if(!S||S.busy)return;const go=IMP.filter(t=>t.on&&!IMPX.blocking(t));if(!go.length)return alert('Nothing is ticked to import.');
+ S.mode0=S.mode;S.mode='import';impSay(S,'Importing',0,go.length);const done=[];let fail='';
+ for(let i=0;i<go.length;i++){const t=go[i],bid=t.bid||S.bid,hasPost=t.pieces.some(p=>p.kind==='post');
+  const o={brand_id:bid,label:t.label||'',sub:t.sub||'',thread:hasPost?'':t.thread};if(t.due)o.due_on=t.due;if(String(t.note||'').trim())o.note=String(t.note).trim();
+  let r=await insTask(o,hasPost?'post':'comment');if(r.error&&/note|due_on/i.test(r.error.message||'')){delete o.note;r=await insTask(o,hasPost?'post':'comment')}
+  if(r.error){fail=r.error.message;break}
+  const{error:e2}=await sb.from('pieces').insert(t.pieces.map((p,k)=>({task_id:r.data.id,brand_id:bid,sort:k,kind:p.kind,ptitle:p.kind==='post'?(p.ptitle||null):null,body:p.body||'',links:[...new Set((p.links||[]).concat(k===0?t.media||[]:[]))]})));
+  if(e2){await sb.from('tasks').delete().eq('id',r.data.id);fail=e2.message;break}
+  done.push(t);if(S===IMS){S.busy={msg:'Importing',a:i+1,b:go.length};impDraw()}}
+ if(S.kind==='rows')for(const h of S.heads)if(S.how[h]!=='learned'&&S.how[h]!=='you'&&S.map[h]!=='ignore')await lrSave('col',hNorm(h),{f:S.map[h]});
+ const dupLeft=IMP.filter(t=>!t.on&&t.flags.some(f=>f.k==='dup')).length,otherLeft=IMP.filter(t=>!go.includes(t)).length-dupLeft;
+ let sum=IMPX.summary(done,impName(S.bid),impName)+(dupLeft?'; '+dupLeft+' left out as already done':'')+(otherLeft>0?'; '+otherLeft+' not ticked, so not added':'')+'.';
+ new Set(done.map(t=>t.bid||S.bid)).forEach(b=>{if(ST.attBrands)delete ST.attBrands[b]});
+ if(fail){IMP=IMP.filter(t=>!done.includes(t));S.busy=null;S.mode=S.mode0;S.note=(done.length?sum+' Then it stopped: ':'Nothing was added: ')+fail+'. The rest is still here: press Import again.'}
+ else{impKeep('');const b=$('imp_paste');if(b)b.value='';IMP=[];if(S===IMS)IMS={done:sum,name:S.name}}
+ await load();draw();
+ if(done.length)botSay('**Import done**\n'+sum+' They are in Drafts, ready to publish.',{open:false});toast(done.length+' task'+(done.length==1?'':'s')+' added')}
 function dlTemplate(kind){
  if(kind==='xlsx'){const r=[HEAD2,
   [1,'Post 1','New posts','1 of 3','New post','PUBLISH A NEW POST in r/devops. Use the post title and post body below.','r/devops','Best CRM for a 10-person team?','Body of the post goes here.','','https://example.com','','To do',''],
@@ -1385,10 +1414,10 @@ function dlTemplate(kind){
  else fsave('tasks-template.txt','TASK: Post with two comments\nSUBREDDIT: r/devops\nPOST TITLE: Best CRM for a 10-person team?\nPOST BODY: The body of the post goes here.\nIt can run over several lines.\nLINKS: https://example.com\nCOMMENT TEXT: First comment on that post.\nCOMMENT TEXT: Second comment on that post.\n====\nTASK: Comment on an existing post\nSUBREDDIT: r/saas\nPOST TO COMMENT UNDER: https://www.reddit.com/r/saas/comments/abc123/some_thread/\nCOMMENT TEXT: Your comment text goes here.\n====\n','text/plain');
 }
 const importHtml=()=>'<div class="cb"><div class="row" style="margin:0"><b>Import or paste tasks</b><span style="flex:1"></span><button onclick="pn(\'\')">Close</button></div>'
- +'<p class="s">Paste tasks or upload a file in any layout. The AI reads it and works out each task: a new post (title, text, community), a comment on an existing thread (the thread link and the comment), or comments to go under one of the new posts. You check everything in the preview before anything is added.</p>'
- +'<textarea id="imp_paste" rows="8" style="width:100%" placeholder="Paste the tasks here: from WhatsApp, an email, a doc, a sheet... any layout."></textarea>'
+ +'<p class="s">Paste tasks or upload a file in any layout. The AI reads it and works out each task: a new post (title, text, community), a comment on an existing thread (the thread link and the comment), comments to go under one of the new posts, or a reply to a comment. Every text it returns is checked against what you gave, and you check everything in the preview before anything is added. Pastes always use the AI; files use it only when the free reading is not sure. You are asked first if it would cost more than 5 cents.</p>'
+ +'<textarea id="imp_paste" rows="8" style="width:100%" oninput="impKeep(this.value)" placeholder="Paste the tasks here: from WhatsApp, an email, a doc, a sheet... any layout.">'+esc(IMPT)+'</textarea>'
  +'<div class="row"><button class="p" onclick="impPaste(1)">Read with AI</button><button onclick="impPaste(0)">Read without AI (free)</button><span class="s">or</span><label class="btn">Upload a file<input type="file" accept=".xlsx,.xls,.csv,.ods,.docx,.pdf,.txt,.md" hidden onchange="onFile(this)"></label></div>'
- +'<p class="s">Files: Excel, CSV, Word (.docx), PDF or text. Templates if you want them: <a href="#" onclick="dlTemplate(\'xlsx\');return false">Excel</a> &middot; <a href="#" onclick="dlTemplate(\'txt\');return false">Text / Word</a>. When you correct a column or label in the preview, it is remembered for everyone next time.</p><div id="imp"></div></div>';
+ +'<p class="s">Files: Excel, CSV, Word (.docx), PDF or text. Templates if you want them: <a href="#" onclick="dlTemplate(\'xlsx\');return false">Excel</a> &middot; <a href="#" onclick="dlTemplate(\'txt\');return false">Text / Word</a>. When you correct a column, a label, a kind of work or a brand in the preview, it is remembered for everyone next time.</p><div id="imp">'+impBody()+'</div></div>';
 
 /* ---------- brands (admin) ---------- */
 async function newBrand(){const n=prompt('Brand name');if(!n||!n.trim())return;const{data,error}=await sb.from('brands').insert({name:n.trim()}).select().single();if(error)return alert(error.message);ST.bid=data.id;await load();draw()}
@@ -1443,7 +1472,7 @@ function taskCard(t,mode,m){
  const acts=(drf?(can('task_assign')?asgSel(t):'')+G('work_add','<button onclick="addC(\''+t.id+'\')">+ Comment</button>')+'<label class="dl" title="Deadline (optional)"><span class="s">Due</span><input type="date" value="'+esc(t.due_on||'')+'" onchange="setDue(\''+t.id+'\',this.value)"></label>'
 +G('work_delete','<button onclick="trashTask(\''+t.id+'\')">Trash</button>')
   :mnu('Task',[G('brand_archive','<button onclick="arcTask(\''+t.id+'\')">Archive</button><button title="Pinned tasks are never archived automatically" onclick="keepTask(\''+t.id+'\','+(t.keep?0:1)+')">'+(t.keep?'Unpin':'Pin')+'</button>'),G('work_delete','<button class="dng" onclick="trashTask(\''+t.id+'\')">Trash</button>')]));
- return '<div class="task'+(catOf(t)==='comment'?' cc':'')+(drf&&SEL.drafts.has(t.id)?' tseld':'')+'"><div class="row" style="margin:0"><div style="flex:1"><div class="t">'+(drf&&can('work_delete')?selBox('drafts',t.id):'')+'<span class="num2">'+esc(tnum(t,m))+'</span>'+esc(tlabel(t))+(t.keep?' <span class="chip at">Pinned</span>':'')+'</div><div class="s">'+(t.sub?'r/'+esc(t.sub):'')+(grp?' &middot; <span class="chip at">post + '+nCom+' comment'+(nCom==1?'':'s')+' under it</span>':'')+(t.thread?' &middot; comment under <a href="'+hrefOk(t.thread)+'" target="_blank" rel="noopener">this post</a>':'')+(t.assignee?' &middot; assigned to '+esc(pname(t.assignee)):'')+' '+dueChip(t)+'</div></div><div class="a">'+acts+'</div></div>'+pcGroup(t,ps,shown)+'</div>';
+ return '<div class="task'+(catOf(t)==='comment'?' cc':'')+(drf&&SEL.drafts.has(t.id)?' tseld':'')+'"><div class="row" style="margin:0"><div style="flex:1"><div class="t">'+(drf&&can('work_delete')?selBox('drafts',t.id):'')+'<span class="num2">'+esc(tnum(t,m))+'</span>'+esc(tlabel(t))+(t.keep?' <span class="chip at">Pinned</span>':'')+'</div><div class="s">'+(t.sub?'r/'+esc(t.sub):'')+(grp?' &middot; <span class="chip at">post + '+nCom+' comment'+(nCom==1?'':'s')+' under it</span>':'')+(t.thread?(info(t.thread).type==='comment'?' &middot; reply to <a href="'+hrefOk(t.thread)+'" target="_blank" rel="noopener">this comment</a>':' &middot; comment under <a href="'+hrefOk(t.thread)+'" target="_blank" rel="noopener">this post</a>'):'')+(t.assignee?' &middot; assigned to '+esc(pname(t.assignee)):'')+' '+dueChip(t)+'</div>'+(t.note?'<div class="s tnote">Note for the writer: '+esc(t.note)+'</div>':'')+'</div><div class="a">'+acts+'</div></div>'+pcGroup(t,ps,shown)+'</div>';
 }
 /* ---- dates: show work done in a period, newest or oldest first (admin, team members, clients, reports) ---- */
 const DT={r:'',f:'',t:'',s:''};try{Object.assign(DT,JSON.parse(localStorage.getItem('rm_dt')||'{}'))}catch(e){}
@@ -2211,7 +2240,7 @@ function workView(){
 }
 function wList(){return wListFor(ST.bid,null,ST.mf)}
 function wListFor(bid,ids,f){const m=numbered(bid);f=f||'all';const mst=ST.mst||'',okP=p=>(!mst||p.status===mst)&&(!dtOn()||(!!p.url&&inDT(p))),dts=dtSort('task'),lw=t=>Math.max(pWhen(t),...ST.pieces.filter(p=>p.task_id===t.id&&(!dtOn()||okP(p))).map(pWhen));
- const out=CATS.map(c=>{if(f==='post'||f==='comment'){if(c[0]!==f)return ''}const cards=ST.tasks.filter(t=>(ST.tok||t.brand_id===bid)&&(!ids||ids.has(t.id))&&m[t.id]&&m[t.id].k===c[0]&&!t.archived_at&&(f!=='todo'||ST.pieces.some(p=>p.task_id===t.id&&!p.url))&&(f!=='due'||(dueOf(t)&&dday(dueOf(t))<=7&&!isDone(t)))&&(!(mst||dtOn())||ST.pieces.some(p=>p.task_id===t.id&&okP(p)))).sort(f==='due'?(a,b)=>(dueOf(a)||'9').localeCompare(dueOf(b)||'9'):dts==='task'?bySeq(m):(a,b)=>dts==='old'?lw(a)-lw(b):lw(b)-lw(a)).map(t=>'<div class="task'+(c[0]==='comment'?' cc':'')+'"><div class="t"><span class="num2">'+esc(tnum(t,m))+'</span>'+esc(tlabel(t))+'</div><div class="s">'+(t.sub?'r/'+esc(t.sub):'')+(t.thread?' &middot; comment under <a href="'+hrefOk(t.thread)+'" target="_blank" rel="noopener">this post</a>':'')+' '+dueChip(t)+'</div>'+pcGroup(t,ST.pieces.filter(p=>p.task_id===t.id),ST.pieces.filter(p=>p.task_id===t.id&&okP(p)),false)+'</div>').join('');return cards?'<div class="cat'+(c[0]==='comment'?' cc':'')+'">'+c[1]+' <small>'+(cards.split('class="task').length-1)+'</small></div>'+cards:''}).join('');
+ const out=CATS.map(c=>{if(f==='post'||f==='comment'){if(c[0]!==f)return ''}const cards=ST.tasks.filter(t=>(ST.tok||t.brand_id===bid)&&(!ids||ids.has(t.id))&&m[t.id]&&m[t.id].k===c[0]&&!t.archived_at&&(f!=='todo'||ST.pieces.some(p=>p.task_id===t.id&&!p.url))&&(f!=='due'||(dueOf(t)&&dday(dueOf(t))<=7&&!isDone(t)))&&(!(mst||dtOn())||ST.pieces.some(p=>p.task_id===t.id&&okP(p)))).sort(f==='due'?(a,b)=>(dueOf(a)||'9').localeCompare(dueOf(b)||'9'):dts==='task'?bySeq(m):(a,b)=>dts==='old'?lw(a)-lw(b):lw(b)-lw(a)).map(t=>'<div class="task'+(c[0]==='comment'?' cc':'')+'"><div class="t"><span class="num2">'+esc(tnum(t,m))+'</span>'+esc(tlabel(t))+'</div><div class="s">'+(t.sub?'r/'+esc(t.sub):'')+(t.thread?(info(t.thread).type==='comment'?' &middot; reply to <a href="'+hrefOk(t.thread)+'" target="_blank" rel="noopener">this comment</a>':' &middot; comment under <a href="'+hrefOk(t.thread)+'" target="_blank" rel="noopener">this post</a>'):'')+' '+dueChip(t)+'</div>'+pcGroup(t,ST.pieces.filter(p=>p.task_id===t.id),ST.pieces.filter(p=>p.task_id===t.id&&okP(p)),false)+'</div>').join('');return cards?'<div class="cat'+(c[0]==='comment'?' cc':'')+'">'+c[1]+' <small>'+(cards.split('class="task').length-1)+'</small></div>'+cards:''}).join('');
  return out||'<div class="empty">'+(f==='todo'?'Nothing left to do here. Nice work.':'Nothing here.')+'</div>'}
 const myBar=ps=>{const t=ps.length,d=ps.filter(p=>p.url).length,pc2=t?Math.round(d/t*100):0;return '<div class="cb"><div class="row" style="margin:0"><b>Your progress</b><span style="flex:1"></span><span class="s">'+d+' of '+t+' published ('+pc2+'%)</span></div><div class="bar" style="margin-top:8px"><i style="width:'+pc2+'%"></i></div></div>'};
 function memberPreview(){
@@ -2275,61 +2304,25 @@ async function selDo(k,what){const ids=selLive(k);if(!ids.length)return;if(needV
  if(what==='trash'){if(!confirm('Move '+N+' task'+pl+' to Trash?\n\nYou can restore them for '+trashDays()+' days. Money earned from published items is kept.'))return;if(!(await updTasks(ids,{trashed_at:nowIso()})))return;SEL[k].clear();await reload();toast('Moved '+N+' task'+pl+' to Trash');return}
  if(what==='purge'){if(!confirm('Delete '+N+' task'+pl+' forever? This cannot be undone.'))return;for(let i=0;i<ids.length;i+=100){const{error}=await sb.from('tasks').delete().in('id',ids.slice(i,i+100));if(error)return alert(error.message)}SEL[k].clear();await reload();toast('Deleted '+N+' task'+pl+' forever')}}
 
-/* ===== AI reader: any length, read in small pieces by ChatGPT through your AnyAPI key ===== */
-const AI_MAX=1380,AI_PRICE=0.0018;
-function aiChunks(t){const out=[];let cur='';const push=()=>{if(cur.trim())out.push(cur.trim());cur=''};
- String(t||'').replace(/\r/g,'').split('\n').forEach(line=>{
-  if(line.length>AI_MAX){push();let x=line;while(x.length>AI_MAX){let k=x.lastIndexOf('. ',AI_MAX);if(k<AI_MAX/2)k=AI_MAX;out.push(x.slice(0,k+1).trim());x=x.slice(k+1)}cur=x;return}
-  const brk=!line.trim()||/^\s*(task|post|comment|reply|brand|client)\b/i.test(line);
-  if(cur.length+line.length+1>AI_MAX||(brk&&cur.length>AI_MAX*.7))push();cur+=line+'\n'});push();return out}
-const aiCost=t=>aiChunks(t).length*AI_PRICE;
-async function aiReadAll(text,mode,prog){const parts=aiChunks(text),rows=[];let cost=0,bad=0,done=0,stop='';
- const one=async i=>{if(stop)return;try{const d=await apiCall({op:'airead',mode,text:parts[i]});cost+=Number(d.cost||0);if(d.ok===false){bad++;return}(d.rows||[]).forEach(r=>{r._part=i;rows.push(r)})}catch(e){if(e&&e.apiFatal)stop=e.message;else bad++}done++;prog&&prog(done,parts.length)};
- for(let i=0;i<parts.length;i+=3)await Promise.all([i,i+1,i+2].filter(k=>k<parts.length).map(one));
- rows.sort((a,b)=>a._part-b._part);return {rows,cost,bad,parts:parts.length,stop}}
-/* Import with AI: the AI knows the kinds of work in this app and the brands, and says which brand each task is for */
-function aiTaskAsk(){const other=ST.brands.filter(b=>!b.archived_at&&b.id!==ST.bid).map(b=>b.name).join(', ').slice(0,220);
- return 'Do not search the web. You sort Reddit marketing tasks for an agency app. Kinds of work: a NEW POST (title, body, subreddit); a COMMENT on an existing Reddit thread (thread_link = that thread, body = the comment); COMMENTS under one of the new posts in this list (empty thread_link, same task as that post). The text below is in any layout. Return JSON only: an array of {"kind":"post" or "comment","subreddit":"","title":"","body":"","thread_link":"","task":"","brand":""}. task = any task number or name; brand = the brand the task is for if named (we are working on '+((ST.bmap[ST.bid]||{}).name||'')+(other?'; other brands: '+other:'')+'). Copy the texts exactly; skip notes that are not tasks. Text:\n'}
-async function aiReadTasks(text,prog){const ask=aiTaskAsk(),room=Math.max(700,1990-ask.length),parts=[];let cur='';
- String(text).split(/\n/).forEach(l=>{while(l.length>room){if(cur)parts.push(cur),cur='';parts.push(l.slice(0,room));l=l.slice(room)}if((cur+'\n'+l).length>room){if(cur.trim())parts.push(cur);cur=l}else cur=cur?cur+'\n'+l:l});if(cur.trim())parts.push(cur);
- const rows=[];let cost=0,bad=0,done=0,stop='';
- const js=a=>{const t=String(a||'').replace(/\\([\[\]_*])/g,'$1').replace(/```(?:json)?/g,''),i=t.indexOf('['),z=t.lastIndexOf(']');if(i<0||z<=i)return null;try{const j=JSON.parse(t.slice(i,z+1));return Array.isArray(j)?j.filter(x=>x&&typeof x==='object'):null}catch(e){return null}};
- const one=async i=>{if(stop)return;try{const d=await apiCall({op:'ask',prompt:ask+parts[i]});cost+=Number(d.cost||0);const r=d.ok!==false&&js(d.answer);if(!r){bad++}else r.forEach(x=>{x._part=i;rows.push(x)})}catch(e){if(e&&e.apiFatal)stop=e.message;else bad++}done++;prog&&prog(done,parts.length)};
- for(let i=0;i<parts.length;i+=3)await Promise.all([i,i+1,i+2].filter(k=>k<parts.length).map(one));
- rows.sort((a,b)=>a._part-b._part);return {rows,cost,bad,parts:parts.length,stop}}
-// after the AI: put each task in the brand it names, and leave out work that is already in the app
-function impPlace(ts){const nb=x=>String(x||'').toLowerCase().replace(/\s+/g,' ').trim();
- const have=new Set((ST.allP||ST.pieces||[]).map(p=>nb(p.body)).filter(x=>x.length>=25));let moved=0,dup=0;
- ts.forEach(t=>{if(t.brandName){const b=wdaBrandOf(t.brandName);if(b&&b.id!==ST.bid){t.bid=b.id;moved++}}
-  if(!t.err&&t.pieces.length&&t.pieces.every(p=>{const k=nb(p.kind==='post'?(p.body||p.ptitle):p.body);return k.length>=25&&have.has(k)})){t.err='Already in the app (the same text exists)';dup++}});
- return {moved,dup}}
-function aiToTasks(rows){const tasks=[],byTask={};let lastPost=null;
- rows.forEach(r=>{const kind=/comment|reply/i.test(r.kind||'')?'comment':'post',sub=String(r.subreddit||'').replace(/^\/?r\//i,'').trim(),th=String(r.thread_link||''),tk=String(r.task||'').trim(),title=String(r.title||'').trim(),body=String(r.body||'').trim();
-  if(kind==='post'&&!title&&!body)return;if(kind==='comment'&&!body)return;
-  const thr=RTHREAD.test(th)?norm((th.match(/https?:\/\/\S+/)||[th])[0]):'';let t=tk&&byTask[tk];
-  if(t&&kind==='comment'&&thr&&t.thread&&t.thread!==thr)t=null;
-  if(kind==='post'&&t&&t.pieces.some(p=>p.kind==='post'))t=null;
-  if(!t&&kind==='comment'&&!thr&&lastPost)t=lastPost;
-  if(!t){t={label:tk&&isNaN(tk)?tk:'',sub,thread:'',pieces:[],ai:true};tasks.push(t);if(tk)byTask[tk]=t}
-  if(!t.sub)t.sub=sub;if(!t.brandName&&String(r.brand||'').trim())t.brandName=String(r.brand).trim();
-  if(kind==='post'){t.pieces.unshift({kind:'post',ptitle:title,body,links:[]});lastPost=t}
-  else{if(thr&&!t.pieces.some(p=>p.kind==='post'))t.thread=thr;t.pieces.push({kind:'comment',body,links:[]})}});
- return tasks}
-function impText(){const S=IMS;if(!S)return '';if(S.kind==='text')return S.text;
- return S.rows.map((r,i)=>'Row '+(i+1)+': '+S.heads.filter(h=>String(r[h]==null?'':r[h]).trim()).map(h=>h+': '+String(r[h]).trim()).join(' | ')).join('\n')}
-async function impAI(quiet){const S=IMS;if(!S)return;const t=impText(),n=aiChunks(t).length;if(!n)return alert('There is no text to read in this file.');
- if(!(quiet&&n*AI_PRICE<0.05)&&!confirm('Read this file with AI?\n\nIt is read in '+n+' small part'+(n==1?'':'s')+' by ChatGPT through your AnyAPI key, about $'+(n*AI_PRICE).toFixed(3)+' in total. You still check everything before it is imported.'))return;
- const box=$('imp');const say=(a,b)=>{if(box)box.innerHTML='<div class="cb"><b>Reading with AI...</b><div class="prog"><i style="width:'+Math.round(a/b*100)+'%"></i></div><p class="s">Part '+a+' of '+b+'</p></div>'};say(0,n);
- let R=await aiReadTasks(t,say);if(!R.stop&&!R.rows.length)R=await aiReadAll(t,'tasks',say);
- if(R.stop){impDraw();return alert('Stopped: '+R.stop)}
- const ts=vet(aiToTasks(R.rows));if(!ts.length){impDraw();return alert('The AI did not find any tasks in this file.'+(R.bad?' ('+R.bad+' part'+(R.bad==1?'':'s')+' could not be read)':''))}
- const pl=impPlace(ts);IMP=ts;S.ai={cost:R.cost,bad:R.bad,parts:R.parts};impDraw();
- if(pl.moved||pl.dup){const box=$('imp'),d=document.createElement('div');d.className='warn';d.style.marginBottom='10px';
-  const names=[...new Set(ts.filter(x=>x.bid).map(x=>(ST.bmap[x.bid]||{}).name))].join(', ');
-  d.innerHTML=(pl.moved?'<b>'+pl.moved+' task'+(pl.moved==1?' names':'s name')+' another brand</b> ('+esc(names)+'), so '+(pl.moved==1?'it goes':'they go')+' there when you import. <button onclick="IMP.forEach(x=>delete x.bid);this.parentNode.remove();toast(\'All tasks stay in this brand\')">Keep all in this brand</button>':'')
-   +(pl.dup?(pl.moved?'<br>':'')+'<b>'+pl.dup+' task'+(pl.dup==1?' is':'s are')+' already in the app</b> (same text), so '+(pl.dup==1?'it is':'they are')+' left out.':'');
-  if(box)box.prepend(d)}}
-
+/* ===== AI reader: any length, read in parts that fit one AI question (AnyAPI, at most 2,000 characters each) ===== */
+const AI_PRICE=0.0018;
+function aiPlanOf(text,mode,bid){bid=bid||ST.bid;const ask=mode==='done'?IMPX.doneAsk():IMPX.taskAsk({brand:(ST.bmap[bid]||{}).name||'',others:ST.brands.filter(b=>!b.archived_at&&!b.trashed_at&&b.id!==bid).map(b=>b.name),examples:IMPX.examples(LR.rows)});
+ const parts=String(text||'').trim()?IMPX.split(text,IMPX.MAXP-10-ask.length):[];return {ask,parts,mode,est:parts.length*AI_PRICE}}
+const aiCost=(t,mode)=>aiPlanOf(t,mode||'tasks').est;
+const AI_STOP=['no_key','bad_key','no_credit','not_allowed','not_signed_in','no_function'];
+/* each part: asked once, and once more after a short wait if the answer is missing or unclear; parts that still fail
+   are listed in .free so the caller reads them without AI (nothing is lost) */
+async function aiRun(P,prog){const n=P.parts.length,out={rows:[],cost:0,free:[],stop:'',parts:n};let done=0;
+ const one=async i=>{for(let a=0;a<2&&!out.stop;a++){if(a)await new Promise(z=>setTimeout(z,2000));
+   try{const d=await apiCall({op:'ask',prompt:P.ask+P.parts[i]},null,{retry:0});out.cost+=Number(d.cost||0);const r=IMPX.parseJson(d.answer);if(r){r.forEach(x=>{x._part=i;out.rows.push(x)});done++;prog&&prog(done,n);return}}
+   catch(e){out.cost+=0;if(e&&AI_STOP.includes(e.code)){out.stop=e.message;break}}}
+  out.free.push(i);done++;prog&&prog(done,n)};
+ for(let i=0;i<n;i+=3)await Promise.all([i,i+1,i+2].filter(k=>k<n).map(one));
+ out.rows.sort((a,b)=>a._part-b._part);out.free.sort((a,b)=>a-b);return out}
+/* the same reader for Write a batch: posts with their comments, or numbered comments */
+async function impReadAI(text,say){await lrLoad();const P=aiPlanOf(text,'tasks');const R=await aiRun(P,(a,b)=>say&&say('The AI is reading part '+a+' of '+b+'...'));
+ let ts=IMPX.fromAI(R.rows);R.free.forEach(i=>{IMPX.parseText(P.parts[i],{label:lrLabel}).forEach(t=>{t.flags.push({k:'check',m:'read without AI'});ts.push(t)})});
+ IMPX.verify(ts,text);IMPX.vet(ts);return {tasks:ts,cost:R.cost,stop:R.stop,bad:R.free.length,parts:P.parts.length}}
 /* ===== Upload work done for all brands (admin): find the exact task for each published link ===== */
 const WDA={on:false,items:[],res:null,msg:'',busy:'',raw:'',files:[],check:true,saveText:false,cost:0};
 function wdaOpen(){WDA.on=!WDA.on;draw()}
@@ -2375,12 +2368,16 @@ function wdaMatch(){if(!WDA.items.length){WDA.res=null;return}
  res.m.forEach(x=>{x.b=ST.bmap[x.p.brand_id]||{};if(x.it._hb&&x.it._hb!==x.p.brand_id)x.it._hint=''});res.todo=allP.filter(p=>!p.url&&p.status==='todo'&&!used.has(p.id));WDA.res=res}
 function wdaHand(i,pid){const R=WDA.res;if(!R||!pid)return;const it=R.u[i],p=R.todo.find(x=>x.id===pid);if(!it||!p)return;if(it.brand&&bNorm(it.brand).length>=2)lrSave('brandalias',bNorm(it.brand),{b:p.brand_id,name:it.brand});R.u.splice(i,1);R.todo=R.todo.filter(x=>x.id!==pid);R.m.push({it,p,t:ST.tmap[p.task_id]||{},b:ST.bmap[p.brand_id]||{},how:'hand',sim:wdSim(it.text,p.body),on:true});wdaDraw()}
 function wdaPickB(i,bid){const R=WDA.res;if(!R||!R.u[i])return;R.u[i]._pb=bid;wdaDraw()}
-async function wdaAI(){const t=WDA.raw;if(!t.trim())return alert('Upload a file or paste text first.');const n=aiChunks(t).length;
- if(!confirm('Read everything again with AI?\n\nIt is read in '+n+' small part'+(n==1?'':'s')+' by ChatGPT through your AnyAPI key, about $'+(n*AI_PRICE).toFixed(3)+'. It finds the links, the text written for each one and any brand names.'))return;
- const R=await aiReadAll(t,'done',(a,b)=>{WDA.busy='Reading with AI: part '+a+' of '+b+'...';wdaDraw()});WDA.cost+=R.cost;
- if(R.stop){WDA.busy='';wdaDraw();return alert('Stopped: '+R.stop)}
- const items=R.rows.map(r=>{let L_=String(r.link||'').trim();if(L_&&!/^https?:/i.test(L_)&&/reddit\.com/i.test(L_))L_='https://'+L_.replace(/^\/+/,'');const u=(L_.match(RURL)||[])[0];return u?{url:rqClean(u),text:String(r.text||''),title:String(r.title||''),brand:String(r.brand||''),st:wdaSt(r.status)}:null}).filter(Boolean);
- WDA.msg='AI read '+R.parts+' part'+(R.parts==1?'':'s')+' and found '+items.length+' link'+(items.length==1?'':'s')+' (cost $'+R.cost.toFixed(4)+')'+(R.bad?'. '+R.bad+' part'+(R.bad==1?'':'s')+' could not be read':'')+'.';
+async function wdaAI(){const t=WDA.raw;if(!t.trim())return alert('Upload a file or paste text first.');await lrLoad();const P=aiPlanOf(t,'done');
+ if(P.est>0.05&&!confirm('Read everything again with AI?\n\nIt is read in '+P.parts.length+' parts: about $'+P.est.toFixed(2)+'. It finds the links, the text written for each one and any brand names.'))return;
+ const R=await aiRun(P,(a,b)=>{WDA.busy='Reading with AI: part '+a+' of '+b+'...';wdaDraw()});WDA.cost+=R.cost;
+ const inFile=new Set((t.match(RURL)||[]).map(u=>rqKey(rqClean(u))));let made=0;
+ const items=R.rows.map(r=>{let L_=String(r.link||'').trim();if(L_&&!/^https?:/i.test(L_)&&/reddit\.com/i.test(L_))L_='https://'+L_.replace(/^\/+/,'');const u=(L_.match(RURL)||[])[0];if(!u)return null;const cu=rqClean(u);
+  /* a link the AI gives that is not in the file is never used */
+  if(!inFile.has(rqKey(cu))){made++;return null}
+  return {url:cu,text:String(r.text||''),title:String(r.title||''),brand:String(r.brand||''),st:wdaSt(r.status)}}).filter(Boolean);
+ R.free.forEach(i=>{wdaText(P.parts[i]).forEach(x=>items.push(x))});
+ WDA.msg='AI read '+R.parts+' part'+(R.parts==1?'':'s')+' and found '+items.length+' link'+(items.length==1?'':'s')+' (cost $'+R.cost.toFixed(4)+')'+(R.free.length?'. '+R.free.length+' part'+(R.free.length==1?'':'s')+' were read without AI'+(R.stop?' ('+R.stop+')':''):'')+(made?'. '+made+' link'+(made==1?'':'s')+' the AI gave '+(made==1?'is':'are')+' not in your file, so '+(made==1?'it was':'they were')+' left out':'')+'.';
  const keep=WDA.raw;WDA.raw='';wdaAdd(items,keep)}
 async function wdaApply(){const R=WDA.res;if(!R)return;const use=R.m.filter(x=>x.on);if(!use.length&&!(WDA.recheck&&R.dup.length))return alert('Nothing is ticked.');
  if(!confirm('Fill in '+use.length+' published link'+(use.length==1?'':'s')+'?\n\nEach task is marked as published'+(WDA.check?' and checked on Reddit straight away (about $0.002 each)':'')+'.'))return;
@@ -2393,7 +2390,7 @@ async function wdaApply(){const R=WDA.res;if(!R)return;const use=R.m.filter(x=>x
  for(const x of done){const n=bNorm(x.it.brand);if(n.length>=2&&!lrGet('brandalias',n)&&bNorm((ST.bmap[x.p.brand_id]||{}).name)!==n)await lrSave('brandalias',n,{b:x.p.brand_id,name:x.it.brand})}
  let live=0,del=0,unk=0;
  if(WDA.check&&done.length){const ids=done.map(x=>x.p.id);for(let i=0;i<ids.length;i+=2){WDA.busy='Checking on Reddit: '+Math.min(i+2,ids.length)+' of '+ids.length+'...';wdaDraw();
-  try{const d=await apiCall({op:'checksave',pids:ids.slice(i,i+2)});(d.results||[]).forEach(x=>{CHK[x.id]=x.s;x.s==='live'?live++:x.s==='removed'?del++:unk++})}catch(e){if(e&&e.apiFatal){WDA.msg='Checking stopped: '+e.message;break}unk+=Math.min(2,ids.length-i)}}}
+  try{const d=await apiCall({op:'checksave',pids:ids.slice(i,i+2)});(d.results||[]).forEach(x=>{CHK[x.id]=x.s;x.s==='live'?live++:x.s==='removed'?del++:unk++})}catch(e){unk+=ids.length-i;if(e&&(e.code==='net'||e.apiFatal)){WDA.slow=e.code==='net'?'Reddit did not answer in time, so ':'The check could not run now ('+e.message+'), so ';break}}}}
  /* what the file said, used only where Reddit gave no answer (the scheduled checker still confirms it later) */
  let fromFile=0;for(const x of done){const st=x.it.st;if(!st||CHK[x.p.id]==='live'||CHK[x.p.id]==='removed')continue;
   const{data:pc}=await sb.from('pieces').select('hist').eq('id',x.p.id).maybeSingle();const h=((pc&&pc.hist)||[]).concat([{t:Date.now(),s:st,m:'the uploaded file says '+(st==='live'?'live':'deleted')}]).slice(-400);
@@ -2401,12 +2398,12 @@ async function wdaApply(){const R=WDA.res;if(!R)return;const use=R.m.filter(x=>x
  /* links that were already filled in: check them again if asked */
  let rc=0;if(WDA.recheck&&R.dup.length){const ids=R.dup.map(it=>{const p=ST.pieces.find(q=>q.url&&rqKey(q.url)===rqKey(it.url));return p&&p.id}).filter(Boolean);
   for(let i=0;i<ids.length;i+=2){WDA.busy='Checking again on Reddit: '+Math.min(i+2,ids.length)+' of '+ids.length+'...';wdaDraw();try{const d=await apiCall({op:'checksave',pids:ids.slice(i,i+2)});rc+=(d.results||[]).length}catch(e){if(e&&e.apiFatal)break}}}
- WDA.busy='';WDA.res=null;WDA.items=[];WDA.raw='';WDA.files=[];
- WDA.msg=ok+' task'+(ok==1?'':'s')+' filled in and sent to tracking'+(WDA.check&&done.length?': '+live+' live, '+del+' deleted'+(unk?', '+unk+' still being confirmed':''):'')+'.'+(fromFile?' '+fromFile+' got the status written in your file because Reddit gave no answer yet (the checker confirms it).':'')+(rc?' '+rc+' already filled in were checked again.':'')+(bad?' '+bad+' could not be saved.':'')+' I remember which communities and brand names belong to which brand for next time.';
+ WDA.busy='';WDA.res=null;WDA.items=[];WDA.raw='';WDA.files=[];const slow=WDA.slow;WDA.slow='';
+ WDA.msg=(slow?slow+(unk)+' link'+(unk==1?' is':'s are')+' saved and will be checked automatically within the hour. ':'')+ok+' task'+(ok==1?'':'s')+' filled in and sent to tracking'+(WDA.check&&done.length?': '+live+' live, '+del+' deleted'+(unk?', '+unk+' still being confirmed':''):'')+'.'+(fromFile?' '+fromFile+' got the status written in your file because Reddit gave no answer yet (the checker confirms it).':'')+(rc?' '+rc+' already filled in were checked again.':'')+(bad?' '+bad+' could not be saved.':'')+' I remember which communities and brand names belong to which brand for next time.';
  await load();draw();toast(ok+' filled in');
  const bb={};done.forEach(x=>{const n=(x.b&&x.b.name)||(ST.bmap[x.p.brand_id]||{}).name||'?';bb[n]=(bb[n]||0)+1});
  botSay('**Work done uploaded**\n'+ok+' link'+(ok==1?'':'s')+' filled in'+(Object.keys(bb).length?': '+Object.entries(bb).map(([k,v])=>k+' '+v).join(', '):'')+'.'+(WDA.check&&done.length?'\nOn Reddit now: '+live+' live, '+del+' deleted'+(unk?', '+unk+' still being confirmed':'')+'.':'')+(fromFile?'\n'+fromFile+' took the status written in your file for now.':'')+(R.u.length?'\n'+R.u.length+' link'+(R.u.length==1?'':'s')+' had no matching task and were left out.':'')+(rc?'\n'+rc+' already filled in were checked again.':''),{open:true})}
-function wdaDraw(){const e=$('wda_box');if(e)e.innerHTML=wdaBody();else draw()}
+function wdaDraw(){const e=$('wda_box');if(e){try{e.innerHTML=wdaBody()}catch(x){setTimeout(wdaDraw,0)}}else if(WDA.on)draw()}
 function wdaBody(){const R=WDA.res;let h='';
  if(WDA.busy)return '<div class="hint" style="margin:10px 0">'+esc(WDA.busy)+'</div>';
  if(WDA.msg)h+='<div class="hint" style="margin:10px 0">'+esc(WDA.msg)+'</div>';
@@ -4095,10 +4092,14 @@ async function trEmptyTasks(){const ids=(ST.trashT||[]).map(t=>t.id);if(!ids.len
 function rwHome(){const q=FQ();q.bid='';q.view='';q.counts=null;q.nb=null;q.conn=null;q.prof=null;q.drafts=null;q.perr='';q.derr='';q.prefilled='';try{localStorage.removeItem('rw_bid')}catch(e){}}
 const API=()=>ST.api||(ST.api={on:null,msg:'',pinging:false});
 const API_FATAL=['no_key','bad_key','no_credit','not_allowed','not_signed_in','no_function','net'];
-async function apiCall(body,acc){if(ST.tok&&body&&!body.tok)body=Object.assign({tok:ST.tok},body);const fnName=body&&(body.op==='airead'||body.op==='chat'||body.site==='google'||/^google[._-]/i.test(String(body.sku||'')))?'other-api':'reddit-api';let r;try{r=await sb.functions.invoke(fnName,{body})}catch(e){r={error:e}}
+async function apiCall(body,acc,opt){if(ST.tok&&body&&!body.tok)body=Object.assign({tok:ST.tok},body);const fnName=body&&(['airead','chat','ask','agent','engines'].includes(body.op)||body.site==='google'||/^google[._-]/i.test(String(body.sku||'')))?'other-api':'reddit-api';
+ const tries=opt&&opt.retry!=null?opt.retry:1;let r,j=null;
+ /* a busy or slow server (no answer, 502/503/504/546) gets a short wait and another try */
+ for(let k=0;;k++){j=null;try{r=await sb.functions.invoke(fnName,{body})}catch(e){r={error:e}}if(!r.error)break;const c=r.error.context;if(c&&typeof c.json==='function'){try{j=await c.json()}catch(x){}}
+  if((j&&j.message)||(c&&c.status===404)||k>=tries)break;await new Promise(z=>setTimeout(z,2500*(k+1)))}
  let d=r.data;
- if(r.error){const c=r.error.context;let j=null;if(c&&typeof c.json==='function'){try{j=await c.json()}catch(x){}}
-  if(j&&j.message)d=j;else{const nf=c&&c.status===404,x=new Error(nf?'The Reddit API is not set up yet (the reddit-api function is missing in Supabase).':'Could not reach the Reddit API function.');x.code=nf?'no_function':'net';x.apiFatal=1;throw x}}
+ if(r.error){const c=r.error.context;
+  if(j&&j.message)d=j;else{const nf=c&&c.status===404,who=fnName==='other-api'?'the AI server (other-api)':'the Reddit checker (reddit-api)',x=new Error(nf?'The '+fnName+' function is missing in Supabase.':'Could not reach '+who+(c&&c.status?': it answered '+c.status:'')+'. It is probably busy. Try again in a minute.');x.code=nf?'no_function':'net';x.apiFatal=1;throw x}}
  if(!d||d.ok===false){const x=new Error((d&&d.message)||'The Reddit API did not answer.');x.code=(d&&d.code)||'';x.apiFatal=API_FATAL.includes(x.code);if(['no_credit','bad_key','no_key'].includes(x.code))bellRaise('anyapi',x.code==='no_credit'?'The AnyAPI wallet is empty':'AnyAPI did not accept the key',x.message+' Searches, checks, typed-up copies and the AI stop until this is fixed.');throw x}
  if(acc){acc.reqs=(acc.reqs||0)+1;acc.cost=(acc.cost||0)+(+d.cost||0)}return d}
 const apiOff=e=>{API().on=false;API().msg=String((e&&e.message)||e||'').slice(0,160)};
@@ -4579,20 +4580,22 @@ function wdFromRows(rows){const out=[];
   const col=re=>{const c=cells.find(([k,v])=>re.test(k)&&v&&!/^https?:/i.test(v));return c?c[1]:''};
   out.push({url:pub.u,text:col(/text to publish|comment text|^text$|body|^comment$|content/),title:col(/post title|^title/),taskNo:col(/task no/)})});
  return out}
+function wdTextItems(t){const a=wdaText(t),seen=new Set(a.map(x=>rqKey(x.url)));return a.concat(wdFromText(t).filter(x=>!seen.has(rqKey(x.url))))}
 function wdFromText(t){return Array.from(new Set((String(t).match(RURL)||[]).map(rqClean))).map(u=>({url:u,text:'',title:''}))}
 async function wdFile(inp){const f=inp.files[0];if(!f)return;inp.value='';WD.busy=true;WD.msg='Reading...';WD.res=null;wdRedraw();
  try{const n=f.name.toLowerCase(),buf=await f.arrayBuffer();let items=[];
-  if(/\.(xlsx|xls|csv|ods)$/.test(n)){const wb=XLSX.read(buf,{type:'array'});wb.SheetNames.forEach(sn=>{items=items.concat(wdFromRows(XLSX.utils.sheet_to_json(wb.Sheets[sn],{defval:''})))})}
-  else if(/\.docx$/.test(n))items=wdFromText(await fqDocxText(buf));
-  else if(/\.pdf$/.test(n))items=wdFromText(await fqPdfText(buf));
-  else if(/\.(txt|md|json)$/.test(n))items=wdFromText(new TextDecoder().decode(buf));
+  await lrLoad();
+  if(/\.(xlsx|xls|csv|ods)$/.test(n)){const wb=XLSX.read(buf,{type:'array'});wb.SheetNames.forEach(sn=>{const rows=XLSX.utils.sheet_to_json(wb.Sheets[sn],{defval:''});items=items.concat(wdFromRows(rows));if(!items.length)items=wdaRows(rows)})}
+  else if(/\.docx$/.test(n))items=wdTextItems(await fqDocxText(buf));
+  else if(/\.pdf$/.test(n))items=wdTextItems(await fqPdfText(buf));
+  else if(/\.(txt|md|json)$/.test(n))items=wdTextItems(new TextDecoder().decode(buf));
   else throw new Error('Use an Excel, CSV, Word, PDF or text file.');
   WD.file=f.name;WD.items=items;
   if(!items.length){WD.msg='No Reddit links were found in that file. Make sure it has the links of the comments or posts that were published.';WD.res=null}
   else{const b=ST.brands.find(x=>x.id===ST.bid);WD.res=wdMatch(items,ST.pieces.filter(p=>p.brand_id===b.id),ST.tasks.filter(t=>t.brand_id===b.id));WD.msg=''}}
  catch(e){WD.msg=e.message||String(e);WD.res=null}
  WD.busy=false;wdRedraw()}
-const wdRedraw=()=>{const e=$('wd_box');if(e)e.innerHTML=wdBody();else draw()};
+const wdRedraw=()=>{const e=$('wd_box');if(e){try{e.innerHTML=wdBody()}catch(x){setTimeout(wdRedraw,0)}}else if(ST.panel==='workdone')draw()};
 function wdHand(i,pid){const R=WD.res;if(!R||!pid)return;const it=R.u[i],p=R.todo.find(x=>x.id===pid);if(!it||!p)return;R.u.splice(i,1);R.todo=R.todo.filter(x=>x.id!==pid);R.m.push({it,p,t:ST.tasks.find(x=>x.id===p.task_id)||{},how:'hand',sim:wdSim(it.text,p.body),on:true});wdRedraw()}
 function wdTog(i,on){if(WD.res&&WD.res.m[i]){WD.res.m[i].on=on;wdRedraw()}}
 async function wdApply(){const R=WD.res;if(!R)return;const use=R.m.filter(x=>x.on);if(!use.length)return alert('Nothing is ticked.');
@@ -4832,19 +4835,17 @@ function gwParse(text){
   it.title=it.title.trim();it.body=it.body.trim();it.sub=it.sub.replace(/^\/?r\//i,'').trim();it.comments=it.comments.map(x=>x.c.trim()).filter(Boolean);out.push(it)}
  return out}
 /* the pasted answer in any shape: the AI reads it (same AnyAPI reader as Import) and it becomes posts / numbered comments */
-async function gwAiParse(text,isC,say){const rows=await aiReadAll(text,'tasks',(d,n)=>say&&say('The AI is reading part '+d+' of '+n+'...'));const items=[],byN={};let last=null,seq=0;
- const numOf=r=>{const m=String(r.task||'').match(/\d+/);return m?+m[0]:0};
- for(const r of rows){const kind=String(r.kind||'').toLowerCase().startsWith('post')?'post':'comment',body=String(r.body||'').trim(),title=String(r.title||'').trim(),sub=String(r.subreddit||'').replace(/^\/?r\//i,'').trim();
-  if(!body&&!title)continue;
-  if(kind==='post'&&!isC){seq++;const it={n:numOf(r)||seq,title,body,sub,comments:[]};items.push(it);last=it;continue}
-  if(isC){const n=numOf(r)||(++seq);let it=byN[n];if(!it){it=byN[n]={n,title:'',body:'',sub,comments:[]};items.push(it)}it.comments.push(body||title);continue}
-  if(last&&body)last.comments.push(body)}
- return items.sort((a,b)=>a.n-b.n)}
+async function gwAiParse(text,isC,say){const R=await impReadAI(text,say);const items=[];let seq=0;
+ if(R.stop&&!R.tasks.length)throw new Error(R.stop);
+ R.tasks.forEach(t=>{const po=t.pieces.find(p=>p.kind==='post'),cs=t.pieces.filter(p=>p.kind==='comment').map(p=>p.body).filter(Boolean),n=+(t.num||'')||0;
+  if(isC){if(!cs.length&&po)cs.push([po.ptitle,po.body].filter(Boolean).join('\n\n'));if(cs.length)items.push({n:n||++seq,title:'',body:'',sub:t.sub||'',comments:cs,check:IMPX.needsLook(t)});return}
+  if(po)items.push({n:n||++seq,title:po.ptitle||'',body:po.body||'',sub:t.sub||'',comments:cs,check:IMPX.needsLook(t)});else if(items.length&&cs.length)items[items.length-1].comments.push(...cs)});
+ items.forEach((it,i)=>{if(!it.n)it.n=i+1});items.sort((a,b)=>a.n-b.n);items.checkN=items.filter(x=>x.check).length;return items}
 async function gwBatchMakeDrafts(){if(needV18())return;const q=FQ(),B=GWB(),b=gwBrand();if(!b)return;if(!can('reddit_draft'))return alert('You are not allowed to write drafts.');
  let items=gwParse(B.paste);const isC0=B.kind==='comment',want=isC0?gwBPosts().length:Math.max(1,parseInt(B.n)||1),got=isC0?items.filter(i=>i.comments.length).length:items.filter(i=>i.title||i.body).length;
  if(String(B.paste||'').trim().length>40&&got<Math.ceil(want*0.6)){const c=aiCost(B.paste);
-  if(confirm((got?'I could only read '+got+' of the '+want+' you asked for':'I could not read the layout of what you pasted')+'. Let the AI read it instead? It understands any layout.\n\nCost: about $'+c.toFixed(3)+' from your AnyAPI wallet.')){
-   B.busy=true;q.msg='The AI is reading what you pasted...';fqDraw();try{const ai=await gwAiParse(B.paste,isC0,t=>{q.msg=t;fqDraw()});if(ai.length>got)items=ai}catch(e){alert('The AI could not read it: '+(e.message||e))}B.busy=false;fqDraw()}}
+  if(c<=0.05||confirm((got?'I could only read '+got+' of the '+want+' you asked for':'I could not read the layout of what you pasted')+'. Let the AI read it instead? It understands any layout.\n\nCost: about $'+c.toFixed(3)+' from your AnyAPI wallet.')){
+   B.busy=true;q.msg='The AI is reading what you pasted...';fqDraw();try{const ai=await gwAiParse(B.paste,isC0,t=>{q.msg=t;fqDraw()});if(ai.length>got)items=ai;if(ai.checkN)toast(ai.checkN+' item'+(ai.checkN==1?'':'s')+' did not match your pasted text exactly: check '+(ai.checkN==1?'it':'them')+' in Drafts')}catch(e){alert('The AI could not read it: '+(e.message||e))}B.busy=false;fqDraw()}}
  if(!items.length)return alert('I could not find any posts or comments in what you pasted. Paste the whole answer again, or ask the AI to use the format from the instructions.');
  const isC=B.kind==='comment',posts=isC?gwBPosts():[],p=q.prof||{},N=isC?posts.length:Math.max(1,parseInt(B.n)||items.length),plan=gwPlan(B,N),topics=(p.keywords||[]).slice(0,3);let made=0,skip=0,filled=0,over=0,kept=0,same=0;
  const normT=t=>String(t||'').toLowerCase().replace(/\s+/g,' ').trim();let dup=0;
