@@ -1365,9 +1365,9 @@ function impDraw(){const S=IMS;if(!S)return;const ok=IMP.filter(t=>!t.err);
 async function doImport(){
  const ok=IMP.filter(t=>!t.err);$('imp').innerHTML='<p class="s">Importing...</p>';
  for(const t of ok){
-  const{data:r,error}=await insTask({brand_id:ST.bid,label:t.label,sub:t.sub,thread:t.pieces.some(p=>p.kind==='post')?'':t.thread},t.pieces.some(p=>p.kind==='post')?'post':'comment');
+  const bid=t.bid||ST.bid;const{data:r,error}=await insTask({brand_id:bid,label:t.label,sub:t.sub,thread:t.pieces.some(p=>p.kind==='post')?'':t.thread},t.pieces.some(p=>p.kind==='post')?'post':'comment');
   if(error){alert(error.message);break}
-  const{error:e2}=await sb.from('pieces').insert(t.pieces.map((p,i)=>({task_id:r.id,brand_id:ST.bid,sort:i,kind:p.kind,ptitle:p.ptitle||null,body:p.body||'',links:p.links||[]})));
+  const{error:e2}=await sb.from('pieces').insert(t.pieces.map((p,i)=>({task_id:r.id,brand_id:bid,sort:i,kind:p.kind,ptitle:p.ptitle||null,body:p.body||'',links:p.links||[]})));
   if(e2){await sb.from('tasks').delete().eq('id',r.id);alert(e2.message);break}
  }
  if(IMS&&IMS.kind==='rows')for(const h of IMS.heads)if(IMS.how[h]!=='learned'&&IMS.how[h]!=='you'&&IMS.map[h]!=='ignore')await lrSave('col',hNorm(h),{f:IMS.map[h]});
@@ -2287,6 +2287,22 @@ async function aiReadAll(text,mode,prog){const parts=aiChunks(text),rows=[];let 
  const one=async i=>{if(stop)return;try{const d=await apiCall({op:'airead',mode,text:parts[i]});cost+=Number(d.cost||0);if(d.ok===false){bad++;return}(d.rows||[]).forEach(r=>{r._part=i;rows.push(r)})}catch(e){if(e&&e.apiFatal)stop=e.message;else bad++}done++;prog&&prog(done,parts.length)};
  for(let i=0;i<parts.length;i+=3)await Promise.all([i,i+1,i+2].filter(k=>k<parts.length).map(one));
  rows.sort((a,b)=>a._part-b._part);return {rows,cost,bad,parts:parts.length,stop}}
+/* Import with AI: the AI knows the kinds of work in this app and the brands, and says which brand each task is for */
+function aiTaskAsk(){const other=ST.brands.filter(b=>!b.archived_at&&b.id!==ST.bid).map(b=>b.name).join(', ').slice(0,220);
+ return 'Do not search the web. You sort Reddit marketing tasks for an agency app. Kinds of work: a NEW POST (title, body, subreddit); a COMMENT on an existing Reddit thread (thread_link = that thread, body = the comment); COMMENTS under one of the new posts in this list (empty thread_link, same task as that post). The text below is in any layout. Return JSON only: an array of {"kind":"post" or "comment","subreddit":"","title":"","body":"","thread_link":"","task":"","brand":""}. task = any task number or name; brand = the brand the task is for if named (we are working on '+((ST.bmap[ST.bid]||{}).name||'')+(other?'; other brands: '+other:'')+'). Copy the texts exactly; skip notes that are not tasks. Text:\n'}
+async function aiReadTasks(text,prog){const ask=aiTaskAsk(),room=Math.max(700,1990-ask.length),parts=[];let cur='';
+ String(text).split(/\n/).forEach(l=>{while(l.length>room){if(cur)parts.push(cur),cur='';parts.push(l.slice(0,room));l=l.slice(room)}if((cur+'\n'+l).length>room){if(cur.trim())parts.push(cur);cur=l}else cur=cur?cur+'\n'+l:l});if(cur.trim())parts.push(cur);
+ const rows=[];let cost=0,bad=0,done=0,stop='';
+ const js=a=>{const t=String(a||'').replace(/\\([\[\]_*])/g,'$1').replace(/```(?:json)?/g,''),i=t.indexOf('['),z=t.lastIndexOf(']');if(i<0||z<=i)return null;try{const j=JSON.parse(t.slice(i,z+1));return Array.isArray(j)?j.filter(x=>x&&typeof x==='object'):null}catch(e){return null}};
+ const one=async i=>{if(stop)return;try{const d=await apiCall({op:'ask',prompt:ask+parts[i]});cost+=Number(d.cost||0);const r=d.ok!==false&&js(d.answer);if(!r){bad++}else r.forEach(x=>{x._part=i;rows.push(x)})}catch(e){if(e&&e.apiFatal)stop=e.message;else bad++}done++;prog&&prog(done,parts.length)};
+ for(let i=0;i<parts.length;i+=3)await Promise.all([i,i+1,i+2].filter(k=>k<parts.length).map(one));
+ rows.sort((a,b)=>a._part-b._part);return {rows,cost,bad,parts:parts.length,stop}}
+// after the AI: put each task in the brand it names, and leave out work that is already in the app
+function impPlace(ts){const nb=x=>String(x||'').toLowerCase().replace(/\s+/g,' ').trim();
+ const have=new Set((ST.allP||ST.pieces||[]).map(p=>nb(p.body)).filter(x=>x.length>=25));let moved=0,dup=0;
+ ts.forEach(t=>{if(t.brandName){const b=wdaBrandOf(t.brandName);if(b&&b.id!==ST.bid){t.bid=b.id;moved++}}
+  if(!t.err&&t.pieces.length&&t.pieces.every(p=>{const k=nb(p.kind==='post'?(p.body||p.ptitle):p.body);return k.length>=25&&have.has(k)})){t.err='Already in the app (the same text exists)';dup++}});
+ return {moved,dup}}
 function aiToTasks(rows){const tasks=[],byTask={};let lastPost=null;
  rows.forEach(r=>{const kind=/comment|reply/i.test(r.kind||'')?'comment':'post',sub=String(r.subreddit||'').replace(/^\/?r\//i,'').trim(),th=String(r.thread_link||''),tk=String(r.task||'').trim(),title=String(r.title||'').trim(),body=String(r.body||'').trim();
   if(kind==='post'&&!title&&!body)return;if(kind==='comment'&&!body)return;
@@ -2295,7 +2311,7 @@ function aiToTasks(rows){const tasks=[],byTask={};let lastPost=null;
   if(kind==='post'&&t&&t.pieces.some(p=>p.kind==='post'))t=null;
   if(!t&&kind==='comment'&&!thr&&lastPost)t=lastPost;
   if(!t){t={label:tk&&isNaN(tk)?tk:'',sub,thread:'',pieces:[],ai:true};tasks.push(t);if(tk)byTask[tk]=t}
-  if(!t.sub)t.sub=sub;
+  if(!t.sub)t.sub=sub;if(!t.brandName&&String(r.brand||'').trim())t.brandName=String(r.brand).trim();
   if(kind==='post'){t.pieces.unshift({kind:'post',ptitle:title,body,links:[]});lastPost=t}
   else{if(thr&&!t.pieces.some(p=>p.kind==='post'))t.thread=thr;t.pieces.push({kind:'comment',body,links:[]})}});
  return tasks}
@@ -2304,10 +2320,15 @@ function impText(){const S=IMS;if(!S)return '';if(S.kind==='text')return S.text;
 async function impAI(quiet){const S=IMS;if(!S)return;const t=impText(),n=aiChunks(t).length;if(!n)return alert('There is no text to read in this file.');
  if(!(quiet&&n*AI_PRICE<0.05)&&!confirm('Read this file with AI?\n\nIt is read in '+n+' small part'+(n==1?'':'s')+' by ChatGPT through your AnyAPI key, about $'+(n*AI_PRICE).toFixed(3)+' in total. You still check everything before it is imported.'))return;
  const box=$('imp');const say=(a,b)=>{if(box)box.innerHTML='<div class="cb"><b>Reading with AI...</b><div class="prog"><i style="width:'+Math.round(a/b*100)+'%"></i></div><p class="s">Part '+a+' of '+b+'</p></div>'};say(0,n);
- const R=await aiReadAll(t,'tasks',say);
+ let R=await aiReadTasks(t,say);if(!R.stop&&!R.rows.length)R=await aiReadAll(t,'tasks',say);
  if(R.stop){impDraw();return alert('Stopped: '+R.stop)}
  const ts=vet(aiToTasks(R.rows));if(!ts.length){impDraw();return alert('The AI did not find any tasks in this file.'+(R.bad?' ('+R.bad+' part'+(R.bad==1?'':'s')+' could not be read)':''))}
- IMP=ts;S.ai={cost:R.cost,bad:R.bad,parts:R.parts};impDraw()}
+ const pl=impPlace(ts);IMP=ts;S.ai={cost:R.cost,bad:R.bad,parts:R.parts};impDraw();
+ if(pl.moved||pl.dup){const box=$('imp'),d=document.createElement('div');d.className='warn';d.style.marginBottom='10px';
+  const names=[...new Set(ts.filter(x=>x.bid).map(x=>(ST.bmap[x.bid]||{}).name))].join(', ');
+  d.innerHTML=(pl.moved?'<b>'+pl.moved+' task'+(pl.moved==1?' names':'s name')+' another brand</b> ('+esc(names)+'), so '+(pl.moved==1?'it goes':'they go')+' there when you import. <button onclick="IMP.forEach(x=>delete x.bid);this.parentNode.remove();toast(\'All tasks stay in this brand\')">Keep all in this brand</button>':'')
+   +(pl.dup?(pl.moved?'<br>':'')+'<b>'+pl.dup+' task'+(pl.dup==1?' is':'s are')+' already in the app</b> (same text), so '+(pl.dup==1?'it is':'they are')+' left out.':'');
+  if(box)box.prepend(d)}}
 
 /* ===== Upload work done for all brands (admin): find the exact task for each published link ===== */
 const WDA={on:false,items:[],res:null,msg:'',busy:'',raw:'',files:[],check:true,saveText:false,cost:0};
