@@ -17,6 +17,14 @@
   const subOfLink = (u) => ((S(u).match(/\/r\/([^/]+)\/comments\//i) || [])[1] || '')
   const isReplyLink = (u) => /\/comments\/[a-z0-9]+\/[^/\s]*\/[a-z0-9]+/i.test(normLink(u))
   const cleanSub = (s) => S(s).trim().replace(/^\/?r\//i, '').replace(/[^A-Za-z0-9_].*$/, '')
+  // one or several subreddits ("r/Spain, r/languagelearning or r/expats", "Spain / languagelearning") -> "Spain, languagelearning, expats"
+  const cleanSubs = (s) => {
+    const t = S(s).replace(/https?:\/\/\S+/g, (u) => { const m = u.match(/\/r\/([A-Za-z0-9_]{2,21})/); return m ? ' r/' + m[1] + ' ' : ' ' })
+    let names = [...t.matchAll(/(?:^|[^A-Za-z0-9_])\/?r\/([A-Za-z0-9_]{2,21})/g)].map((m) => m[1])
+    if (!names.length) names = t.split(/\s*(?:,|;|\||\/|\bor\b|\band\b|\n)\s*/i).map((x) => x.trim()).filter((x) => /^[A-Za-z0-9_]{2,21}$/.test(x))
+    const out = []; names.forEach((n) => { if (!out.some((o) => o.toLowerCase() === n.toLowerCase())) out.push(n) })
+    return out.slice(0, 8).join(', ')
+  }
   const keyOf = (s) => { s = S(s).trim(); const d = s.match(/\d+/); return d ? 'n' + (+d[0]) : s.toLowerCase().replace(/\s+/g, ' ') }
   const sleepless = 0 // (kept for symmetry with the page; no timers here)
   void sleepless
@@ -155,7 +163,7 @@
       '{"k":"post|comment|reply","task":"","under":"","sub":"","title":"","body":"","link":"","brand":"","due":"","note":"","use":[]}. ' +
       'post = a NEW post: title and body apart, never put the title in the body. comment = ONE comment: one object per comment, never join two or cut one. ' +
       'reply = an answer to a comment, link = that comment\'s link. link = the Reddit thread a comment goes on; empty if it goes under a new post from this text, then under = that post\'s task number or title. ' +
-      'task = task number or name. use = links the text says to include. note = instructions for the writer. due = deadline. ' +
+      'sub = the subreddit(s) to post in, comma-separated when several are suggested. task = task number or name. use = links the text says to include. note = instructions for the writer. due = deadline. ' +
       'Copy every text exactly (line breaks, links, emojis). Skip chat that is not work.' +
       (o.brand ? ' Brand now: ' + S(o.brand).slice(0, 60) + (others ? '; others: ' + others : '') + '. brand = the brand an item names, else empty.' : '') +
       (ex ? ' Learned: ' + ex : '') + '\nText:\n'
@@ -202,7 +210,7 @@
         t.pieces.push({ kind: 'comment', body, links: [] })
         if (r._part != null && r._part !== lastPart && t === last && !under && !tk) t.joined = true // carried over from the part before
       }
-      if (!t.sub) t.sub = cleanSub(r.sub || r.subreddit) || (t.thread ? subOfLink(t.thread) : '')
+      if (!t.sub) t.sub = cleanSubs(r.sub || r.subreddit) || (t.thread ? subOfLink(t.thread) : '')
       if (!t.brandName && S(r.brand).trim()) t.brandName = S(r.brand).trim()
       if (!t.due && S(r.due).trim()) { t.dueText = S(r.due).trim(); t.due = parseDue(r.due, opt.today) }
       if (S(r.note).trim() && !t.note.includes(S(r.note).trim())) t.note = (t.note ? t.note + '\n' : '') + S(r.note).trim()
@@ -221,7 +229,7 @@
 
   // ---------- the free reading (no AI): labels such as "Title:" or "Comment 2:" ----------
   const LBL = {
-    task: /^(task|post \d+ title|item|job)$/, tasknum: /^(task number|task no\.?|number|ref|reference)$/, sub: /^(subreddit|community|sub|where)$/,
+    task: /^(task|post \d+ title|item|job)$/, tasknum: /^(task number|task no\.?|number|ref|reference)$/, sub: /^((suggested|preferred|target|recommended|best|possible|chosen|proposed|ideal|main|top)\s+)?(subreddits?|subreddit\s*\(s\)|communit(y|ies)|subs?|sub\s*\(s\))$|^(where|where to post|post (in|on|to)|posting (in|to))$/,
     thread: /^(thread|post to comment under|comment under|goes under|thread link|post link|post url|reddit link|parent post|link to post|original post|parent comment|comment link|parent|(reply|replies|comment|comments|answer|post|goes) (to|on|under|for)( (this|the|that|which|a))?( (comment|post|thread|link|one))?)$/,
     link: /^(link|url)$/, title: /^(post title|title|headline|subject|question)$/, body: /^(post body|body|post text|description|post)$/,
     comment: /^((comment|reply|answer|response) text|text of (the )?(comment|reply)|comment|comment \d+|first comment|reply|reply \d+|response|answer|comment reply|comment \d+ of \d+( under (the )?(post|task) ?\d*)?)$/,
@@ -256,7 +264,7 @@
         byKey['n' + (+hd[2])] = t
         const rest = hd[3].trim()
         if (/post/i.test(hd[1]) && rest && !/^r\//i.test(rest)) post().ptitle = rest
-        else if (/^r\//i.test(rest)) t.sub = cleanSub(rest)
+        else if (/^r\//i.test(rest)) t.sub = cleanSubs(rest)
         return
       }
       if (hd && /^comment/i.test(hd[1]) && t) { const p = { kind: 'comment', body: hd[3] || '', links: [] }; if (!hd[3] && /:\s*$/.test(line) === false) p.body = ''; t.pieces.push(p); last = p; cur = { o: p, f: 'body' }; return }
@@ -268,7 +276,7 @@
         if (f === 'task') { nt(v.trim()); return }
         if (!t) nt()
         if (f === 'tasknum') { t.num = (v.match(/\d+/) || [''])[0]; if (t.num) byKey['n' + (+t.num)] = t; cur = null; return }
-        if (f === 'sub') { t.sub = cleanSub(v); cur = null }
+        if (f === 'sub') { t.sub = cleanSubs(v); cur = null }
         else if (f === 'thread' || f === 'link') {
           const th = threadIn(v)
           if (th) { if (t.pieces.some((p) => p.kind === 'post') || (t.thread && t.thread !== th && t.pieces.length)) { const lb = ''; nt(lb) } t.thread = th; if (isReplyLink(th)) t.reply = true }
@@ -345,7 +353,7 @@
     let t = null
     const get = (r, f) => cols.filter((c) => map[c] === f).map((c) => S(r[c]).trim()).filter(Boolean)
     ;(rows || []).forEach((r) => {
-      const g = get(r, 'task')[0] || '', ty = (get(r, 'type')[0] || '').toLowerCase(), sub = cleanSub(get(r, 'sub')[0] || '')
+      const g = get(r, 'task')[0] || '', ty = (get(r, 'type')[0] || '').toLowerCase(), sub = cleanSubs(get(r, 'sub').join(', '))
       const thAll = get(r, 'thread').join(' '), th = threadIn(thAll), ti = get(r, 'title').join(' '), bd = get(r, 'body').join('\n\n'), tx = get(r, 'text').join('\n\n'), cms = get(r, 'comment'), ln = get(r, 'links').join(' ')
       const um = ty.match(/(?:under|for|on)\s+(?:the\s+)?(?:post|task|row|ref)?\s*#?\s*([a-z]{0,3}\d+)/i)
       const underKey = !th && thAll ? keyOf(thAll) : um ? keyOf(um[1]) : ''
@@ -501,7 +509,7 @@
     return out.reverse().slice(0, 4)
   }
 
-  const IMPX = { RTHREAD, RURL, RMEDIA, MAXP, normLink, linksIn, threadIn, isReplyLink, subOfLink, stream, findSpan, nz, clean, parseDue, blocks, split, taskAsk, doneAsk, parseJson, fromAI, parseText, textLabels, lblField, LBL, IF, colGuess, rowsToTasks, rowsText, verify, leftover, vet, place, dupes, blocking, needsLook, kindOf, summary, examples, newTask }
+  const IMPX = { cleanSubs, RTHREAD, RURL, RMEDIA, MAXP, normLink, linksIn, threadIn, isReplyLink, subOfLink, stream, findSpan, nz, clean, parseDue, blocks, split, taskAsk, doneAsk, parseJson, fromAI, parseText, textLabels, lblField, LBL, IF, colGuess, rowsToTasks, rowsText, verify, leftover, vet, place, dupes, blocking, needsLook, kindOf, summary, examples, newTask }
   root.IMPX = IMPX
   if (typeof module !== 'undefined' && module.exports) module.exports = IMPX
 })(typeof window !== 'undefined' ? window : globalThis)

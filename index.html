@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Hanken+Grotesk:wght@300..700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="importer.js?v=1"></script>
+<script src="importer.js?v=2"></script>
 <style>:root{--ink:#0E2A2E;--ink2:#16383D;--tx:#1B3438;--mu:#52666A;--soft:#7E8F8E;--bg:#F0F3F2;--ln:#DCE4E2;--bl:#1E6F78;--bl2:#165860;--blbg:#DDEDEE;--co:#C77D1A;--gr:#1E8A5E;--grbg:#DDF2E7;--rd:#C23B4E;--rdbg:#FBE3E6;--am:#B7791F;--ambg:#FBF0D6;--sh:0 1px 2px rgba(14,42,46,.08),0 10px 28px rgba(14,42,46,.07)}
 *{box-sizing:border-box}
 body{margin:0;font:500 15px/1.55 "Plus Jakarta Sans","Segoe UI",system-ui,-apple-system,Roboto,sans-serif;color:var(--tx);background:var(--bg)}
@@ -1025,7 +1025,7 @@ async function load(){
 const dots=p=>{if(!p.hist||!p.published_at)return'';const pub=+new Date(p.published_at),m={};p.hist.forEach(h=>{m[Math.floor((h.t-pub)/DAY)]=h.s});return Object.keys(m).sort((a,b)=>a-b).slice(-30).map(k=>'<i class="dt '+m[k]+'" title="Day '+(+k+1)+': '+m[k]+'"></i>').join('')};
 const bname=id=>(ST.brands.find(b=>b.id===id)||{}).name||'';
 const pname=id=>{const u=ST.profiles.find(x=>x.id===id);return u?u.name:''};
-const tlabel=t=>t.label||((ST.pieces.find(p=>p.task_id===t.id&&p.ptitle)||{}).ptitle)||(t.sub?'Thread in r/'+t.sub:'Task');
+const tlabel=t=>t.label||((ST.pieces.find(p=>p.task_id===t.id&&p.ptitle)||{}).ptitle)||(t.sub?'Thread in '+subTxt(t.sub):'Task');
 /* categories and numbering: every task is numbered inside its category */
 const up=n=>(n||0)+' upvote'+(n==1?'':'s');
 const CATS=[['post','New posts','Post'],['comment','Comments on existing threads','Comment']];
@@ -1200,12 +1200,13 @@ const MJ='https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.m
 const lsc=u=>new Promise((res,rej)=>{if(document.querySelector('script[src="'+u+'"]'))return res();const s=document.createElement('script');s.src=u;s.onload=res;s.onerror=()=>rej(new Error('Could not load the file reader. Check your internet connection.'));document.head.appendChild(s)});
 function fsave(name,data,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),500)}
 const stamp=()=>new Date().toISOString().slice(0,10);
+const subTxt=s=>String(s||'').split(/\s*,\s*/).filter(Boolean).map(x=>'r/'+x.replace(/^\/?r\//i,'')).join(', '); // one or several subreddits
 let EXP_ONLY=null; // a set of task ids: only these are downloaded (ticked drafts)
 function exportData(bid,scope){
  const out=[],m=numbered(bid);
  ST.tasks.filter(t=>t.brand_id===bid&&(!EXP_ONLY||EXP_ONLY.has(t.id))).forEach(t=>{
   const all=ST.pieces.filter(p=>p.task_id===t.id);let ps=all;if(scope==='todo')ps=all.filter(p=>p.status==='todo');if(!ps.length)return;
-  const post=all.find(p=>p.kind==='post'),x=m[t.id],r=t.sub?'r/'+t.sub:'the subreddit';
+  const post=all.find(p=>p.kind==='post'),x=m[t.id],r=t.sub?subTxt(t.sub):'the subreddit';
   out.push({n:out.length+1,tn:tnum(t,m),cat:catName(x.k),label:t.label||'',sub:t.sub||'',items:ps.map(p=>{
    const b={step:all.indexOf(p)+1,of:all.length,kind:p.kind,links:p.links||[],att:p.att||[],status:p.status,statusTxt:CH[p.status],url:p.url||'',text:p.body||''};
    if(p.kind==='post')return Object.assign(b,{what:'PUBLISH A NEW POST in '+r+'. Use the post title and post body below.',title:p.ptitle||'',under:'',own:false});
@@ -1216,11 +1217,11 @@ function exportData(bid,scope){
 }
 const HEAD2=['Task no.','Task','Category','Step','Type','What to do','Subreddit','Post title (new posts only)','Text to publish (post body or comment)','Comment goes under this post (link)','Links to include','Files to attach','Status','Published link'];
 const UNDER_OWN='(the post you publish in step 1 of this task)';
-function toRows(d){const r=[HEAD2];d.forEach(t=>t.items.forEach(i=>r.push([t.n,t.tn+(t.label&&t.label!==t.tn?' - '+t.label:''),t.cat,i.step+' of '+i.of,i.kind==='post'?'New post':'Comment',i.what,t.sub?'r/'+t.sub:'',i.kind==='post'?i.title:'',i.text,i.kind==='comment'?(i.under||UNDER_OWN):'',i.links.join(' '),i.att.map(a=>a.n).join(', '),i.statusTxt,i.url])));return r}
+function toRows(d){const r=[HEAD2];d.forEach(t=>t.items.forEach(i=>r.push([t.n,t.tn+(t.label&&t.label!==t.tn?' - '+t.label:''),t.cat,i.step+' of '+i.of,i.kind==='post'?'New post':'Comment',i.what,t.sub?subTxt(t.sub):'',i.kind==='post'?i.title:'',i.text,i.kind==='comment'?(i.under||UNDER_OWN):'',i.links.join(' '),i.att.map(a=>a.n).join(', '),i.statusTxt,i.url])));return r}
 const READ_ME=['HOW TO READ THIS FILE','Every row is ONE thing to publish on Reddit. Rows with the same Task no. belong together: do them in Step order.','Type = New post: publish a brand-new post using "Post title" and "Text to publish" (the post body).','Type = Comment: open the link in "Comment goes under this post", then write "Text to publish" as a reply under that post. A comment has NO title.','Copy the text exactly as written. If "Links to include" has links, add them. "Files to attach" lists images or files to upload with it.','When you have published something, copy the link of what you published and paste it into the Reddit Monitor app, then press Done.'];
 function toText(d,b){
  const head=['REDDIT WORK ORDER FOR: '+b.name,'Created '+new Date().toLocaleString()+' | Tasks in this file: '+d.length,''].concat(READ_ME.map((l,i)=>i?'- '+l:l)).concat(['','====','']);
- const body=d.map(t=>{const l=['TASK: '+t.tn+(t.label&&t.label!==t.tn?' - '+t.label:''),'TASK NUMBER: '+t.n,'CATEGORY: '+t.cat,'SUBREDDIT: '+(t.sub?'r/'+t.sub:'')];
+ const body=d.map(t=>{const l=['TASK: '+t.tn+(t.label&&t.label!==t.tn?' - '+t.label:''),'TASK NUMBER: '+t.n,'CATEGORY: '+t.cat,'SUBREDDIT: '+(t.sub?subTxt(t.sub):'')];
   t.items.forEach(i=>{l.push('','STEP: '+i.step+' of '+i.of,'WHAT TO DO: '+i.what);
    if(i.kind==='post'){l.push('POST TITLE: '+i.title,'POST BODY: '+i.text)}
    else{l.push('POST TO COMMENT UNDER: '+(i.under||UNDER_OWN),'COMMENT TEXT: '+i.text)}
@@ -1233,7 +1234,7 @@ function dlTasks(fmt){
  const b=ST.brands.find(x=>x.id===ST.bid),d=exportData(b.id,$('dsel').value);if(!d.length)return alert('There are no tasks to download for that choice');
  const nm=b.name.replace(/\W+/g,'-')+'-tasks-'+stamp();
  if(fmt==='xlsx'){const ws=XLSX.utils.aoa_to_sheet(toRows(d));ws['!cols']=[8,26,26,9,11,52,18,40,70,52,30,24,12,45].map(w=>({wch:w}));const rd=XLSX.utils.aoa_to_sheet(READ_ME.map(x=>[x]));rd['!cols']=[{wch:140}];const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Tasks');XLSX.utils.book_append_sheet(wb,rd,'How to read');XLSX.writeFile(wb,nm+'.xlsx')}
- else if(fmt==='json')fsave(nm+'.json',JSON.stringify({brand:b.name,created:new Date().toISOString(),how_to_read:READ_ME,tasks:d.map(t=>({task_number:t.n,task:t.tn+(t.label&&t.label!==t.tn?' - '+t.label:''),category:t.cat,subreddit:t.sub?'r/'+t.sub:'',steps:t.items.map(i=>{const o={step:i.step+' of '+i.of,type:i.kind==='post'?'new_post':'comment',what_to_do:i.what};
+ else if(fmt==='json')fsave(nm+'.json',JSON.stringify({brand:b.name,created:new Date().toISOString(),how_to_read:READ_ME,tasks:d.map(t=>({task_number:t.n,task:t.tn+(t.label&&t.label!==t.tn?' - '+t.label:''),category:t.cat,subreddit:t.sub?subTxt(t.sub):'',steps:t.items.map(i=>{const o={step:i.step+' of '+i.of,type:i.kind==='post'?'new_post':'comment',what_to_do:i.what};
   if(i.kind==='post'){o.post_title=i.title;o.post_body=i.text}else{o.comment_goes_under_post=i.under||UNDER_OWN;o.comment_text=i.text}
   o.links_to_include=i.links;o.files_to_attach=i.att.map(a=>({name:a.n,type:a.t,data_url:a.d}));o.status=i.statusTxt;o.published_link=i.url;return o})}))},null,2),'application/json');
  else fsave(nm+'.txt',toText(d,b),'text/plain');
@@ -1271,7 +1272,7 @@ function impHave(){const L=ST.allP||ST.pieces||[];return L.map(p=>({kind:p.kind,
 /* the checks every reading gets: brand, already done, community rules, missing pieces */
 function impPrep(tasks,src,isAI){const S=IMS;if(isAI)IMPX.verify(tasks,src);IMPX.vet(tasks);
  S.moved=IMPX.place(tasks,n=>wdaBrandOf(n),S.bid);S.dup=IMPX.dupes(tasks,impHave());
- tasks.forEach(t=>{t.flags=t.flags.filter(f=>f.k!=='rules');const r=(S.rules||{})[t.bid||S.bid]||{},k=String(t.sub||'').toLowerCase();if(k&&String(r[k]||'').trim())t.flags.push({k:'rules',m:'r/'+t.sub+' has community rules saved for '+impName(t.bid||S.bid)+': '+String(r[k]).trim().slice(0,300)});
+ tasks.forEach(t=>{t.flags=t.flags.filter(f=>f.k!=='rules');const r=(S.rules||{})[t.bid||S.bid]||{},k=String(t.sub||'').toLowerCase();if(k&&String(r[k]||'').trim())t.flags.push({k:'rules',m:subTxt(t.sub)+' has community rules saved for '+impName(t.bid||S.bid)+': '+String(r[k]).trim().slice(0,300)});
   t.on=!IMPX.blocking(t)&&!IMPX.needsLook(t)});
  S.left=IMPX.leftover(tasks,src);return tasks}
 function impUnsure(){const S=IMS;if(!S)return false;if(!IMP.length)return true;if(IMP.some(t=>t.guess||IMPX.blocking(t)))return true;
@@ -1318,7 +1319,7 @@ async function impLbl(k,f){await lrSave('label',k,{f:f||'none'});toast(f&&f!=='n
 const impT=i=>IMP[i];
 function impRe(t){IMPX.vet([t])}
 function impSet(i,f,v){const t=impT(i);if(!t)return;if(f==='thread'){const th=IMPX.threadIn(v);t.thread=th||String(v||'').trim();t.reply=!!th&&IMPX.isReplyLink(th);const was=IMPX.blocking(t);impRe(t);if(was||IMPX.blocking(t))t.on=!IMPX.blocking(t)&&!IMPX.needsLook(t);impDraw();return}
- if(f==='sub')t.sub=String(v||'').replace(/^\/?r\//i,'').trim();else if(f==='due')t.due=v;else if(f==='note')t.note=v;else if(f==='label')t.label=v}
+ if(f==='sub')t.sub=IMPX.cleanSubs(v)||String(v||'').replace(/^\/?r\//i,'').trim();else if(f==='due')t.due=v;else if(f==='note')t.note=v;else if(f==='label')t.label=v}
 function impPc(i,k,f,v){const t=impT(i);if(t&&t.pieces[k])t.pieces[k][f]=v}
 function impOn(i,on){const t=impT(i);if(!t)return;if(on&&IMPX.blocking(t)){alert('Fix the red note on this task first.');return impDraw()}t.on=on;impDraw()}
 function impOk(i){const t=impT(i);if(!t)return;t.flags=t.flags.filter(f=>f.k!=='check'&&f.k!=='dup');t.on=!IMPX.blocking(t);impDraw()}
@@ -1354,7 +1355,7 @@ function impCard(t,i){const S=IMS,k=IMPX.kindOf(t),po=t.pieces.find(p=>p.kind===
  return '<div class="impc'+(t.on?'':' off')+'"><div class="row" style="margin:0;gap:8px;align-items:center"><label style="flex-direction:row;align-items:center;gap:6px;font-weight:600"><input type="checkbox" '+(t.on?'checked ':'')+(bad?'disabled ':'')+'onchange="impOn('+i+',this.checked)"> Task '+(i+1)+(t.label?': '+esc(clip(t.label,40)):t.num?' (no. '+esc(t.num)+')':'')+'</label>'
   +'<select aria-label="Kind of work" onchange="impKind('+i+',this.value)">'+['post','comment','reply'].map(x=>'<option value="'+x+'"'+((x==='post'&&po)||(x===k)?' selected':'')+'>'+(x==='post'?(coms.length&&po?IMPK['post+']:IMPK.post):IMPK[x])+'</option>').join('')+'</select>'
   +'<select aria-label="Brand" onchange="impBrand('+i+',this.value)">'+B.map(b=>'<option value="'+b.id+'"'+(b.id===bid?' selected':'')+'>'+esc(b.name)+'</option>').join('')+'</select>'
-  +'<input aria-label="Subreddit" style="width:150px" placeholder="r/subreddit" value="'+esc(t.sub?'r/'+t.sub:'')+'" onchange="impSet('+i+',\'sub\',this.value)">'
+  +'<input aria-label="Subreddit" style="width:150px" placeholder="r/subreddit" value="'+esc(t.sub?subTxt(t.sub):'')+'" onchange="impSet('+i+',\'sub\',this.value)">'
   +'<span style="flex:1"></span>'+(i?'<button class="sm" title="Put this task\'s pieces into the task above" onclick="impMerge('+i+')">Merge up</button>':'')+(t.pieces.length>1?'<button class="sm" title="Make the last piece its own task" onclick="impSplitTask('+i+')">Split off last</button>':'')+'<button class="sm dng" onclick="impDel('+i+')">Delete</button></div>'
   +(t.bid?'<div class="impf"><b>Goes to '+esc(impName(t.bid))+'</b> (the text names it). <button class="sm" onclick="impBrand('+i+',\''+S.bid+'\')">Keep it in '+esc(impName(S.bid))+'</button></div>':'')+fl
   +(po?'<label class="impl">Title<input value="'+esc(po.ptitle||'')+'" oninput="impPc('+i+','+t.pieces.indexOf(po)+',\'ptitle\',this.value)"></label><label class="impl">Post text<textarea rows="'+Math.min(10,Math.max(3,String(po.body||'').split('\n').length+1))+'" oninput="impPc('+i+','+t.pieces.indexOf(po)+',\'body\',this.value)">'+esc(po.body||'')+'</textarea></label>'
@@ -1472,7 +1473,7 @@ function taskCard(t,mode,m){
  const acts=(drf?(can('task_assign')?asgSel(t):'')+G('work_add','<button onclick="addC(\''+t.id+'\')">+ Comment</button>')+'<label class="dl" title="Deadline (optional)"><span class="s">Due</span><input type="date" value="'+esc(t.due_on||'')+'" onchange="setDue(\''+t.id+'\',this.value)"></label>'
 +G('work_delete','<button onclick="trashTask(\''+t.id+'\')">Trash</button>')
   :mnu('Task',[G('brand_archive','<button onclick="arcTask(\''+t.id+'\')">Archive</button><button title="Pinned tasks are never archived automatically" onclick="keepTask(\''+t.id+'\','+(t.keep?0:1)+')">'+(t.keep?'Unpin':'Pin')+'</button>'),G('work_delete','<button class="dng" onclick="trashTask(\''+t.id+'\')">Trash</button>')]));
- return '<div class="task'+(catOf(t)==='comment'?' cc':'')+(drf&&SEL.drafts.has(t.id)?' tseld':'')+'"><div class="row" style="margin:0"><div style="flex:1"><div class="t">'+(drf&&can('work_delete')?selBox('drafts',t.id):'')+'<span class="num2">'+esc(tnum(t,m))+'</span>'+esc(tlabel(t))+(t.keep?' <span class="chip at">Pinned</span>':'')+'</div><div class="s">'+(t.sub?'r/'+esc(t.sub):'')+(grp?' &middot; <span class="chip at">post + '+nCom+' comment'+(nCom==1?'':'s')+' under it</span>':'')+(t.thread?(info(t.thread).type==='comment'?' &middot; reply to <a href="'+hrefOk(t.thread)+'" target="_blank" rel="noopener">this comment</a>':' &middot; comment under <a href="'+hrefOk(t.thread)+'" target="_blank" rel="noopener">this post</a>'):'')+(t.assignee?' &middot; assigned to '+esc(pname(t.assignee)):'')+' '+dueChip(t)+'</div>'+(t.note?'<div class="s tnote">Note for the writer: '+esc(t.note)+'</div>':'')+'</div><div class="a">'+acts+'</div></div>'+pcGroup(t,ps,shown)+'</div>';
+ return '<div class="task'+(catOf(t)==='comment'?' cc':'')+(drf&&SEL.drafts.has(t.id)?' tseld':'')+'"><div class="row" style="margin:0"><div style="flex:1"><div class="t">'+(drf&&can('work_delete')?selBox('drafts',t.id):'')+'<span class="num2">'+esc(tnum(t,m))+'</span>'+esc(tlabel(t))+(t.keep?' <span class="chip at">Pinned</span>':'')+'</div><div class="s">'+(t.sub?(/,/.test(t.sub)?'Post in one of: ':'')+'<b>'+esc(subTxt(t.sub))+'</b>':'')+(grp?' &middot; <span class="chip at">post + '+nCom+' comment'+(nCom==1?'':'s')+' under it</span>':'')+(t.thread?(info(t.thread).type==='comment'?' &middot; reply to <a href="'+hrefOk(t.thread)+'" target="_blank" rel="noopener">this comment</a>':' &middot; comment under <a href="'+hrefOk(t.thread)+'" target="_blank" rel="noopener">this post</a>'):'')+(t.assignee?' &middot; assigned to '+esc(pname(t.assignee)):'')+' '+dueChip(t)+'</div>'+(t.note?'<div class="s tnote">Note for the writer: '+esc(t.note)+'</div>':'')+'</div><div class="a">'+acts+'</div></div>'+pcGroup(t,ps,shown)+'</div>';
 }
 /* ---- dates: show work done in a period, newest or oldest first (admin, team members, clients, reports) ---- */
 const DT={r:'',f:'',t:'',s:''};try{Object.assign(DT,JSON.parse(localStorage.getItem('rm_dt')||'{}'))}catch(e){}
@@ -2187,7 +2188,7 @@ function overviewView(){
  const sum=live+' live, '+chk+' being confirmed, '+del+' deleted'+(dr?'. '+dr+' drafts are waiting to be published.':'.');
  const chips=(pend?'<button onclick="ST.tab=\'team\';draw()">'+pend+' waiting for approval</button>':'')+(nsg?'<button onclick="ST.tab=\'brands\';draw()">'+nsg+' new client suggestion'+(nsg>1?'s':'')+'</button>':'')+(od?'<button onclick="ST.tab=\'brands\';draw()">'+od+' overdue check'+(od>1?'s':'')+'</button>':'')+(dst.od?'<button onclick="ST.tab=\'brands\';draw()">'+dst.od+' task'+(dst.od>1?'s':'')+' past deadline</button>':'');
  const byB=ST.brands.map(b=>({l:b.name,v:ps.filter(p=>p.brand_id===b.id&&p.status==='live').length})).filter(x=>x.v||ST.brands.length<7).sort((a,b)=>b.v-a.v).slice(0,7);
- const sub={};ps.filter(p=>p.status==='live').forEach(p=>{const t=ST.tasks.find(x=>x.id===p.task_id),k=t&&t.sub?'r/'+t.sub:null;if(k)sub[k]=(sub[k]||0)+1});
+ const sub={};ps.filter(p=>p.status==='live').forEach(p=>{const t=ST.tasks.find(x=>x.id===p.task_id),k=t&&t.sub?subTxt(t.sub):null;if(k)sub[k]=(sub[k]||0)+1});
  const subs=Object.keys(sub).map(k=>({l:k,v:sub[k]})).sort((a,b)=>b.v-a.v).slice(0,7);
  const wk=Date.now()-7*DAY,team=ST.profiles.filter(u=>u.status==='active').map(u=>({l:u.name,v:ST.pieces.filter(p=>p.submitted_by===u.id&&p.published_at&&+new Date(p.published_at)>=wk).length})).sort((a,b)=>b.v-a.v).slice(0,7);
  const top=ps.filter(p=>p.status==='live'&&p.url).sort((a,b)=>(b.score||0)-(a.score||0)).slice(0,5);
@@ -2240,7 +2241,7 @@ function workView(){
 }
 function wList(){return wListFor(ST.bid,null,ST.mf)}
 function wListFor(bid,ids,f){const m=numbered(bid);f=f||'all';const mst=ST.mst||'',okP=p=>(!mst||p.status===mst)&&(!dtOn()||(!!p.url&&inDT(p))),dts=dtSort('task'),lw=t=>Math.max(pWhen(t),...ST.pieces.filter(p=>p.task_id===t.id&&(!dtOn()||okP(p))).map(pWhen));
- const out=CATS.map(c=>{if(f==='post'||f==='comment'){if(c[0]!==f)return ''}const cards=ST.tasks.filter(t=>(ST.tok||t.brand_id===bid)&&(!ids||ids.has(t.id))&&m[t.id]&&m[t.id].k===c[0]&&!t.archived_at&&(f!=='todo'||ST.pieces.some(p=>p.task_id===t.id&&!p.url))&&(f!=='due'||(dueOf(t)&&dday(dueOf(t))<=7&&!isDone(t)))&&(!(mst||dtOn())||ST.pieces.some(p=>p.task_id===t.id&&okP(p)))).sort(f==='due'?(a,b)=>(dueOf(a)||'9').localeCompare(dueOf(b)||'9'):dts==='task'?bySeq(m):(a,b)=>dts==='old'?lw(a)-lw(b):lw(b)-lw(a)).map(t=>'<div class="task'+(c[0]==='comment'?' cc':'')+'"><div class="t"><span class="num2">'+esc(tnum(t,m))+'</span>'+esc(tlabel(t))+'</div><div class="s">'+(t.sub?'r/'+esc(t.sub):'')+(t.thread?(info(t.thread).type==='comment'?' &middot; reply to <a href="'+hrefOk(t.thread)+'" target="_blank" rel="noopener">this comment</a>':' &middot; comment under <a href="'+hrefOk(t.thread)+'" target="_blank" rel="noopener">this post</a>'):'')+' '+dueChip(t)+'</div>'+pcGroup(t,ST.pieces.filter(p=>p.task_id===t.id),ST.pieces.filter(p=>p.task_id===t.id&&okP(p)),false)+'</div>').join('');return cards?'<div class="cat'+(c[0]==='comment'?' cc':'')+'">'+c[1]+' <small>'+(cards.split('class="task').length-1)+'</small></div>'+cards:''}).join('');
+ const out=CATS.map(c=>{if(f==='post'||f==='comment'){if(c[0]!==f)return ''}const cards=ST.tasks.filter(t=>(ST.tok||t.brand_id===bid)&&(!ids||ids.has(t.id))&&m[t.id]&&m[t.id].k===c[0]&&!t.archived_at&&(f!=='todo'||ST.pieces.some(p=>p.task_id===t.id&&!p.url))&&(f!=='due'||(dueOf(t)&&dday(dueOf(t))<=7&&!isDone(t)))&&(!(mst||dtOn())||ST.pieces.some(p=>p.task_id===t.id&&okP(p)))).sort(f==='due'?(a,b)=>(dueOf(a)||'9').localeCompare(dueOf(b)||'9'):dts==='task'?bySeq(m):(a,b)=>dts==='old'?lw(a)-lw(b):lw(b)-lw(a)).map(t=>'<div class="task'+(c[0]==='comment'?' cc':'')+'"><div class="t"><span class="num2">'+esc(tnum(t,m))+'</span>'+esc(tlabel(t))+'</div><div class="s">'+(t.sub?(/,/.test(t.sub)?'Post in one of: ':'')+'<b>'+esc(subTxt(t.sub))+'</b>':'')+(t.thread?(info(t.thread).type==='comment'?' &middot; reply to <a href="'+hrefOk(t.thread)+'" target="_blank" rel="noopener">this comment</a>':' &middot; comment under <a href="'+hrefOk(t.thread)+'" target="_blank" rel="noopener">this post</a>'):'')+' '+dueChip(t)+'</div>'+pcGroup(t,ST.pieces.filter(p=>p.task_id===t.id),ST.pieces.filter(p=>p.task_id===t.id&&okP(p)),false)+'</div>').join('');return cards?'<div class="cat'+(c[0]==='comment'?' cc':'')+'">'+c[1]+' <small>'+(cards.split('class="task').length-1)+'</small></div>'+cards:''}).join('');
  return out||'<div class="empty">'+(f==='todo'?'Nothing left to do here. Nice work.':'Nothing here.')+'</div>'}
 const myBar=ps=>{const t=ps.length,d=ps.filter(p=>p.url).length,pc2=t?Math.round(d/t*100):0;return '<div class="cb"><div class="row" style="margin:0"><b>Your progress</b><span style="flex:1"></span><span class="s">'+d+' of '+t+' published ('+pc2+'%)</span></div><div class="bar" style="margin-top:8px"><i style="width:'+pc2+'%"></i></div></div>'};
 function memberPreview(){
@@ -2429,7 +2430,7 @@ function wdaBody(){const R=WDA.res;let h='';
  if(WDA.files.length)h+='<p class="s">Read so far: '+WDA.files.map(esc).join(', ')+'. '+WDA.items.length+' published link'+(WDA.items.length==1?'':'s')+' found.'+(WDA.raw.trim()?' <button class="sm" onclick="wdaAI()">Read with AI for a better match (about $'+aiCost(WDA.raw).toFixed(3)+')</button>':'')+' <button class="sm" onclick="WDA.items=[];WDA.res=null;WDA.raw=\'\';WDA.files=[];WDA.msg=\'\';wdaDraw()">Start again</button></p>';
  if(!R)return h;
  const how={post:['Same post','ok'],text:['Wording matches','ok'],order:['Best guess. Check it','warn'],hand:['Matched by you','ok']},m=ST._wnum||{};
- const tl=x=>{const t=x.t||{},mm=numbered(x.p.brand_id);return '<b>'+esc(x.b.name||'')+'</b> '+esc(tnum(t,mm)+' '+(t.sub?'r/'+t.sub:''))+'<div class="s">'+esc(clip((x.p.kind==='post'?x.p.ptitle:x.p.body)||'',80))+'</div>'};
+ const tl=x=>{const t=x.t||{},mm=numbered(x.p.brand_id);return '<b>'+esc(x.b.name||'')+'</b> '+esc(tnum(t,mm)+' '+(t.sub?subTxt(t.sub):''))+'<div class="s">'+esc(clip((x.p.kind==='post'?x.p.ptitle:x.p.body)||'',80))+'</div>'};
  h+='<div class="row" style="margin:10px 0 6px"><b>'+R.m.filter(x=>x.on).length+' of '+R.m.length+' will be filled in</b><span style="flex:1"></span><label style="flex-direction:row;align-items:center;gap:6px;font-weight:400"><input type="checkbox" '+(WDA.check?'checked':'')+' onchange="WDA.check=this.checked"><span class="s">Check them on Reddit straight away (Live or Deleted)</span></label><label style="flex-direction:row;align-items:center;gap:6px;font-weight:400"><input type="checkbox" '+(WDA.saveText?'checked':'')+' onchange="WDA.saveText=this.checked"><span class="s">Also save the wording they actually published</span></label></div>';
  if(R.m.length)h+='<div class="scrollx"><table class="et"><tr><th></th><th>Published link</th><th>Brand and task</th><th>Why</th></tr>'+R.m.map((x,i)=>'<tr'+(x.on?'':' style="opacity:.6"')+'><td><input type="checkbox" '+(x.on?'checked':'')+' onchange="WDA.res.m['+i+'].on=this.checked;wdaDraw()" aria-label="Fill in"></td><td><a href="'+hrefOk(x.it.url)+'" target="_blank" rel="noopener">'+esc(clip(x.it.url.replace(/^https?:\/\/(www\.)?reddit\.com/,''),46))+'</a>'+(x.it.text?'<div class="s">'+esc(clip(x.it.text,70))+'</div>':'')+(x.it.st?'<div><span class="chip '+(x.it.st==='live'?'live':'removed')+'">File says '+(x.it.st==='live'?'Live':'Deleted')+'</span></div>':'')+'</td><td>'+tl(x)+'</td><td><span class="chip '+how[x.how][1]+'">'+how[x.how][0]+'</span>'+(x.it._hint?'<div class="s">'+esc(x.it._hint)+'</div>':'')+'</td></tr>').join('')+'</table></div>';
  if(R.u.length){const B=ST.brands.filter(b=>!b.archived_at&&R.todo.some(p=>p.brand_id===b.id));
@@ -4628,7 +4629,7 @@ function wdBody(){const R=WD.res,b=ST.brands.find(x=>x.id===ST.bid);
  if(WD.busy)return '<div class="s">Working...</div>';
  let h=WD.msg?'<div class="hint" style="margin:10px 0">'+esc(WD.msg)+'</div>':'';if(!R)return h;
  const how={post:['Same post','ok'],text:['Wording matches','ok'],order:['Best guess. Check it','warn'],hand:['Matched by you','ok']};
- const tl=x=>{const t=x.t||{},m=numbered(ST.bid);return esc(tnum(t,m)+' '+(t.sub?'r/'+t.sub:''))+'<div class="s">'+esc(clip((x.p.kind==='post'?x.p.ptitle:x.p.body)||'',70))+'</div>'};
+ const tl=x=>{const t=x.t||{},m=numbered(ST.bid);return esc(tnum(t,m)+' '+(t.sub?subTxt(t.sub):''))+'<div class="s">'+esc(clip((x.p.kind==='post'?x.p.ptitle:x.p.body)||'',70))+'</div>'};
  h+='<div class="row" style="margin:10px 0 6px"><b>'+R.m.filter(x=>x.on).length+' of '+R.m.length+' will go to tracking</b><span style="flex:1"></span><label style="flex-direction:row;align-items:center;gap:6px;font-weight:400"><input type="checkbox" '+(WD.saveText?'checked':'')+' onchange="WD.saveText=this.checked"><span class="s">Also save the wording they actually published</span></label></div>';
  if(R.m.length)h+='<div class="scrollx"><table class="et"><tr><th></th><th>Published link</th><th>Task it matches</th><th>Match</th></tr>'+R.m.map((x,i)=>'<tr'+(x.on?'':' style="opacity:.6"')+'><td><input type="checkbox" '+(x.on?'checked':'')+' onchange="wdTog('+i+',this.checked)" aria-label="Send to tracking"></td><td><a href="'+hrefOk(x.it.url)+'" target="_blank" rel="noopener">'+esc(clip(x.it.url.replace(/^https?:\/\/(www\.)?reddit\.com/,''),48))+'</a>'+(x.it.text&&x.sim<.98&&x.how!=='post'?'':'')+'</td><td>'+tl(x)+'</td><td><span class="chip '+how[x.how][1]+'">'+how[x.how][0]+'</span>'+(x.it.text&&x.sim<.8?'<div class="s">wording was edited</div>':'')+'</td></tr>').join('')+'</table></div>';
  if(R.u.length){const m=numbered(ST.bid),opts=R.todo.map(p=>{const t=ST.tasks.find(x=>x.id===p.task_id)||{};return '<option value="'+p.id+'">'+esc(clip(tnum(t,m)+' '+(p.kind==='post'?'post: '+(p.ptitle||''):'comment: '+(p.body||'')),80))+'</option>'}).join('');
