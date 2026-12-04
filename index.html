@@ -1339,9 +1339,9 @@ async function onFile(inp){
    else return($('imp').innerHTML=''),alert('Please use an Excel, CSV, Word (.docx), PDF or text file');
    IMS={kind:'text',name:f.name,text}}
  }catch(e){$('imp').innerHTML='';return alert('That file could not be read: '+(e.message||e))}
- impRun();if(!IMP.filter(x=>!x.err&&!x.guess).length&&IMS&&(IMS.kind==='text'?IMS.text.trim():IMS.rows.length))impAI()}
+ impRun();if(IMS&&(IMS.kind==='text'?IMS.text.trim():IMS.rows.length))impAI(true)}
 async function impPaste(ai){const t=String(($('imp_paste')||{}).value||'').trim();if(t.length<10)return alert('Paste some tasks first.');await lrLoad();
- IMS={kind:'text',name:'Pasted text',text:t};impRun();if(ai||!IMP.filter(x=>!x.err&&!x.guess).length)impAI()}
+ IMS={kind:'text',name:'Pasted text',text:t};impRun();if(ai||!IMP.filter(x=>!x.err&&!x.guess).length)impAI(true)}
 function impRun(){if(!IMS)return;const S=IMS;S.ai=null;IMP=vet(S.kind==='rows'?rowsToTasks(S.rows,S.map):parseText(S.text));impDraw()}
 async function impCol(h,f){const S=IMS;S.map[h]=f;S.how[h]='you';await lrSave('col',hNorm(h),{f});toast('Learned: the column "'+h+'" is '+IF[f].toLowerCase()+'. It will be read this way next time.');impRun()}
 async function impLbl(k,f){await lrSave('label',k,{f:f||'none'});toast(f&&f!=='none'?'Learned: "'+k+':" means '+(IF[f==='link'?'thread':f]||f).toLowerCase()+'.':'Learned: "'+k+':" is part of the text.');impRun()}
@@ -1384,7 +1384,11 @@ function dlTemplate(kind){
   const ws=XLSX.utils.aoa_to_sheet(r);ws['!cols']=[8,26,26,9,11,52,18,40,70,52,30,24,12,45].map(w=>({wch:w}));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Tasks');XLSX.writeFile(wb,'tasks-template.xlsx')}
  else fsave('tasks-template.txt','TASK: Post with two comments\nSUBREDDIT: r/devops\nPOST TITLE: Best CRM for a 10-person team?\nPOST BODY: The body of the post goes here.\nIt can run over several lines.\nLINKS: https://example.com\nCOMMENT TEXT: First comment on that post.\nCOMMENT TEXT: Second comment on that post.\n====\nTASK: Comment on an existing post\nSUBREDDIT: r/saas\nPOST TO COMMENT UNDER: https://www.reddit.com/r/saas/comments/abc123/some_thread/\nCOMMENT TEXT: Your comment text goes here.\n====\n','text/plain');
 }
-const importHtml=()=>'<div class="cb"><div class="row" style="margin:0"><b>Import tasks from a file</b><span style="flex:1"></span><button onclick="pn(\'\')">Close</button></div><p class="s">Upload tasks in any layout: Excel, CSV, Word (.docx), PDF or text. I work out which column or label is the title, the text, the comment and the post link. If I get one wrong, change it once in the preview and I remember it for everyone next time. Nothing is added until you press Import.</p><div class="row"><label class="btn">Choose file<input type="file" accept=".xlsx,.xls,.csv,.ods,.docx,.pdf,.txt,.md" hidden onchange="onFile(this)"></label><button onclick="dlTemplate(\'xlsx\')">Excel template</button><button onclick="dlTemplate(\'txt\')">Text / Word template</button></div><details class="imppaste"><summary><b>Or paste tasks</b> (any rough layout: from WhatsApp, an email, a doc...)</summary><textarea id="imp_paste" rows="8" style="width:100%;margin-top:8px" placeholder="Paste the tasks here. Posts, comments, links: any layout. If I can\'t read it, the AI fixes it."></textarea><div class="row"><button class="p" onclick="impPaste(0)">Read the pasted tasks</button><button onclick="impPaste(1)">Let the AI read it</button><span class="s">You check everything before anything is added.</span></div></details><div id="imp"></div></div>';
+const importHtml=()=>'<div class="cb"><div class="row" style="margin:0"><b>Import or paste tasks</b><span style="flex:1"></span><button onclick="pn(\'\')">Close</button></div>'
+ +'<p class="s">Paste tasks or upload a file in any layout. The AI reads it and works out each task: a new post (title, text, community), a comment on an existing thread (the thread link and the comment), or comments to go under one of the new posts. You check everything in the preview before anything is added.</p>'
+ +'<textarea id="imp_paste" rows="8" style="width:100%" placeholder="Paste the tasks here: from WhatsApp, an email, a doc, a sheet... any layout."></textarea>'
+ +'<div class="row"><button class="p" onclick="impPaste(1)">Read with AI</button><button onclick="impPaste(0)">Read without AI (free)</button><span class="s">or</span><label class="btn">Upload a file<input type="file" accept=".xlsx,.xls,.csv,.ods,.docx,.pdf,.txt,.md" hidden onchange="onFile(this)"></label></div>'
+ +'<p class="s">Files: Excel, CSV, Word (.docx), PDF or text. Templates if you want them: <a href="#" onclick="dlTemplate(\'xlsx\');return false">Excel</a> &middot; <a href="#" onclick="dlTemplate(\'txt\');return false">Text / Word</a>. When you correct a column or label in the preview, it is remembered for everyone next time.</p><div id="imp"></div></div>';
 
 /* ---------- brands (admin) ---------- */
 async function newBrand(){const n=prompt('Brand name');if(!n||!n.trim())return;const{data,error}=await sb.from('brands').insert({name:n.trim()}).select().single();if(error)return alert(error.message);ST.bid=data.id;await load();draw()}
@@ -1421,7 +1425,7 @@ function brandPage(){
  +(b.archived_at?'<div class="warn"><b>This brand is archived.</b> Your team no longer sees it, clients still do. <button class="p" onclick="restoreBrand(\''+b.id+'\')">Restore brand</button></div>':'')
  +(live?'':'<div class="warn">This brand is a <b>draft</b>, so nobody can publish yet. Add the work, then press <b>Assign &amp; go live</b>.</div>')
  +'<div class="row">'+G('work_add','<button class="p tb'+(ST.panel==='add'?' on':'')+'" onclick="pn(\'add\')">+ Add work</button>')+tb('drafts','Drafts ('+nd+')')+(live?'':tb('assign','Assign &amp; go live'))+(nsg?tb('sugg','Client suggestions ('+nsg+')'):'')
-  +mnu('Import and export',[tb('import','Import tasks'),tb('download','Download tasks'),tb('workdone','Upload work done')],['import','download','workdone'].includes(ST.panel)?'on':'')
+  +mnu('Import and export',[tb('import','Import or paste tasks'),tb('download','Download tasks'),tb('workdone','Upload work done')],['import','download','workdone'].includes(ST.panel)?'on':'')
   +mnu('Manage',[live?tb('assign','Assignment'):'',nsg?'':tb('sugg','Client suggestions'),tb('deadlines','Deadlines'+(b.due_on?' (brand: '+fd(b.due_on)+')':'')),tb('archive','Archive ('+narc+')'),tb('trash','Trash ('+ntr+')'),tb('close','Close out')],['deadlines','archive','trash','close'].concat(live?['assign']:[],nsg?[]:['sugg']).includes(ST.panel)?'on':'')+'</div>'
  +panelHtml(b)+'<div class="row"><input id="tq" placeholder="Search this brand: task number, subreddit, text or link" value="'+esc(ST.q)+'" style="flex:1;min-width:220px" oninput="ST.q=this.value;ST.lim=30;$(\'bl\').innerHTML=listHtml(ST.brands.find(x=>x.id===ST.bid))"></div><div id="bl">'+listHtml(b)+'</div>';
 }
@@ -2297,8 +2301,8 @@ function aiToTasks(rows){const tasks=[],byTask={};let lastPost=null;
  return tasks}
 function impText(){const S=IMS;if(!S)return '';if(S.kind==='text')return S.text;
  return S.rows.map((r,i)=>'Row '+(i+1)+': '+S.heads.filter(h=>String(r[h]==null?'':r[h]).trim()).map(h=>h+': '+String(r[h]).trim()).join(' | ')).join('\n')}
-async function impAI(){const S=IMS;if(!S)return;const t=impText(),n=aiChunks(t).length;if(!n)return alert('There is no text to read in this file.');
- if(!confirm('Read this file with AI?\n\nIt is read in '+n+' small part'+(n==1?'':'s')+' by ChatGPT through your AnyAPI key, about $'+(n*AI_PRICE).toFixed(3)+' in total. You still check everything before it is imported.'))return;
+async function impAI(quiet){const S=IMS;if(!S)return;const t=impText(),n=aiChunks(t).length;if(!n)return alert('There is no text to read in this file.');
+ if(!(quiet&&n*AI_PRICE<0.05)&&!confirm('Read this file with AI?\n\nIt is read in '+n+' small part'+(n==1?'':'s')+' by ChatGPT through your AnyAPI key, about $'+(n*AI_PRICE).toFixed(3)+' in total. You still check everything before it is imported.'))return;
  const box=$('imp');const say=(a,b)=>{if(box)box.innerHTML='<div class="cb"><b>Reading with AI...</b><div class="prog"><i style="width:'+Math.round(a/b*100)+'%"></i></div><p class="s">Part '+a+' of '+b+'</p></div>'};say(0,n);
  const R=await aiReadAll(t,'tasks',say);
  if(R.stop){impDraw();return alert('Stopped: '+R.stop)}
