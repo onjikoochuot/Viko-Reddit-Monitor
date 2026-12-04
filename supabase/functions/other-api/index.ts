@@ -81,15 +81,20 @@ async function infoOf(sku: string, key: string): Promise<Info> {
   infoCache[sku] = { at: Date.now(), info }
   return info
 }
-async function run(sku: string, input: Record<string, unknown>, key: string) {
+// Supabase stops a function after 150 seconds, and the browser then only sees "could not reach". Every AI call here
+// has its own time limit, so the function always answers in time with a clear message instead.
+async function run(sku: string, input: Record<string, unknown>, key: string, ms = 0) {
   const info = await infoOf(sku, key)
   const sent: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(input)) if (v != null && v !== '' && (!info || k in info.props)) sent[k] = v
   if (info && !Object.keys(sent).length && input.query != null && info.required.length === 1) sent[info.required[0]] = input.query
   let last = { status: 0, json: null as any, text: '' }
   for (const body of [sent, { input: sent }]) {
-    const r = await fetch(BASE + sku, { method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-    const text = await r.text(); let json: any = null; try { json = JSON.parse(text) } catch { /* not json */ }
+    let r: Response
+    try { r = await fetch(BASE + sku, { method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify(body), ...(ms ? { signal: AbortSignal.timeout(ms) } : {}) }) } catch (e) { return { status: 0, json: null, text: String((e as Error)?.name || e) } }
+    let text = ''
+    try { text = await r.text() } catch (e) { return { status: 0, json: null, text: String((e as Error)?.name || e) } }
+    let json: any = null; try { json = JSON.parse(text) } catch { /* not json */ }
     last = { status: r.status, json, text }
     if (r.ok || [401, 402, 403, 429].includes(r.status) || r.status >= 500) return last
   }
@@ -107,12 +112,16 @@ function aiJson(ans: string): any[] | null {
   if (a < 0 || z <= a) return null
   try { const j = JSON.parse(t.slice(a, z + 1)); return Array.isArray(j) ? j.filter(isObj) : null } catch { return null }
 }
+const AI_BUDGET = 115000 // ms for one request, well under Supabase's 150 s
 async function aiRead(mode: string, text: string, key: string) {
   const ask = AI_ASK[mode] || AI_ASK.tasks
   const prompt = (ask + String(text || '')).slice(0, 2000)
   let cost = 0, last = ''
+  const t0 = Date.now()
   for (const sku of ['chatgpt.search', 'gemini.search', 'perplexity.search']) {
-    const r = await run(sku, { prompt, webSearch: 'auto' }, key)
+    const left = AI_BUDGET - (Date.now() - t0)
+    if (left < 15000) { last = 'slow'; break }
+    const r = await run(sku, { prompt, webSearch: 'auto' }, key, Math.min(70000, left))
     if (r.status === 402) return { ok: false, code: 'no_credit', message: 'The AnyAPI wallet is empty. Add funds at getanyapi.com.' }
     if (r.status === 401 || r.status === 403) return { ok: false, code: 'bad_key', message: 'AnyAPI did not accept the saved key.' }
     const j = r.json || {}
@@ -123,6 +132,7 @@ async function aiRead(mode: string, text: string, key: string) {
     if (rows) return { ok: true, rows, cost, via: sku }
     last = r.status + ' ' + ans.slice(0, 160)
   }
+  if (last === 'slow' || /^0 /.test(last)) return { ok: false, code: 'ai_slow', message: 'The AI took too long for this part.', cost }
   return { ok: false, code: 'ai_unclear', message: 'The AI did not give a clear answer for this part (' + last + ').', cost }
 }
 
@@ -185,8 +195,13 @@ Deno.serve(async (req) => {
     if (op === 'ask') { // one short AnyAPI prompt (the browser's planner and writer use this)
       const prompt = String(b.prompt || '').slice(0, 2000)
       if (!prompt.trim()) return out({ ok: true, answer: '' })
+      const t0 = Date.now()
+      let slow = false
       for (const sku of ['chatgpt.search', 'gemini.search']) {
-        const r = await run(sku, { prompt, webSearch: 'auto' }, key)
+        const left = AI_BUDGET - (Date.now() - t0)
+        if (left < 15000) { slow = true; break }
+        const r = await run(sku, { prompt, webSearch: 'auto' }, key, Math.min(75000, left))
+        if (r.status === 0) { slow = true; continue }
         if (r.status === 402) return out({ ok: false, code: 'no_credit', message: 'The AnyAPI wallet is empty. Add funds at getanyapi.com.' })
         if (r.status === 401 || r.status === 403) return out({ ok: false, code: 'bad_key', message: 'AnyAPI did not accept the saved key.' })
         const j = r.json || {}
@@ -194,7 +209,7 @@ Deno.serve(async (req) => {
         const a = unEscape(String(d.answer || d.answerMarkdown || d.text || ''))
         if (a) return out({ ok: true, answer: a, via: sku, engine: sku === 'gemini.search' ? 'Gemini through AnyAPI' : 'ChatGPT through AnyAPI', cost: Number(j.costUsd ?? 0) || 0 })
       }
-      return out({ ok: false, code: 'ai_unclear', message: 'The AI gave no answer this time. Try again in a moment.' })
+      return out(slow ? { ok: false, code: 'ai_slow', message: 'The AI took too long to answer. Try again in a moment.' } : { ok: false, code: 'ai_unclear', message: 'The AI gave no answer this time. Try again in a moment.' })
     }
     if (op === 'chat') { // the Viko assistant (older website versions use this)
       const q = String(b.q || '').slice(0, 4000)
