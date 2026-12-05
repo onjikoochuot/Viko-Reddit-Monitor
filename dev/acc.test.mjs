@@ -1,0 +1,320 @@
+// Tests for the Accountability partner engine (accountability.js). Run: node --test dev/acc.test.mjs
+// No network, no real data.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import fs from 'node:fs'
+const require = createRequire(import.meta.url)
+const A = require('../accountability.js')
+
+const MIN = 6e4, DAY = 864e5
+// Wednesday 2026-12-02 in Nairobi, 08:00 local = 05:00 UTC
+const WED = '2026-12-02', NOW = Date.parse('2026-12-02T05:00:00Z')
+const iso = (ms) => new Date(ms).toISOString()
+
+test('the server planner uses the exact same engine file', () => {
+  assert.equal(fs.readFileSync(new URL('../supabase/functions/acc-plan/acc.js', import.meta.url), 'utf8'), fs.readFileSync(new URL('../accountability.js', import.meta.url), 'utf8'))
+})
+
+test('weeks start on Monday in Nairobi time and skip Sunday by default', () => {
+  const w = A.weekOf(WED, 1)
+  assert.deepEqual(w, { start: '2026-11-30', end: '2026-12-07' })
+  assert.deepEqual(A.workDays(w), ['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05'])
+  assert.deepEqual(A.workDays(w, [1, 2, 3, 4, 5, 6], '2026-12-03'), ['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03'])
+  // 23:30 UTC on Tuesday is already Wednesday in Nairobi
+  assert.equal(A.dayOf(Date.parse('2026-12-01T23:30:00Z')), '2026-12-02')
+})
+
+test('weekly maths: buffer, even pace, behind means more today', () => {
+  const wd = A.workDays(A.weekOf(WED, 1))
+  // 10 comments, +20% buffer = 12 over 6 days = 2 a day. Wednesday: 2 days passed, so 4 expected.
+  const onPace = A.quota({ target: 10, buffer: 20, live: 4, pending: 0, workDays: wd, today: WED })
+  assert.equal(onPace.bt, 12); assert.equal(onPace.base, 2); assert.equal(onPace.left, 8); assert.equal(onPace.daysLeft, 4)
+  assert.equal(onPace.today, 2); assert.equal(onPace.behind, 0); assert.equal(onPace.extra, 0)
+  const behind = A.quota({ target: 10, buffer: 20, live: 0, pending: 0, workDays: wd, today: WED })
+  assert.equal(behind.behind, 4); assert.equal(behind.today, 3); assert.equal(behind.extra, 1) // 12 left over 4 days
+  // rounding up: 7 posts, no buffer, 6 days -> 2 today
+  assert.equal(A.quota({ target: 7, buffer: 0, live: 0, workDays: wd, today: '2026-11-30' }).today, 2)
+  // being confirmed is not done, but it is not planned again either
+  const pend = A.quota({ target: 10, buffer: 20, live: 2, pending: 2, workDays: wd, today: WED })
+  assert.equal(pend.done, 2); assert.equal(pend.left, 8)
+  // Sunday is not a working day: nothing planned
+  assert.equal(A.quota({ target: 10, buffer: 20, live: 0, workDays: wd, today: '2026-12-06' }).today, 0)
+})
+
+test('deleted work does not count, so its slot comes back', () => {
+  const tasks = [{ id: 't1', brand_id: 'b', kind: 'comment', sub: 'x', thread: 'https://www.reddit.com/r/x/comments/abc/t/', created_at: iso(NOW - 9 * DAY) }]
+  const pieces = [
+    { id: 'p1', task_id: 't1', brand_id: 'b', kind: 'comment', url: 'https://reddit.com/1', status: 'live', published_at: '2026-11-30T08:00:00Z' },
+    { id: 'p2', task_id: 't1', brand_id: 'b', kind: 'comment', url: 'https://reddit.com/2', status: 'removed', published_at: '2026-12-01T08:00:00Z' },
+    { id: 'p3', task_id: 't1', brand_id: 'b', kind: 'comment', url: 'https://reddit.com/3', status: 'checking', published_at: '2026-12-01T09:00:00Z' },
+    { id: 'p4', task_id: 't1', brand_id: 'b', kind: 'comment', url: 'https://reddit.com/4', status: 'live', published_at: '2026-11-20T09:00:00Z' }, // last week
+  ]
+  const tm = A.taskMap(tasks, pieces), c = A.weekCount(pieces, tm, 'b', A.weekOf(WED, 1))
+  assert.deepEqual(c.comment, { live: 1, pending: 1, deleted: 1 })
+  const wd = A.workDays(A.weekOf(WED, 1))
+  const q1 = A.quota(Object.assign({ target: 5, buffer: 0, workDays: wd, today: WED }, c.comment))
+  assert.equal(q1.left, 3) // 5 - 1 live - 1 pending; the deleted one is back in the plan
+})
+
+test('types: our post, comments under it, comments on threads, replies', () => {
+  const tm = A.taskMap([{ id: 'a', kind: 'post' }, { id: 'b', kind: 'comment', thread: 'https://www.reddit.com/r/x/comments/abc/slug/' }, { id: 'c', kind: 'comment', thread: 'https://www.reddit.com/r/x/comments/abc/slug/kx9z2p1/' }], [{ task_id: 'a', kind: 'post' }])
+  assert.equal(A.typeOf({ kind: 'post' }, tm.a), 'post')
+  assert.equal(A.typeOf({ kind: 'comment' }, tm.a), 'post_comment')
+  assert.equal(A.typeOf({ kind: 'comment' }, tm.b), 'comment')
+  assert.equal(A.typeOf({ kind: 'comment' }, tm.c), 'reply')
+})
+
+/* a small world: 3 live brands, one paused, one in the Trash */
+function world(o = {}) {
+  const brands = [
+    { id: 'bA', name: 'AMPM Exterminators (ampm.com)', status: 'live' },
+    { id: 'bL', name: 'Linguaschools', status: 'live' },
+    { id: 'bD', name: 'Dripify', status: 'live' },
+    { id: 'bP', name: 'Paused Co', status: 'live', paused_at: iso(NOW) },
+    { id: 'bT', name: 'Trash Co', status: 'live', trashed_at: iso(NOW) },
+  ]
+  const tasks = [], pieces = []
+  let n = 0
+  const addPost = (b, sub, coms, ageDays, due) => { const id = 't' + ++n; tasks.push({ id, brand_id: b, kind: 'post', seq: n, sub, created_at: iso(NOW - ageDays * DAY), due_on: due || null }); pieces.push({ id: id + 'p', task_id: id, brand_id: b, kind: 'post', ptitle: 'Title ' + id, body: 'Body ' + id, sort: 0, status: 'todo' }); for (let i = 1; i <= coms; i++) pieces.push({ id: id + 'c' + i, task_id: id, brand_id: b, kind: 'comment', body: 'Comment ' + i + ' of ' + id, sort: i, status: 'todo' }) }
+  const addCom = (b, sub, ageDays, reply) => { const id = 't' + ++n; tasks.push({ id, brand_id: b, kind: 'comment', seq: n, sub, thread: 'https://www.reddit.com/r/' + sub + '/comments/x' + n + '/slug/' + (reply ? 'c' + n + '/' : ''), created_at: iso(NOW - ageDays * DAY) }); pieces.push({ id: id + 'p', task_id: id, brand_id: b, kind: 'comment', body: 'Text ' + id, sort: 0, status: 'todo' }) }
+  ;['bA', 'bL', 'bD', 'bP', 'bT'].forEach((b) => { for (let i = 0; i < (o.posts ?? 3); i++) addPost(b, b + 'sub' + (i % 2), o.coms ?? 2, 10 - i); for (let i = 0; i < (o.comments ?? 8); i++) addCom(b, b + 'csub' + (i % 3), 20 - i) })
+  const T = { posts: 6, cpp_min: 1, cpp_max: 2, comments: 12, replies: 0, days: [1, 2, 3, 4, 5, 6], buffer: 20 }
+  const targets = { bA: Object.assign({}, T), bL: Object.assign({}, T), bD: Object.assign({}, T), bP: Object.assign({}, T), bT: Object.assign({}, T) }
+  const profiles = [{ id: 'm1', name: 'Worker One', role: 'member', status: 'active' }, { id: 'm2', name: 'Worker Two', role: 'member', status: 'active' }]
+  return { brands, tasks, pieces, targets, profiles, drafts: o.drafts || [], set: Object.assign({ team_cap: 200 }, o.set || {}), now: NOW, today: WED }
+}
+
+test('paused brands and brands in the Trash are never planned', () => {
+  const r = A.build(world())
+  const ids = new Set(r.items.map((x) => x.brand_id))
+  assert.ok(ids.has('bA') && ids.has('bL') && ids.has('bD'))
+  assert.ok(!ids.has('bP') && !ids.has('bT'))
+  assert.ok(!r.brands.some((b) => b.brand.id === 'bP' || b.brand.id === 'bT'))
+})
+
+test('spacing: every publication is at least 10 minutes apart, 17-20 by default', () => {
+  const r = A.build(world())
+  const ts = r.items.map((x) => x.at)
+  for (let i = 1; i < ts.length; i++) { const g = (ts[i] - ts[i - 1]) / MIN; assert.ok(g >= 17 && g <= 20, 'gap ' + g) }
+  assert.deepEqual(A.check(r.items, r.set), [])
+  // a setting below 10 is raised to 10
+  const r2 = A.build(world({ set: { gap_min: 3, gap_max: 4 } }))
+  for (let i = 1; i < r2.items.length; i++) assert.ok(r2.items[i].at - r2.items[i - 1].at >= 10 * MIN)
+  // the morning plan starts at 09:00 Nairobi
+  assert.equal(A.hhmm(r.items[0].at), '09:00')
+})
+
+test('a post with comments is a sequence: comments after a warm-up, each on a different account', () => {
+  const r = A.build(world())
+  const posts = r.items.filter((x) => x.type === 'post')
+  assert.ok(posts.length > 0)
+  posts.forEach((p) => {
+    const kids = r.items.filter((x) => x.parent_pos === p.pos)
+    assert.ok(kids.length >= 1 && kids.length <= 2)
+    kids.forEach((k, i) => {
+      assert.ok(k.pos > p.pos)
+      assert.ok(k.at - p.at >= 10 * MIN, 'warm-up')
+      assert.match(k.account, new RegExp('different account from item ' + p.pos))
+      if (i > 0) assert.match(k.account, new RegExp('item ' + kids[0].pos))
+      assert.equal(k.brand_id, p.brand_id)
+    })
+  })
+  const txt = A.planText(r.items, r.set)
+  assert.match(txt, /STEP 1: NEW POST r\//)
+  assert.match(txt, /CAPTURE this post URL\./)
+  assert.match(txt, /STEP 2: COMMENT on the post from item \d+ \(use a different account from item \d+/)
+  assert.match(txt, /COMMENT on existing thread r\/\w+\/comments\//)
+  assert.match(txt, /^PART 1 — items 1-10\. 17-20 min gap between each publication\./)
+})
+
+test('the brand mix: the same brand never twice in a row when it can be avoided', () => {
+  const r = A.build(world())
+  let same = 0
+  for (let i = 1; i < r.items.length; i++) if (r.items[i].brand_id === r.items[i - 1].brand_id) same++
+  assert.equal(same, 0)
+  // only one brand: it has to repeat, and that is fine
+  const w = world(); w.brands = w.brands.slice(0, 1)
+  const r1 = A.build(w)
+  assert.ok(r1.items.length > 3)
+})
+
+test('parts of about 10 items, and item numbers follow a drag', () => {
+  const r = A.build(world())
+  assert.ok(r.items.length > 10)
+  assert.equal(r.items[10].part, 2)
+  const items = r.items.map((x) => Object.assign({}, x))
+  const post = items.find((x) => x.type === 'post'), kid = items.find((x) => x.parent_pos === post.pos)
+  // drag the post to the very top: its comment now points to item 1
+  items.splice(items.indexOf(post), 1); items.unshift(post)
+  A.renumber(items, r.set, items[0].at)
+  assert.equal(post.pos, 1); assert.equal(kid.parent_pos, 1)
+  assert.match(kid.account, /different account from item 1/)
+})
+
+test('not enough drafts: a loud alert with exactly what is missing', () => {
+  const r = A.build(world({ posts: 0, comments: 1 }))
+  const s = r.short.find((x) => x.brand_id === 'bD')
+  assert.ok(s.today.post >= 1 && s.today.comment >= 1)
+  const al = A.alerts(r, {}).find((a) => a.key === 'acc_short_bD')
+  assert.ok(al)
+  assert.match(al.detail, /^Elvis, Dripify needs \d+ more new posts for today, .*\d+ more comments on existing threads for today/)
+  assert.match(al.detail, / and in total \d+ new posts.* for the rest of this week/)
+  assert.match(al.detail, /Find posts → Write a batch/)
+})
+
+test('order: tasks with a due date first, then the oldest; approved drafts are used too', () => {
+  const w = world({ posts: 0, comments: 0 })
+  w.tasks.push({ id: 'old', brand_id: 'bD', kind: 'comment', sub: 's', thread: 'https://www.reddit.com/r/s/comments/o1/x/', created_at: iso(NOW - 30 * DAY) })
+  w.pieces.push({ id: 'oldp', task_id: 'old', brand_id: 'bD', kind: 'comment', body: 'old one', status: 'todo' })
+  w.tasks.push({ id: 'due', brand_id: 'bD', kind: 'comment', sub: 's2', thread: 'https://www.reddit.com/r/s2/comments/o2/x/', created_at: iso(NOW - 1 * DAY), due_on: WED })
+  w.pieces.push({ id: 'duep', task_id: 'due', brand_id: 'bD', kind: 'comment', body: 'due one', status: 'todo' })
+  w.drafts = [{ id: 'd1', brand_id: 'bD', kind: 'post', status: 'approved', sub: 'r/newsub', title: 'Draft post', body: 'Draft body', comments: ['first', 'second', 'third'], created_at: iso(NOW - DAY) },
+    { id: 'd2', brand_id: 'bD', kind: 'comment', status: 'draft', thread_url: 'https://www.reddit.com/r/a/comments/zz/q/', body: 'not approved yet' }]
+  const us = A.order(A.units({ brandId: 'bD', tasks: w.tasks, pieces: w.pieces, drafts: w.drafts }))
+  assert.equal(us[0].task_id, 'due'); assert.equal(us[1].task_id, 'old')
+  assert.ok(us.some((u) => u.draft_id === 'd1' && u.type === 'post' && u.coms.length === 3))
+  assert.ok(!us.some((u) => u.draft_id === 'd2'))
+  const r = A.build(w)
+  const dp = r.items.find((x) => x.draft_id === 'd1')
+  assert.ok(dp); assert.equal(r.items.filter((x) => x.draft_id === 'd1' && x.type === 'post_comment').length, 2) // capped at 2 per post
+  assert.match(A.head(dp), /Post \(new\) — STEP 1: NEW POST r\/newsub/)
+})
+
+test('the team: never plan more than it can publish, and say when there is room for more brands', () => {
+  const w = world({ set: { team_cap: 12 } })
+  const r = A.build(w)
+  assert.ok(r.items.length <= 12)
+  assert.ok(r.trimmed > 0)
+  assert.ok(A.alerts(r, {}).some((a) => a.key === 'acc_capacity_over'))
+  const small = world({ posts: 0, comments: 1, set: { team_cap: 100 } })
+  assert.ok(A.alerts(A.build(small), {}).some((a) => a.key === 'acc_capacity_free'))
+  // learned output: people who published on several days
+  const ps = []; for (let d = 1; d <= 5; d++) for (let i = 0; i < 6; i++) ps.push({ url: 'u', published_at: iso(NOW - d * DAY), submitted_by: 'm1' })
+  const cap = A.capacity(ps, w.profiles, NOW, { cap_per_person: 20 })
+  assert.equal(cap.rows.find((x) => x.id === 'm1').avg, 6)
+  assert.equal(cap.total, 26) // 6 learned + 20 default for the person with no history yet
+})
+
+test('learning: high removals raise the buffer and push that subreddit back', () => {
+  const tasks = [{ id: 'a', brand_id: 'b', kind: 'comment', sub: 'bad' }, { id: 'g', brand_id: 'b', kind: 'comment', sub: 'good' }]
+  const pieces = []
+  for (let i = 0; i < 6; i++) pieces.push({ task_id: 'a', brand_id: 'b', kind: 'comment', url: 'u', status: i < 4 ? 'removed' : 'live', published_at: iso(NOW - (i + 1) * DAY), hist: [{ t: NOW - (i + 1) * DAY + 5 * 36e5, s: 'removed' }] })
+  for (let i = 0; i < 6; i++) pieces.push({ task_id: 'g', brand_id: 'b', kind: 'comment', url: 'u', status: 'live', published_at: iso(NOW - (i + 1) * DAY) })
+  const L = A.learn(pieces, A.taskMap(tasks, pieces), NOW, 60)
+  assert.equal(L.sub['b|bad'].avoid, true); assert.equal(L.sub['b|good'].avoid, false)
+  assert.equal(L.sub['b|bad'].survH, 5)
+  assert.equal(L.brand.b.n, 12)
+  assert.ok(A.bufferFor({}, {}, L.brand.b) > 20) // 33% removed -> buffer above 20%
+  assert.equal(A.bufferFor({}, {}, { rate: 0.1, n: 20 }), 20)
+  const us = A.order([{ sub: 'bad', at: 1, src: 'task' }, { sub: 'good', at: 2, src: 'task' }], { avoid: new Set(['bad']) })
+  assert.equal(us[0].sub, 'good')
+})
+
+test('the big reminder stays until pushed; a snooze lasts at most 1 hour', () => {
+  const plan = { status: 'ready', n_items: 18 }
+  assert.equal(A.needsPopup(plan, NOW), true)
+  const sn = A.snoozeUntil(NOW, 600)
+  assert.equal(Date.parse(sn) - NOW, 60 * MIN)
+  assert.equal(A.needsPopup(Object.assign({}, plan, { snooze_until: sn }), NOW + 30 * MIN), false)
+  assert.equal(A.needsPopup(Object.assign({}, plan, { snooze_until: sn }), NOW + 61 * MIN), true) // comes back
+  assert.equal(A.needsPopup(Object.assign({}, plan, { status: 'pushed' }), NOW), false)
+  assert.equal(A.needsPopup({ status: 'ready', n_items: 0 }, NOW), false)
+})
+
+test('status lights: green on pace, yellow a bit behind, red far behind', () => {
+  const wd = A.workDays(A.weekOf(WED, 1))
+  const q = (live) => ({ post: A.quota({ target: 0, workDays: wd, today: WED }), post_comment: A.quota({ target: 0, workDays: wd, today: WED }), reply: A.quota({ target: 0, workDays: wd, today: WED }), comment: A.quota({ target: 15, buffer: 20, live, workDays: wd, today: WED }) })
+  assert.equal(A.statusOf(q(6), 'Dripify').status, 'green')
+  assert.equal(A.statusOf(q(4), 'Dripify').status, 'yellow')
+  assert.equal(A.statusOf(q(0), 'Dripify').status, 'red')
+  assert.match(A.statusOf(q(6), 'Dripify').reason, /^Dripify: 6 of 15 comments on existing threads done, 4 days left, needs 3\/day$/)
+})
+
+test('evening: open items move to tomorrow, live ones are counted', () => {
+  const items = [{ id: 'i1', piece_id: 'p1' }, { id: 'i2', piece_id: 'p2' }, { id: 'i3', piece_id: 'p3', status: 'pushed' }]
+  const P = { p1: { url: 'u', status: 'live' }, p2: { url: 'u', status: 'removed' }, p3: { status: 'todo' } }
+  const e = A.evening(items, P, [])
+  assert.equal(e.live, 1); assert.equal(e.deleted, 1); assert.equal(e.open, 1); assert.deepEqual(e.openIds, ['i3'])
+})
+
+test('brand codes are short and unique', () => {
+  const s = new Set()
+  assert.equal(A.brandCode('AMPM Exterminators (ampmexterminators.com)', s), 'AMPM')
+  assert.equal(A.brandCode('Close Collins', s), 'CC')
+  assert.equal(A.brandCode('cryptic-air', s), 'CA')
+  assert.equal(A.brandCode('Linguaschools', s), 'LIN')
+  assert.equal(A.brandCode('Close Call', s), 'CC2')
+})
+
+test('"Tell the planner": plain requests become rules the plan follows', () => {
+  const B = [{ id: 'bA', name: 'AMPM Exterminators (ampm.com)' }, { id: 'bL', name: 'Linguaschools' }, { id: 'bD', name: 'Dripify' }]
+  const P = (t) => A.parseRule(t, B, WED)
+  assert.deepEqual([P('skip Dripify today').kind, P('skip Dripify today').brand_id, P('skip Dripify today').until], ['skip', 'bD', WED])
+  assert.equal(P('Linguaschools first please').kind, 'first')
+  assert.equal(P('max 12 items a day').n, 12)
+  assert.equal(P('start at 2pm').time, '14:00')
+  assert.deepEqual([P('gap 15-18 minutes').min, P('gap 15-18 minutes').max], [15, 18])
+  assert.equal(P('gap 3 minutes').min, 10) // never under 10
+  assert.equal(P('avoid r/Marketing for Dripify').sub, 'marketing')
+  assert.equal(P('skip AMPM until friday').until, '2026-12-04')
+  const n = P('Use only aged accounts for AMPM')
+  assert.equal(n.kind, 'note'); assert.equal(n.brand_id, 'bA')
+  // applied to a real plan
+  const w = world(); w.set.rules = [P('skip Dripify today'), P('Linguaschools first'), P('max 10 items a day'), P('start at 10:00'), P('Use only aged accounts'), Object.assign(P('skip AMPM'), { until: '2026-12-01' })]
+  const r = A.build(w)
+  assert.ok(!r.items.some((x) => x.brand_id === 'bD'))
+  assert.ok(r.items.some((x) => x.brand_id === 'bA')) // the old rule ended yesterday
+  assert.equal(r.items[0].brand_id, 'bL')
+  assert.ok(r.items.length <= 10)
+  assert.equal(A.hhmm(r.items[0].at), '10:00')
+  assert.deepEqual(r.notes, ['Use only aged accounts'])
+  assert.match(A.planText(r.items, Object.assign({}, r.set, { notes: r.notes })), /^NOTES FROM ELVIS:\n- Use only aged accounts/)
+  assert.equal(A.ruleText(P('skip Dripify today')), 'Skip Dripify (today only)')
+})
+
+test('every type of task is checked for what is missing before publishing', () => {
+  assert.deepEqual(A.problems({ type: 'post', sub: '', title: '', body: '' }), ['no subreddit', 'no post title', 'no post text'])
+  assert.deepEqual(A.problems({ type: 'post', sub: 'x', title: 'T', body: 'B' }), [])
+  assert.deepEqual(A.problems({ type: 'comment', body: 'hi', thread: '' }), ['no Reddit link to comment under'])
+  assert.deepEqual(A.problems({ type: 'reply', body: 'hi', thread: 'https://www.reddit.com/r/x/comments/a/b/c/' }), [])
+  assert.deepEqual(A.problems({ type: 'post_comment', body: '', parent_pos: 1 }), ['no comment text'])
+  // a comment task without a link gets a MISSING note in the plan
+  const w = world({ posts: 0, comments: 0 })
+  w.tasks.push({ id: 'nolink', brand_id: 'bD', kind: 'comment', sub: 's', thread: '', created_at: iso(NOW - DAY) })
+  w.pieces.push({ id: 'nl', task_id: 'nolink', brand_id: 'bD', kind: 'comment', body: 'text', status: 'todo' })
+  const it = A.build(w).items.find((x) => x.task_id === 'nolink')
+  assert.match(it.notes, /MISSING: no Reddit link/)
+})
+
+test('today\'s progress follows the link checker, and late or deleted work is flagged to act on now', () => {
+  const at0 = NOW - 3 * 36e5
+  const items = [{ pos: 1, code: 'A', brand_id: 'b', piece_id: 'p1', at: at0 }, { pos: 2, code: 'A', brand_id: 'b', piece_id: 'p2', at: at0 + 20 * MIN }, { pos: 3, code: 'A', brand_id: 'b', piece_id: 'p3', at: at0 + 40 * MIN, status: 'pushed' }, { pos: 4, code: 'A', brand_id: 'b', piece_id: 'p4', at: NOW + 36e5, status: 'pushed', type: 'comment', body: 'x', thread: 'https://www.reddit.com/r/a/comments/b/c/' }]
+  const P = { p1: { url: 'u', status: 'live' }, p2: { url: 'u', status: 'removed' }, p3: { status: 'todo' }, p4: { status: 'todo' } }
+  const g = A.progress(items, P, NOW, {})
+  assert.deepEqual([g.live, g.deleted, g.open, g.late.length, g.pct], [1, 1, 2, 1, 25])
+  const act = A.actNow({ plan: { status: 'pushed' }, items, prog: g, res: { items: [], brands: [], short: [] }, now: NOW, set: {} })
+  assert.ok(act.some((a) => /1 item is late/.test(a.text) && /#3/.test(a.text)))
+  assert.ok(act.some((a) => /deleted today: #2/.test(a.text)))
+  assert.ok(A.actNow({ plan: { status: 'ready' }, items, prog: g, res: null, now: NOW, set: {} }).some((a) => /^Push today's work/.test(a.text)))
+})
+
+test('week by week runs Monday to Sunday; the past 7 days is rolling', () => {
+  const tasks = [{ id: 't', brand_id: 'b', kind: 'comment', thread: 'https://www.reddit.com/r/x/comments/a/b/' }]
+  const pub = (d, st) => ({ task_id: 't', brand_id: 'b', kind: 'comment', url: 'u', status: st || 'live', published_at: d })
+  const pieces = [pub('2026-11-30T06:00:00Z'), pub('2026-12-02T04:00:00Z'), pub('2026-11-29T20:00:00Z'), pub('2026-11-29T22:00:00Z', 'removed'), pub('2026-11-23T08:00:00Z')]
+  // 2026-11-29 20:00 UTC = Sunday 23:00 Nairobi (last week); 22:00 UTC = Monday 01:00 Nairobi (this week)
+  const tm = A.taskMap(tasks, pieces), W = A.weeksBack(pieces, tm, 'b', { comments: 2, days: [1, 2, 3, 4, 5, 6] }, WED, 3)
+  assert.deepEqual(W.map((w) => [w.start, w.end]), [['2026-11-30', '2026-12-06'], ['2026-11-23', '2026-11-29'], ['2026-11-16', '2026-11-22']])
+  assert.deepEqual([W[0].live, W[0].deleted, W[0].met], [2, 1, true])
+  assert.deepEqual([W[1].live, W[1].met], [2, true])
+  assert.deepEqual([W[2].live, W[2].met], [0, false])
+  const p7 = A.past7(pieces, tm, 'b', NOW) // since 2026-11-25 05:00 UTC
+  assert.deepEqual([p7.total.live, p7.total.deleted], [3, 1])
+})
+
+test('drafts waiting for approval are mentioned when work is short', () => {
+  const w = world({ posts: 0, comments: 0 }); w.waiting = { bD: 4 }
+  const al = A.alerts(A.build(w), {}).find((a) => a.key === 'acc_short_bD')
+  assert.match(al.detail, /4 drafts are waiting for approval in Reddit work\./)
+})

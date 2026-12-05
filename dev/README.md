@@ -6,10 +6,11 @@
 - Task reader tests (splitting, joining parts, checking the AI against the text, brands, duplicates, learning, sample files; the AI is faked): `node --test dev/importer.test.mjs`
 - Import screen in a browser (paste, files, AI down, redraws): `cd dev && npx playwright test import.spec.js`
 - Sample files for imports: `dev/import-samples` (see its README)
+- Accountability partner engine tests (weekly maths, buffer, catch-up, spacing, accounts, brand mix, alerts, pop-up, planner rules): `node --test dev/acc.test.mjs`
 - Report tests (pairing, Nairobi dates, live/deleted rule, retries, PDF): `cd reports && node --test`
 - App icons from `icons/icon.svg`: `node dev/make-icons.js`
 
 ## When you change a script file
-`index.html` loads `importer.js?v=1` (the task reader), `viko-agent.js?v=2`, `pwa.js?v=1`, `ui.js?v=1` and `fixes.js?v=1`. The installed app keeps these
+`index.html` loads `importer.js?v=1` (the task reader), `viko-agent.js?v=3`, `accountability.js?v=1` (Accountability partner engine), `acc-ui.js?v=1` (its screen), `pwa.js?v=1`, `ui.js?v=1` and `fixes.js?v=1`. The installed app keeps these
 files for speed, so **raise the number after `?v=`** in `index.html` whenever you change one of them. When you change
 `sw.js`, change `VER` at its top: users then see "New version ready".

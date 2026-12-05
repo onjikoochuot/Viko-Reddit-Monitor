@@ -7,7 +7,7 @@
 (function () {
   'use strict'
   if (typeof BOT === 'undefined' || typeof sb === 'undefined') return
-  const V = (window.VIKO = { engines: null, pending: null, files: [], ver: '2' })
+  const V = (window.VIKO = { engines: null, pending: null, files: [], ver: '3' })
   const DAYMS = 864e5
 
   /* ---------- small helpers ---------- */
@@ -241,6 +241,7 @@
     })
   }
   V.run = (n, a) => runTool(n, a) // used by the tests
+  V.tool = tool; V.plans = [] // other parts of the app (Accountability partner) add their own actions here
   V.answer = (yes) => { const p = V.pending; if (!p) return; V.pending = null; BOT.msgs.forEach((m) => { if (m.confirm && m.h) { m.h = esc(m.t) + ' <i>(' + (yes ? 'confirmed' : 'cancelled') + ')</i>'; delete m.confirm } }); botSave(); botDraw(); p.resolve(!!yes) }
   async function runTool(name, args) {
     const def = T[name]; if (!def) return { error: 'Unknown tool ' + name }
@@ -287,6 +288,7 @@
 
   /* the built-in planner: plain requests -> app actions, free and offline from any AI */
   function plan(q) {
+    for (const f of V.plans) { const p = f(q); if (p) return p }
     const t = q.toLowerCase(), b = findBrand(q), r = parseRange(q)
     if (/\b(report|pdf)\b/.test(t) && b) return { tool: 'make_report', args: { brand: b.name, when: r ? '' : 'this month', ...(r ? { from: new Date(r.from).toISOString().slice(0, 10), to: new Date(r.to - DAYMS).toISOString().slice(0, 10) } : {}) } }
     if (V.files.length && /\b(import|add (these|the) tasks|task file)\b/.test(t) && b) return { tool: 'open_import', args: { brand: b.name } }

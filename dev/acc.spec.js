@@ -1,0 +1,168 @@
+// Accountability partner, in the browser with a pretend Supabase (dev/mock-supabase.js). Nothing touches real data.
+const { test, expect } = require('@playwright/test')
+const http = require('http'), fs = require('fs'), path = require('path')
+const ROOT = path.join(__dirname, '..')
+let server, base
+test.beforeAll(async () => {
+  server = http.createServer((req, res) => {
+    const p = path.join(ROOT, decodeURIComponent(req.url.split('?')[0]).replace(/^\/$/, '/index.html'))
+    if (!p.startsWith(ROOT) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) { res.writeHead(404); return res.end('no') }
+    const ext = path.extname(p), types = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.css': 'text/css' }
+    res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream' }); fs.createReadStream(p).pipe(res)
+  })
+  await new Promise((r) => server.listen(0, r)); base = 'http://127.0.0.1:' + server.address().port
+})
+test.afterAll(() => server && server.close())
+async function open(page, theme = 'light') {
+  const errors = []
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message))
+  page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|net::ERR/.test(m.text())) errors.push('console: ' + m.text()) })
+  await page.route(/supabase-js@[\d.]+\/dist\/umd\/supabase\.min\.js/, (r) => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(path.join(__dirname, 'mock-supabase.js'), 'utf8') }))
+  await page.route(/^https:\/\/(?!cdnjs|cdn\.jsdelivr)/, (r) => r.abort())
+  await page.addInitScript((t) => { try { localStorage.setItem('rm_theme', t) } catch (e) {} }, theme)
+  await page.goto(base + '/index.html')
+  await page.waitForFunction(() => typeof draw === 'function' && typeof me !== 'undefined' && me && ST.brands && ST.brands.length > 0, null, { timeout: 15000 })
+  return errors
+}
+
+// fake database functions for the planner, working on MOCK_DB
+async function setup(page) {
+  await page.evaluate(() => {
+    const now = Date.now(), iso = (ms) => new Date(ms).toISOString()
+    MOCK_DB.brands.push({ id: 'b2', name: 'Dripify', status: 'live', access: 'team', created_at: iso(now - 9e8), archived_at: null, trashed_at: null })
+    for (let i = 0; i < 4; i++) {
+      MOCK_DB.tasks.push({ id: 'tp' + i, brand_id: 'b2', kind: 'post', seq: 10 + i, sub: 'sales' + (i % 2), thread: '', created_at: iso(now - (9 - i) * 864e5), archived_at: null, trashed_at: null })
+      MOCK_DB.pieces.push({ id: 'pp' + i, task_id: 'tp' + i, brand_id: 'b2', kind: 'post', sort: 0, ptitle: 'Post title ' + i, body: 'Post body ' + i, url: null, status: 'todo', hist: [] })
+      MOCK_DB.pieces.push({ id: 'pc' + i, task_id: 'tp' + i, brand_id: 'b2', kind: 'comment', sort: 1, body: 'Comment under post ' + i, url: null, status: 'todo', hist: [] })
+      MOCK_DB.tasks.push({ id: 'tc' + i, brand_id: 'b1', kind: 'comment', seq: 20 + i, sub: 'tools', thread: 'https://www.reddit.com/r/tools/comments/q' + i + '/slug/', created_at: iso(now - (8 - i) * 864e5), archived_at: null, trashed_at: null })
+      MOCK_DB.pieces.push({ id: 'cc' + i, task_id: 'tc' + i, brand_id: 'b1', kind: 'comment', sort: 0, body: 'Helpful answer ' + i, url: null, status: 'todo', hist: [] })
+    }
+    MOCK_DB.acc_targets = [
+      { brand_id: 'b1', on: true, code: 'ACME', posts: 0, cpp_min: 1, cpp_max: 2, comments: 30, replies: 0, week_start: 1, days: [0, 1, 2, 3, 4, 5, 6], buffer: null },
+      { brand_id: 'b2', on: true, code: null, posts: 12, cpp_min: 1, cpp_max: 1, comments: 0, replies: 0, week_start: 1, days: [0, 1, 2, 3, 4, 5, 6], buffer: null },
+    ]
+    MOCK_DB.acc_settings = []; MOCK_DB.acc_plans = []; MOCK_DB.acc_items = []; MOCK_DB.acc_history = []
+    window.MOCK_RPC = {
+      acc_data: () => ({ data: { now: iso(Date.now()), brands: MOCK_DB.brands, targets: MOCK_DB.acc_targets, tasks: MOCK_DB.tasks, pieces: MOCK_DB.pieces, drafts: [], profiles: MOCK_DB.profiles,
+        settings: Object.fromEntries(MOCK_DB.acc_settings.map((x) => [x.k, x.v])) }, error: null }),
+      acc_save: (a) => { MOCK_DB.acc_plans = [{ id: 'plan1', day: a.p_day, status: 'ready', n_items: a.p_items.length, summary: a.p_summary, built_by: 'Test Owner', snooze_until: null }]
+        MOCK_DB.acc_items = a.p_items.map((x, i) => Object.assign({ id: 'it' + i, plan_id: 'plan1', day: a.p_day, status: 'planned' }, x)); return { data: 'plan1', error: null } },
+      acc_push: () => { Object.assign(MOCK_DB.acc_plans[0], { status: 'pushed', pushed_at: new Date().toISOString() }); MOCK_DB.acc_items.forEach((x) => { x.status = 'pushed' }); return { data: { ok: true, new_tasks: 0 }, error: null } },
+    }
+  })
+}
+
+for (const theme of ['light', 'dark']) {
+  test(`targets, today's plan, the big reminder until pushed (${theme})`, async ({ page }) => {
+    const errors = await open(page, theme)
+    await setup(page)
+    const asked = []; page.on('dialog', (d) => { asked.push(d.message()); d.accept().catch(() => {}) })
+    await page.evaluate(() => { ST.tab = 'acc'; ST.bid = null; draw() })
+    await expect(page.locator('#nv')).toContainText('Accountability partner')
+    await expect(page.locator('#app')).toContainText('This week', { timeout: 10000 })
+    await expect(page.locator('.acc-lights')).toContainText('Acme Tools')
+    await expect(page.locator('.acc-lights')).toContainText('Dripify')
+    await expect(page.locator('.acc-gs').first()).toContainText('Comments on existing threads')
+    await expect(page.locator('.acc-gs').first()).toContainText('All brands')
+    // not enough work ready: a loud alert says exactly what is missing
+    await expect(page.locator('#app')).toContainText('Add more tasks for Acme Tools')
+    // make the plan
+    await page.click('#acc_plan button:has-text("Make today\'s plan")')
+    await expect(page.locator('#acc_plan')).toContainText('STEP 1: NEW POST r/sales', { timeout: 10000 })
+    await expect(page.locator('#acc_plan')).toContainText('STEP 2: COMMENT on the post from item')
+    await expect(page.locator('#acc_plan')).toContainText('ACME C2')
+    await expect(page.locator('.acc-part').first()).toContainText('PART 1 — items 1-')
+    const items = await page.evaluate(() => ACU.items.map((x) => ({ b: x.brand_id, at: x.at, parent: x.parent_pos, acc: x.account })))
+    for (let i = 1; i < items.length; i++) expect(items[i].at - items[i - 1].at).toBeGreaterThanOrEqual(10 * 60000)
+    expect(items.filter((x) => x.parent).every((x) => /different account from item/.test(x.acc))).toBe(true)
+    // progress, act now, week by week and the past 7 days
+    await expect(page.locator('#app')).toContainText("Today's progress")
+    await expect(page.locator('.acc-act')).toContainText("Push today's work")
+    await expect(page.locator('#app')).toContainText('Week by week')
+    await expect(page.locator('#app')).toContainText('Past 7 days')
+    await expect(page.locator('#app')).toContainText('this week')
+    // the Text download works
+    await page.evaluate(() => { window.fsave = (name, data) => { window.SAVED = { name, data } } })
+    await page.click('#acc_plan button:has-text("Text")')
+    const saved = await page.evaluate(() => window.SAVED)
+    expect(saved.name).toMatch(/^todays-work-\d{4}-\d{2}-\d{2}\.txt$/)
+    expect(saved.data).toMatch(/PART 1 — items 1-\d+\. 17-20 min gap between each publication\./)
+    await page.click('#acc_plan button:has-text("Word")')
+    expect(await page.evaluate(() => window.SAVED.name)).toMatch(/\.doc$/)
+    // the big reminder on another page, until pushed; a snooze hides it for an hour, then it comes back
+    await page.evaluate(() => { ST.tab = 'brands'; draw() })
+    await expect(page.locator('#acc_pop')).toContainText("Today's work is ready:")
+    await page.click('#acc_pop button:has-text("Snooze 1 hour")')
+    await expect(page.locator('#acc_pop')).toHaveCount(0)
+    await page.evaluate(() => { ACU.plan.snooze_until = new Date(Date.now() - 1000).toISOString(); ACU.popup() })
+    await expect(page.locator('#acc_pop')).toBeVisible()
+    await page.click('#acc_pop button:has-text("I\'ve pushed today\'s work")')
+    await expect(page.locator('#acc_pop')).toHaveCount(0)
+    expect(await page.evaluate(() => MOCK_LOG.some((x) => x.rpc === 'acc_push'))).toBe(true)
+    expect(asked.some((m) => /Push today's work to the team\?/.test(m))).toBe(true)
+    // the brand page box
+    await page.evaluate(() => { ST.tab = 'brands'; ST.bid = 'b1'; draw() })
+    await expect(page.locator('.acc-box')).toContainText('Accountability')
+    await expect(page.locator('.acc-box')).toContainText('Comments on existing threads')
+    expect(errors).toEqual([])
+  })
+}
+
+test('Tell the planner, set targets, and the assistant knows the planner', async ({ page }) => {
+  const errors = await open(page)
+  await setup(page)
+  page.on('dialog', (d) => d.accept().catch(() => {}))
+  await page.evaluate(() => { ST.tab = 'acc'; draw() })
+  await expect(page.locator('#app')).toContainText('Tell the planner', { timeout: 10000 })
+  await page.fill('#acc_rule', 'skip Dripify today')
+  await page.click('.cb:has(#acc_rule) button.p')
+  const up = await page.evaluate(() => MOCK_LOG.filter((x) => x.table === 'acc_settings' && x.op === 'upsert').pop().payload)
+  expect(up.k).toBe('rules'); expect(up.v[0].kind).toBe('skip'); expect(up.v[0].brand_id).toBe('b2')
+  // targets editor saves
+  await page.evaluate(() => ACU.editT('b1'))
+  await page.fill('#acct_comments', '18'); await page.click('#acc_tg button.p')
+  const t = await page.evaluate(() => MOCK_LOG.filter((x) => x.table === 'acc_targets' && x.op === 'upsert').pop().payload)
+  expect(t.comments).toBe(18); expect(t.brand_id).toBe('b1'); expect(t.code).toBe('ACME')
+  // the assistant's built-in planner sends these requests to the Accountability partner
+  const picks = await page.evaluate(() => ["what's left this week?", "make today's plan", "push today's work", 'tell the planner: start at 10:00'].map((q) => { for (const f of VIKO.plans) { const p = f(q); if (p) return p.tool } return null }))
+  expect(picks).toEqual(['acc_left', 'acc_make_plan', 'acc_push', 'acc_tell'])
+  const left = await page.evaluate(() => VIKO.run('acc_left', {}))
+  expect(left.done).toMatch(/Acme Tools/)
+  expect(errors).toEqual([])
+})
+
+test('a team member does not get the section or the reminder', async ({ page }) => {
+  const errors = await open(page)
+  await page.evaluate(() => { me.role = 'member'; draw() })
+  expect(await page.evaluate(() => ACU.view())).toMatch(/Only admins and managers/)
+  await page.evaluate(() => ACU.popup())
+  await expect(page.locator('#acc_pop')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test('phone screen: the section, the plan, the pop-up and the brand box fit and work', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const errors = await open(page)
+  await setup(page)
+  page.on('dialog', (d) => d.accept().catch(() => {}))
+  await page.evaluate(() => { ST.tab = 'acc'; ST.bid = null; draw() })
+  await expect(page.locator('#app')).toContainText('This week', { timeout: 10000 })
+  await page.click('#acc_plan button:has-text("Make today\'s plan")')
+  await expect(page.locator('#acc_plan')).toContainText('STEP 1: NEW POST', { timeout: 10000 })
+  // nothing in the section is wider than the phone (tables scroll inside their own box)
+  const wide = await page.evaluate(() => [...document.querySelectorAll('#app .acc-lights, #app .acc-gs, #app .acc-it, #app .acc-push, #app .acc-act, #app .acc-g-card')].filter((e) => e.getBoundingClientRect().right > window.innerWidth + 2).map((e) => e.className))
+  expect(wide).toEqual([])
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2)).toBe(true)
+  // buttons are big enough to tap
+  const small = await page.evaluate(() => [...document.querySelectorAll('#acc_plan .acc-btns button')].slice(0, 5).filter((b) => b.getBoundingClientRect().height < 28).length)
+  expect(small).toBe(0)
+  await page.evaluate(() => { ST.tab = 'brands'; draw() })
+  await expect(page.locator('#acc_pop')).toBeVisible()
+  const box = await page.locator('#acc_pop .acc-pop-in').boundingBox()
+  expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(390)
+  await page.click('#acc_pop button:has-text("Snooze 1 hour")')
+  await page.evaluate(() => { ST.bid = 'b1'; draw() })
+  await expect(page.locator('.acc-box')).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2)).toBe(true)
+  expect(errors).toEqual([])
+})
