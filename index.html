@@ -3718,7 +3718,7 @@ const sqLong=x=>String(x).split(/\s+/).length>4;
 function sqLocal(x){const w=String(x).toLowerCase().replace(/[\u2014\u2013]/g,' ').replace(/[^a-z0-9'+\-\s]/g,' ').split(/\s+/).filter(t=>t&&!SQ_STOP.has(t)&&t.length>1);
  const out=[w.slice(0,4).join(' ')];if(w.length>5)out.push(w.slice(-3).join(' '));return out.filter(q=>q.split(' ').length>=2)}
 async function sqQueries(items,say){const long=items.filter(sqLong),out=new Map();items.filter(x=>!sqLong(x)).forEach(x=>out.set(x,[x]));let cost=0,ai=false;
- const head='Do not search the web. Each numbered line is something a person might write on Reddit when they need a product or service. For each line, write 2 short Reddit search queries (2 to 5 words, the words people really type, no quotes, no brand names unless the line names one) that would find posts from people with that same need. Return JSON only: an array with one ["query","query"] pair per line, in the same order.\n';
+ const head='Do not search the web. Each numbered line is something a person might write on Reddit when they need a product or service. For each line, write 2 short Reddit search queries (2 to 5 words, the words people really type, no quotes, no brand names unless the line names one). Each query must keep the words that make the meaning clear (the trade, product type or setting, e.g. HVAC, ceiling, visa), so it cannot match a different meaning of the same word that would find posts from people with that same need. Return JSON only: an array with one ["query","query"] pair per line, in the same order.\n';
  for(let i=0;i<long.length;){let batch=[],body='';while(i<long.length){const ln=(batch.length+1)+'. '+long[i].slice(0,220)+'\n';if(batch.length&&(head+body+ln).length>1950)break;batch.push(long[i]);body+=ln;i++}
   say&&say('Understanding your sentences ('+Math.min(i,long.length)+' of '+long.length+')...');
   try{const d=await apiCall({op:'ask',prompt:head+body});cost+=Number(d.cost||0);const t=String(d.answer||'').replace(/```(?:json)?/g,''),a=t.indexOf('['),z=t.lastIndexOf(']');
@@ -3727,9 +3727,9 @@ async function sqQueries(items,say){const long=items.filter(sqLong),out=new Map(
  const qs=[];items.forEach(x=>(out.get(x)||[x]).forEach(q=>{if(q&&!qs.some(y=>y.toLowerCase()===q.toLowerCase()))qs.push(q)}));
  return {queries:qs.slice(0,60),map:out,cost,ai,nLong:long.length}}
 /* the AI reads every post found and judges how well it fits what you are looking for (your sentences and the brand) */
-async function fqAiFit(id){const q=FQ(),j=(q.jobs||[]).find(x=>x.id===id);if(!j)return;const R=Array.isArray(j.results)?j.results:[];if(!R.length)return;
+async function fqAiFit(id,auto){const q=FQ(),j=(q.jobs||[]).find(x=>x.id===id);if(!j)return;const R=Array.isArray(j.results)?j.results:[];if(!R.length)return;
  const k=j.keywords||{},need=(k.sentences&&k.sentences.length?k.sentences:k.topics||[]).join(' | ').slice(0,520),about=String(k.about||'').split('\nWhat people write')[0].slice(0,220);
- const n=R.length,calls=Math.ceil(n/7);if(!confirm('The AI will read the '+n+' posts and judge how well each fits what you are looking for. About $'+(calls*0.0018).toFixed(3)+'. Continue?'))return;
+ const n=R.length,calls=Math.ceil(n/7);if(!auto&&!confirm('The AI will read the '+n+' posts and judge how well each fits what you are looking for. About $'+(calls*0.0018).toFixed(3)+'. Continue?'))return;
  const head='Do not search the web. A Reddit marketing agency looks for posts where '+(j.brand_name||'the brand')+' could genuinely help. '+(about?'About the brand: '+about+'. ':'')+'They want posts from people who need: '+need+'.\nFor each numbered post below, judge how well it fits (0 = unrelated, 50 = related topic, 100 = exactly this need, a real person asking). Promotional posts, job ads and news score low. Return JSON only: [{"n":1,"fit":0,"why":"5 to 10 words"}].\n';
  q.fitBusy=id;fqDraw();let done=0,cost=0;
  try{for(let i=0;i<n;){let body='',idx=[];while(i<n){const r=R[i],ln=(idx.length+1)+'. [r/'+(r.sub||'')+'] '+String(r.title||'').slice(0,140)+' :: '+String(r.snippet||'').slice(0,150).replace(/\s+/g,' ')+'\n';if(idx.length&&(head+body+ln).length>1990)break;body+=ln;idx.push(i);i++}
@@ -3738,7 +3738,7 @@ async function fqAiFit(id){const q=FQ(),j=(q.jobs||[]).find(x=>x.id===id);if(!j)
    (Array.isArray(arr)?arr:[]).forEach(x=>{const m=idx[(parseInt(x&&x.n,10)||0)-1];if(m==null)return;const f=Math.max(0,Math.min(100,parseInt(x.fit,10)||0));const r=R[m];if(r.rel0==null)r.rel0=r.relevance;r.relevance=Math.round(f*0.75+(Number(r.rel0)||0)*0.25);r.aiwhy=String(x.why||'').slice(0,90)});
    done+=idx.length;q.msg='The AI checked '+done+' of '+n+' posts...';fqDraw()}
   const{error}=await sb.from('find_jobs').update({results:R}).eq('id',id);if(error)throw error;
-  const good=R.filter(r=>r.relevance>=60).length;q.msg='The AI checked the '+n+' posts: '+good+' fit well (High). The relevance now follows the AI\'s judgement, with its reason under each post. Cost: $'+cost.toFixed(3)+'.'}
+  const good=R.filter(r=>r.relevance>=60).length;q.msg=(auto?'Search finished: '+n+' posts found. ':'')+'The AI checked the '+n+' posts: '+good+' fit well (High). The relevance now follows the AI\'s judgement, with its reason under each post. Cost: $'+cost.toFixed(3)+'.'}
  catch(e){q.err='The AI fit check stopped: '+String(e.message||e)}
  q.fitBusy='';q.open[id]=true;fqDraw()}
 async function fqGo(){if(needV16())return;const q=FQ(),b=gwBrand(),sents=sqSplit(q.topics);let topics=sents;q.err='';
@@ -4306,6 +4306,7 @@ async function fqBrowserRun(job,resume){const q=FQ();if(!job)return;
   if(r.error&&/rules/i.test(r.error.message||''))r=await sb.from('find_jobs').update(row).eq('id',id);
   if(r.error)return hand('The browser search finished but could not be saved ('+String(r.error.message||'').slice(0,80)+'), so the background search will do it instead.');
   FQ().msg='Search finished: '+top.length+' post'+(top.length===1?'':'s')+' found.';await fqJobs();fqDraw();
+  if(top.length&&((job.keywords||{}).sentences||[]).some(sqLong)){try{await fqAiFit(id,true)}catch(e){}}
  }catch(e){try{await hand('The browser search stopped ('+String((e&&e.message)||e).slice(0,80)+'), so the background search will do it instead. It starts within about 5 minutes.')}catch(x){}}
  finally{clearInterval(beat);q.runner='';const nx=(q.queue||[]).shift();if(nx)setTimeout(()=>fqBrowserRun(nx[0],nx[1]),300)}}
 // a search that was running in this browser and was interrupted (page closed or refreshed) carries on when the page is opened again
