@@ -1563,7 +1563,7 @@ const RSA=[
  ['news','News and discussions',q=>[q+' news',q+' discussion'],/\b(news|announce|launch|update|released?|discussion|thoughts on|opinion|what do you think)\b/i]];
 const rsAng=k=>RSA.find(x=>x[0]===k);
 function rsAngT(k){const r=RS();let a=r.ang.filter(x=>x!=='all');if(k==='all')a=[];else a=a.includes(k)?a.filter(x=>x!==k):a.concat(k);r.ang=a.length?a:['all'];rsDraw()}
-function rsPlan(){const r=RS(),q=r.q.trim(),qs=[];r.ang.forEach(k=>{const A=rsAng(k);if(A)A[2](q).forEach(x=>{if(!qs.includes(x))qs.push({q:x,ang:k})})});return qs.filter((x,i,a)=>a.findIndex(y=>y.q===x.q)===i)}
+function rsPlan(){const r=RS(),q=r.q.trim(),qs=[];const base=r.qx&&r.qx.src===q&&r.qx.list.length?r.qx.list:[q];r.ang.forEach(k=>{const A=rsAng(k);if(A)base.forEach(b=>A[2](b).forEach(x=>{if(!qs.includes(x))qs.push({q:x,ang:k})}))});return qs.filter((x,i,a)=>a.findIndex(y=>y.q===x.q)===i)}
 function rsTag(p){const t=(p.title||'')+' '+(p.selftext||'');return RSA.filter(A=>A[3]&&A[3].test(t)).map(A=>A[0])}
 function rsKey(e){if(e.key==='Enter'){e.preventDefault();rsGo()}}
 function rsShown(){const r=RS();if(!r.res)return[];const ex=r.excl.split(',').map(x=>x.trim().toLowerCase()).filter(Boolean),sub=r.sub.replace(/^\/?r\//i,'').trim().toLowerCase(),mu=+r.minUp||0,mc=+r.minCom||0;
@@ -1577,11 +1577,13 @@ async function rsFetch(pages,more,tf){const r=RS(),sub=r.sub.replace(/^\/?r\//i,
   if(cur)r.cur.push({q:P.q,ang:P.ang,next:cur})}
  r.next=r.cur.length?'1':'';return got}
 const rsFit=p=>{const r=RS();if(r.ang.includes('all'))return 0;return r.ang.reduce((n,k)=>n+((p._tags||[]).includes(k)?2:0)+((p._from||[]).includes(k)?1:0),0)};
-async function rsGo(){const r=RS();r.msg='';if(!r.q.trim())return alert('Type what to search for.');if(r.time==='custom'&&!r.from)return alert('Pick the From date (To can stay empty for today).');if(r.time==='custom'&&r.to&&r.from&&r.to<r.from)return alert('The To date is before the From date.');const n=rsPlan().length*Math.max(1,+r.pages||1);if(n>24&&!confirm('This search makes '+n+' requests to the Reddit API (still well under one cent). Continue?'))return;r.res=[];r.next='';r.cur=[];r.note='';r.err='';r.open={};r.sel={};r.cost=0;if(!r.ang.includes('all'))r.order='fit';
+async function rsGo(){const r=RS();r.msg='';if(!r.q.trim())return alert('Type what to search for.');
+ if(sqLong(r.q.trim())&&!(r.qx&&r.qx.src===r.q.trim())){r.busy='Understanding what you typed...';rsDraw();try{const S=await sqQueries([r.q.trim()]);r.qx={src:r.q.trim(),list:S.queries.slice(0,3)}}catch(e){r.qx=null}r.busy=''}if(r.time==='custom'&&!r.from)return alert('Pick the From date (To can stay empty for today).');if(r.time==='custom'&&r.to&&r.from&&r.to<r.from)return alert('The To date is before the From date.');const n=rsPlan().length*Math.max(1,+r.pages||1);if(n>24&&!confirm('This search makes '+n+' requests to the Reddit API (still well under one cent). Continue?'))return;r.res=[];r.next='';r.cur=[];r.note='';r.err='';r.open={};r.sel={};r.cost=0;if(!r.ang.includes('all'))r.order='fit';
  r.hist=[r.q.trim()].concat(r.hist.filter(x=>x!==r.q.trim())).slice(0,10);try{localStorage.setItem('rm_rs_hist',JSON.stringify(r.hist))}catch(e){}
  try{await rsFetch(Math.max(1,Math.min(5,+r.pages||1)));
   // adaptive: very few results? look further back once
-  const W={hour:'day',day:'week',week:'month',month:'year',year:'all'};if(r.res.length<8&&W[r.time]&&r.time!=='custom'){const t=W[r.time];await rsFetch(1,false,t);r.note='Only a few posts were found, so I also looked further back ('+({day:'past 24 hours',week:'past week',month:'past month',year:'past year',all:'any time'})[t]+').'}}catch(e){r.err=String(e&&e.message||e)}r.busy='';rsDraw()}
+  const W={hour:'day',day:'week',week:'month',month:'year',year:'all'};if(r.res.length<8&&W[r.time]&&r.time!=='custom'){const t=W[r.time];await rsFetch(1,false,t);r.note='Only a few posts were found, so I also looked further back ('+({day:'past 24 hours',week:'past week',month:'past month',year:'past year',all:'any time'})[t]+').'}
+  if(r.qx&&r.qx.src===r.q.trim())r.note=(r.note?r.note+' ':'')+'Your sentence was searched as: '+r.qx.list.map(x=>'"'+x+'"').join(', ')+'. Posts are ranked by how well they match the whole sentence.'}catch(e){r.err=String(e&&e.message||e)}r.busy='';rsDraw()}
 async function rsMore(){const r=RS();if(!r.next)return;try{const n=await rsFetch(1,true);if(!n)toast('No more new posts.')}catch(e){r.err=String(e&&e.message||e)}r.busy='';rsDraw()}
 async function rsRead(id,quiet,quick){const r=RS(),p=(r.res||[]).find(x=>x.id===id);if(!p)return;if(r.read[id]&&!r.read[id].err){if(!quiet){r.open[id]=!r.open[id];rsDraw()}return}
  if(!quick)r.open[id]=true;r.read[id]={loading:true};if(!quiet)rsDraw();
@@ -3704,16 +3706,38 @@ function fqRange(){const q=FQ(),t=todayS();let a=t,z=t;
 const FQ_PRE=[['today','Today'],['week','This week'],['two','Past two weeks'],['month','Past 30 days'],['custom','Custom dates']];
 const fqList=s=>String(s||'').split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean);
 const needV16=()=>{if(ST.fq&&ST.fq.jerr==='v16'){alert('Run supabase_update_16.sql in Supabase first (SQL Editor), then reload this page.');return true}return false};
-async function fqGo(){if(needV16())return;const q=FQ(),b=gwBrand(),topics=fqList(q.topics);q.err='';
+/* ---- Search with sentences: people type whole questions ("Any recommendations for a linear slot diffuser with fast lead times?").
+   Each sentence is kept to judge how well a post fits, and is turned into a few short searches that Reddit can match. ---- */
+const SQ_STOP=new Set('a an the and or but of for to in on at by with from as is are was were be been am i im i\'m me my we our you your it its this that these those there here who what which when where why how any anyone someone does do did can could should would will just really actually honestly also very so too more most some lot lots get got go going like doesn\'t don\'t isn\'t can\'t won\'t not no need needs needed want wants looking look find finding recommend recommendations recommendation suggest suggestions advice tips help please thanks thank hi hello hey question questions anybody somebody one ones vs versus'.split(' '));
+function sqSplit(text){let t=String(text||'').replace(/\r/g,'');const bul=/(^|\n)\s*(?:[\u25aa\u2022\u25cf\u25e6\u2023\u2043*\-]|\d+[.)])\s+/;
+ let items=bul.test(t)?t.split(/(?:^|\n)\s*(?:[\u25aa\u2022\u25cf\u25e6\u2023\u2043*\-]|\d+[.)])\s+/):t.split(/\n+/);
+ items=items.map(x=>x.replace(/\s*\n\s*/g,' ').replace(/^["'\u201c\u201d\u2018\u2019\s]+|["'\u201c\u201d\u2018\u2019\s]+$/g,'').trim()).filter(x=>x.length>1);
+ // a line of short keywords separated by commas is still a list of keywords
+ return items.flatMap(x=>x.split(/\s+/).length<=4&&/,/.test(x)?x.split(/\s*,\s*/):[x]).map(x=>x.trim()).filter(Boolean).filter((x,i,a)=>a.findIndex(y=>y.toLowerCase()===x.toLowerCase())===i)}
+const sqLong=x=>String(x).split(/\s+/).length>4;
+function sqLocal(x){const w=String(x).toLowerCase().replace(/[\u2014\u2013]/g,' ').replace(/[^a-z0-9'+\-\s]/g,' ').split(/\s+/).filter(t=>t&&!SQ_STOP.has(t)&&t.length>1);
+ const out=[w.slice(0,4).join(' ')];if(w.length>5)out.push(w.slice(-3).join(' '));return out.filter(q=>q.split(' ').length>=2)}
+async function sqQueries(items,say){const long=items.filter(sqLong),out=new Map();items.filter(x=>!sqLong(x)).forEach(x=>out.set(x,[x]));let cost=0,ai=false;
+ const head='Do not search the web. Each numbered line is something a person might write on Reddit when they need a product or service. For each line, write 2 short Reddit search queries (2 to 5 words, the words people really type, no quotes, no brand names unless the line names one) that would find posts from people with that same need. Return JSON only: an array with one ["query","query"] pair per line, in the same order.\n';
+ for(let i=0;i<long.length;){let batch=[],body='';while(i<long.length){const ln=(batch.length+1)+'. '+long[i].slice(0,220)+'\n';if(batch.length&&(head+body+ln).length>1950)break;batch.push(long[i]);body+=ln;i++}
+  say&&say('Understanding your sentences ('+Math.min(i,long.length)+' of '+long.length+')...');
+  try{const d=await apiCall({op:'ask',prompt:head+body});cost+=Number(d.cost||0);const t=String(d.answer||'').replace(/```(?:json)?/g,''),a=t.indexOf('['),z=t.lastIndexOf(']');
+   const arr=a>=0&&z>a?JSON.parse(t.slice(a,z+1)):null;if(Array.isArray(arr))batch.forEach((x,k)=>{const qs=(Array.isArray(arr[k])?arr[k]:[arr[k]]).map(v=>String(v||'').replace(/["\u201c\u201d]/g,'').trim()).filter(v=>v&&v.split(/\s+/).length<=7);if(qs.length){out.set(x,qs.slice(0,3));ai=true}})}catch(e){if(e&&e.apiFatal)throw e}
+  batch.forEach(x=>{if(!out.has(x))out.set(x,sqLocal(x))})}
+ const qs=[];items.forEach(x=>(out.get(x)||[x]).forEach(q=>{if(q&&!qs.some(y=>y.toLowerCase()===q.toLowerCase()))qs.push(q)}));
+ return {queries:qs.slice(0,60),map:out,cost,ai,nLong:long.length}}
+async function fqGo(){if(needV16())return;const q=FQ(),b=gwBrand(),sents=sqSplit(q.topics);let topics=sents;q.err='';
  if(!b)return fqErr('Choose a brand first.');
  if(!topics.length)return fqErr('Add at least one keyword. Type them in the box, or save them in Brand info.');
  const[a,z]=fqRange();if(!a||!z||a>z)return fqErr('Choose a start date and an end date (the start must not be after the end).');
  const want=Math.max(1,Math.min(200,parseInt(q.want,10)||20));
- const row={created_by:me&&me.id||null,brand_id:b.id,brand_name:b.name,keywords:{topics,brand:[b.name],exclude:fqList(q.exclude),subs:fqList(q.subs).map(x=>x.replace(/^\/?r\//i,'')),sf:sfActive(SF('fq'))?{mode:SF('fq').mode,subs:SF('fq').subs.slice()}:null,about:String((q.prof&&q.prof.about)||'').slice(0,1500)},want,range_label:(FQ_PRE.find(p=>p[0]===q.preset)||[0,''])[1],date_from:a,date_to:z};
+ let sqNote='';if(sents.some(sqLong)){q.busy=true;q.msg='Understanding your sentences...';fqDraw();
+  try{const S=await sqQueries(sents,t=>{q.msg=t;fqDraw()});topics=S.queries;sqNote=' Your '+S.nLong+' sentence'+(S.nLong==1?' was':'s were')+' turned into '+topics.length+' searches'+(S.ai?' by the AI ($'+S.cost.toFixed(3)+')':'')+', and every post is judged against your full sentences.'}catch(e){q.busy=false;return fqErr(String(e.message||e))}q.busy=false}
+ const row={created_by:me&&me.id||null,brand_id:b.id,brand_name:b.name,keywords:{topics,sentences:sents,brand:[b.name],exclude:fqList(q.exclude),subs:fqList(q.subs).map(x=>x.replace(/^\/?r\//i,'')),sf:sfActive(SF('fq'))?{mode:SF('fq').mode,subs:SF('fq').subs.slice()}:null,about:(String((q.prof&&q.prof.about)||'').slice(0,1500)+(sents.some(sqLong)?'\nWhat people write when they need it: '+sents.join(' | '):'')).slice(0,4000)},want,range_label:(FQ_PRE.find(p=>p[0]===q.preset)||[0,''])[1],date_from:a,date_to:z};
  q.busy=true;fqDraw();const ins=await sb.from('find_jobs').insert(row).select().single(),error=ins.error;q.busy=false;
  if(error&&/brand_id|schema cache/i.test(error.message||'')){fqDraw();return alert('Run supabase_update_18.sql in Supabase first (SQL Editor), then reload this page.')}
  if(!noErr(error)){fqDraw();return}
- q.msg='Search started. It is saved, so you can leave or refresh this page. It stays in "Your searches" and keeps going.';await fqJobs();fqDraw();if(ins.data&&ins.data.id)fqBrowserRun(ins.data)}
+ q.msg='Search started.'+sqNote+' It is saved, so you can leave or refresh this page. It stays in "Your searches" and keeps going.';await fqJobs();fqDraw();if(ins.data&&ins.data.id)fqBrowserRun(ins.data)}
 const fqErr=m=>{FQ().err=m;fqDraw()};
 async function fqJobs(){const q=FQ();const{data,error}=await sb.from('find_jobs').select('*').order('created_at',{ascending:false}).limit(30);
  if(error){q.jerr=/find_jobs|schema cache|relation/i.test(error.message||'')?'v16':(error.message||'error')}else{q.jerr='';q.jobs=(data||[]).filter(x=>!x.trashed_at)}
@@ -3887,7 +3911,7 @@ function fqPdfHtml(j,R,open){const q=FQ(),m=fqSelOf(j),n=R.filter((r,i)=>m[i]).l
 function fqDraw(){const e=$('fq_main');if(!e)return;const keep=document.activeElement&&document.activeElement.id,pos=document.activeElement&&document.activeElement.selectionStart;e.innerHTML=fqMain();{const q=FQ(),w=$('fq_jw');if(w){w.style.display=(q.bid&&q.view==='find')?'':'none';const h=w.querySelector('h3');if(h)h.textContent=q.bid?'Your searches':'Your searches (all brands)'}}
  if(keep&&$(keep)&&/INPUT|TEXTAREA/.test($(keep).tagName)){const el=$(keep);el.focus();try{el.setSelectionRange(pos,pos)}catch(_){}}}
 function fqFormHtml(){const q=FQ(),b=gwBrand();const [a,z]=fqRange(),pills=FQ_PRE.map(p=>'<button class="tb'+(q.preset===p[0]?' on':'')+'" onclick="FQ().preset=\''+p[0]+'\';fqDraw()">'+p[1]+'</button>').join('');
- return '<div class="cb"><label><span class="s"><b>Keywords to search for</b>: what people write when they need '+esc(b?b.name:'this brand')+'. One per line.</span><textarea id="fq_t" rows="6" style="width:100%" placeholder="spanish classes online&#10;learn spanish&#10;spanish school in madrid" oninput="FQ().topics=this.value">'+esc(q.topics)+'</textarea></label>'
+ return '<div class="cb"><label><span class="s"><b>Keywords or sentences to search for</b>: what people write when they need '+esc(b?b.name:'this brand')+'. One per line. Whole questions work too: the AI understands each sentence, turns it into searches, and ranks posts by how well they match it.</span><textarea id="fq_t" rows="6" style="width:100%" placeholder="spanish classes online&#10;learn spanish&#10;spanish school in madrid" oninput="FQ().topics=this.value">'+esc(q.topics)+'</textarea></label>'
   +'<div class="row" style="margin:12px 0 0;align-items:flex-start"><label style="flex:1;min-width:220px"><span class="s">Words to avoid (optional, posts with these rank lower)</span><input id="fq_x" style="width:100%" value="'+esc(q.exclude)+'" placeholder="for example hiring, giveaway" oninput="FQ().exclude=this.value"></label>'
   +'<label style="flex:1;min-width:220px"><span class="s">'+(API().on===true?'Your communities first (optional)':'Only these communities (optional)')+'</span><input id="fq_s" style="width:100%" value="'+esc(q.subs)+'" placeholder="for example Spain, languagelearning" oninput="FQ().subs=this.value"></label></div><div class="row flt" style="gap:8px;align-items:center;margin:8px 0 0"><span class="s" style="font-weight:700">Subreddit filter</span>'+sfHtml('fq')+'</div></div>'
   +'<div class="cb"><div class="row" style="margin:0;align-items:flex-end"><label><span class="s">How many posts do you want?</span><input id="fq_w" type="number" min="1" max="200" style="width:110px" value="'+esc(q.want)+'" oninput="FQ().want=this.value"></label></div>'
