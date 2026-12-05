@@ -1,0 +1,92 @@
+// Reddit Monitor: the Accountability partner's hourly planner (no AI, no cost).
+// Run every hour by the database timer "acc-plan". Each run:
+//   1. from 07:00 Nairobi, makes today's plan if there is none yet (the website can make it again on demand);
+//   2. ticks planned items off as links come in (acc_tick);
+//   3. while today's work is not pushed (and not snoozed), raises the bell alert again, so it comes back every hour;
+//   4. from 19:00 Nairobi, once a day: the evening summary, open items move to tomorrow, and the week's history is saved.
+// Alerts are limited: each kind goes out at most once a day (acc_alert_log), except the hourly "push today's work" reminder.
+// The planning itself is acc.js, an exact copy of accountability.js (the website uses the same file; dev/acc.test.mjs checks they match).
+// Deployed with "Verify JWT" off: it only does the safe daily routine, whoever calls it.
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import './acc.js'
+// deno-lint-ignore no-explicit-any
+const ACC: any = (globalThis as any).ACC
+const out = (o: unknown, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { 'Content-Type': 'application/json' } })
+
+Deno.serve(async (req) => {
+  try {
+    const sb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
+    const r = await sb.rpc('acc_data'); if (r.error) throw new Error(r.error.message)
+    const D = r.data, set = ACC.settings(D.settings), now = Date.now(), today = ACC.dayOf(now, set.tz_min)
+    const hour = +ACC.hhmm(now, set.tz_min).slice(0, 2), startH = +set.start.split(':')[0], eveH = +set.evening.split(':')[0]
+    const targets: Record<string, unknown> = {}; (D.targets || []).forEach((t: { brand_id: string }) => { targets[t.brand_id] = t })
+    const done: string[] = []
+    // a preview of the next working day: saved where only admins and managers can read it (acc_settings 'preview'); nothing is pushed, no alerts
+    const body = await req.json().catch(() => ({}))
+    if (body && body.mode === 'preview') {
+      let day = ACC.addDays(today, 1); const tg0: any = Object.values(targets)[0] || {}
+      for (let i = 0; i < 7 && !(tg0.days || ACC.DEF.days).map(Number).includes(ACC.dow(day)); i++) day = ACC.addDays(day, 1)
+      const res = ACC.build({ today: day, now: ACC.atTime(day, '06:00', set.tz_min), brands: D.brands, targets, tasks: D.tasks, pieces: D.pieces, drafts: D.drafts, waiting: D.waiting, profiles: D.profiles, set })
+      const text = ACC.planText(res.items, Object.assign({}, res.set, { notes: res.notes }), 'Preview of ' + day + ' (' + res.items.length + ' items)')
+      await sb.from('acc_settings').upsert({ k: 'preview', v: { day, made: new Date().toISOString(), n: res.items.length, text, summary: ACC.summary(res), alerts: ACC.alerts(res, {}), check: ACC.check(res.items, res.set) }, updated_at: new Date().toISOString() })
+      return out({ ok: true, preview: day, items: res.items.length })
+    }
+    let plan = (await sb.from('acc_plans').select('*').eq('day', today).maybeSingle()).data
+
+    const logOnce = async (a: { key: string; level: string; title: string; detail: string }) => {
+      const ins = await sb.from('acc_alert_log').insert({ day: today, key: a.key, title: a.title, detail: a.detail })
+      if (ins.error) return false // already sent today
+      await sb.rpc('rm_alert', { p_key: a.key, p_level: a.level, p_title: a.title, p_detail: a.detail })
+      return true
+    }
+
+    // 1. the morning plan
+    if (!plan && hour >= Math.min(startH, 7) && hour < eveH && Object.keys(targets).length) {
+      const res = ACC.build({ today, now, brands: D.brands, targets, tasks: D.tasks, pieces: D.pieces, drafts: D.drafts, waiting: D.waiting, profiles: D.profiles, set })
+      const summary = ACC.summary(res)
+      const items = res.items.map((x: Record<string, unknown>) => Object.assign({}, x, { at: new Date(x.at as number).toISOString() }))
+      const s = await sb.rpc('acc_save', { p_day: today, p_summary: summary, p_items: items, p_by: 'daily timer' }); if (s.error) throw new Error(s.error.message)
+      plan = (await sb.from('acc_plans').select('*').eq('day', today).maybeSingle()).data
+      done.push('plan made: ' + res.items.length + ' items')
+      // a few alerts, once a day each; old ones that no longer apply are cleared
+      const al = ACC.alerts(res, { plan }), keys = new Set(al.map((a: { key: string }) => a.key))
+      for (const a of al) if (a.key !== 'acc_push') await logOnce(a)
+      const open = await sb.from('rm_alerts').select('key').like('key', 'acc\\_%').is('resolved_at', null)
+      for (const o of open.data || []) if (!keys.has(o.key) && o.key !== 'acc_evening') await sb.rpc('rm_alert_ok', { p_key: o.key })
+    }
+
+    // 2. tick work off
+    const t = await sb.rpc('acc_tick'); if (!t.error) done.push('ticked ' + t.data)
+
+    // 3. the reminder comes back every hour until pushed
+    if (plan && ACC.needsPopup(plan, now) && hour < eveH + 2) {
+      const nB = new Set(((await sb.from('acc_items').select('brand_id').eq('plan_id', plan.id)).data || []).map((x: { brand_id: string }) => x.brand_id)).size
+      await sb.rpc('rm_alert', { p_key: 'acc_push', p_level: 'warning', p_title: "Today's work is ready: " + plan.n_items + ' items across ' + nB + ' brand' + (nB === 1 ? '' : 's') + '. Push it to the team.', p_detail: 'Open Accountability partner, check the plan, then press "I\'ve pushed today\'s work".' })
+      done.push('push reminder')
+    }
+
+    // 4. the evening summary
+    if (plan && hour >= eveH && !plan.evening_at) {
+      const its = (await sb.from('acc_items').select('*').eq('plan_id', plan.id).order('pos')).data || []
+      const byId: Record<string, unknown> = {}; (D.pieces || []).forEach((p: { id: string }) => { byId[p.id] = p })
+      const res = ACC.build({ today, now, brands: D.brands, targets, tasks: D.tasks, pieces: D.pieces, drafts: [], profiles: D.profiles, set })
+      const ev = ACC.evening(its, byId, res.brands)
+      if (ev.openIds.length) await sb.from('acc_items').update({ status: 'moved', updated_at: new Date().toISOString() }).in('id', ev.openIds)
+      await sb.from('acc_plans').update({ evening: ev, evening_at: new Date().toISOString(), status: plan.status === 'ready' ? 'closed' : plan.status }).eq('id', plan.id)
+      if (plan.status === 'ready') await sb.rpc('rm_alert_ok', { p_key: 'acc_push' })
+      await sb.rpc('rm_alert', { p_key: 'acc_evening', p_level: ev.open ? 'warning' : 'info', p_title: 'Evening summary: ' + ev.live + ' live, ' + ev.open + ' still open', p_detail: ev.text })
+      // the week's history, per brand
+      const rows = res.brands.filter((b: { none?: boolean }) => !b.none).map((b: Record<string, any>) => {
+        const tg: Record<string, number> = {}, dn: Record<string, number> = {}; let del = 0, met = true
+        ACC.TYPES.forEach((k: string) => { tg[k] = b.q[k].target; dn[k] = b.q[k].live; del += b.q[k].deleted; if (b.q[k].live < b.q[k].target) met = false })
+        return { week_start: b.week.start, brand_id: b.brand.id, target: tg, done: dn, deleted: del, met, updated_at: new Date().toISOString() }
+      })
+      if (rows.length) await sb.from('acc_history').upsert(rows)
+      done.push('evening summary')
+    }
+    return out({ ok: true, day: today, hour, done })
+  } catch (e) {
+    return out({ ok: false, message: String((e as Error).message || e).slice(0, 300) }, 500)
+  }
+})
+

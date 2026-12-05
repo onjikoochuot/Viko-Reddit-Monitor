@@ -49,7 +49,7 @@
       signOut: async () => ({ error: null }), signInWithPassword: async () => ({ data: { user }, error: null }),
     },
     from: builder,
-    rpc: async (fn) => { window.MOCK_LOG.push({ rpc: fn }); return { data: fn === 'is_staff' ? true : fn === 'my_perms' ? {} : null, error: null } },
+    rpc: async (fn, args) => { window.MOCK_LOG.push({ rpc: fn, args }); if (window.MOCK_RPC && fn in window.MOCK_RPC) { const v = window.MOCK_RPC[fn]; return typeof v === 'function' ? v(args) : { data: v, error: null } } return { data: fn === 'is_staff' ? true : fn === 'my_perms' ? {} : null, error: null } },
     functions: { invoke: async () => ({ data: { ok: false, code: 'offline', message: 'test mode' }, error: null }) },
     storage: { from: () => ({ upload: async () => ({ error: null }), createSignedUrl: async () => ({ data: { signedUrl: '#' } }), remove: async () => ({ error: null }), getPublicUrl: () => ({ data: { publicUrl: '#' } }) }) },
     channel: () => ({ on() { return this }, subscribe() { return this } }), removeChannel() {},

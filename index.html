@@ -5285,7 +5285,7 @@ async function pMsgSend(){const t=String(PT.mdraft||'').trim();if(!t&&!(PT.mfl||
  const r=await sb.rpc('client_msg_send',{tok:PT.tok,msg:t,bid:PT.mb||null,cat:PT.mcat==='auto'?'':PT.mcat,fl:PT.mfl||[]});if(r.error)return alert(r.error.message||'Could not send');
  PT.m.messages.push(r.data);PT.mdraft='';PT.mfl=[];pMsgDraw()}
 
-const admView=()=>!tabOk()?(ST.tab='overview',admView()):ST.asUser?memberPreview():ST.tab==='overview'?overviewView():ST.tab==='team'?teamView():ST.tab==='earn'?earnView():ST.tab==='reports'?reportsView():ST.tab==='trash'?trashView():ST.tab==='paused'?pausedView():ST.tab==='find'?findView():ST.tab==='rsearch'?rsView():ST.tab==='messages'?msgView():ST.tab==='set'?settingsView():ST.tab==='clients'?clientsView():ST.bid?brandPage():brandsView();
+const admView=()=>!tabOk()?(ST.tab='overview',admView()):ST.asUser?memberPreview():ST.tab==='overview'?overviewView():ST.tab==='team'?teamView():ST.tab==='earn'?earnView():ST.tab==='reports'?reportsView():ST.tab==='trash'?trashView():ST.tab==='paused'?pausedView():ST.tab==='acc'&&window.ACU?ACU.view():ST.tab==='find'?findView():ST.tab==='rsearch'?rsView():ST.tab==='messages'?msgView():ST.tab==='set'?settingsView():ST.tab==='clients'?clientsView():ST.bid?brandPage():brandsView();
 function draw(soft){
  if(ST.hold)return;
  try{botMount();if(!BELLS.t&&me&&isStaffU()&&!ST.tok){BELLS.t=1;bellLoad()}}catch(e){}
@@ -5389,4 +5389,4 @@ async function bootClient(tok){
   let m='';try{m=localStorage.getItem('rm_sbmin')||''}catch(e){}setMin(!!m);new MutationObserver(fix).observe(nv,{childList:true});fix()};
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go()})();
 </script>
-<script src="viko-agent.js?v=2"></script><script src="pwa.js?v=1"></script><script src="ui.js?v=1"></script><script src="fixes.js?v=1"></script></body></html>
+<script src="viko-agent.js?v=3"></script><script src="accountability.js?v=1"></script><script src="acc-ui.js?v=1"></script><script src="pwa.js?v=1"></script><script src="ui.js?v=1"></script><script src="fixes.js?v=1"></script></body></html>

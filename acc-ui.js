@@ -1,0 +1,458 @@
+/* Accountability partner: the screen. The planning itself is accountability.js (window.ACC), shared with the hourly server planner.
+   - Side menu "Accountability partner" (admins and managers): status lights, weekly numbers, today's plan, Tell the planner, history.
+   - An "Accountability" box on every live brand's page.
+   - The big reminder: while today's plan is not pushed, a pop-up on every page (and back every hour after a snooze).
+   - Viko assistant: "what's left this week?", "make today's plan", "push today's work", "tell the planner ...". */
+(function () {
+  'use strict'
+  if (typeof ACC === 'undefined' || typeof sb === 'undefined') return
+  const A = ACC, MIN = 6e4
+  const U = (window.ACU = { data: null, plan: null, items: [], hist: [], res: null, loading: null, err: '', open: {}, tg: null, setOpen: false, msg: '', lastPlanCheck: 0 })
+  const staff = () => typeof me !== 'undefined' && me && typeof isStaffU === 'function' && isStaffU()
+  const admin = () => typeof isAdminU === 'function' && isAdminU()
+  const h = (s) => (typeof esc === 'function' ? esc(s) : String(s == null ? '' : s).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';'))
+  const set = () => A.settings(Object.assign({}, (U.data && U.data.settings) || {}))
+  const today = () => A.dayOf(Date.now(), set().tz_min)
+  const tmap = () => { const m = {}; ((U.data && U.data.targets) || []).forEach((t) => { m[t.brand_id] = t }); return m }
+  const bName = (id) => (((U.data && U.data.brands) || []).find((b) => b.id === id) || {}).name || ''
+  const redraw = () => { try { if (typeof draw === 'function') draw() } catch (e) {} }
+  const TL = { post: 'New posts', post_comment: 'Comments under our posts', comment: 'Comments on existing threads', reply: 'Replies' }
+  const ST_CH = { planned: ['Planned', 'mut'], pushed: ['Pushed', 'checking'], published: ['Being confirmed', 'checking'], live: ['Live', 'live'], deleted: ['Deleted', 'bad'], moved: ['Moved to tomorrow', 'todo'] }
+
+  /* ---------- data ---------- */
+  async function loadAll(force) {
+    if (U.loading && !force) return U.loading
+    U.loading = (async () => {
+      try {
+        const r = await sb.rpc('acc_data'); if (r.error) throw new Error(r.error.message); if (!r.data || !r.data.brands) throw new Error('The planner could not read the data. Press Refresh.')
+        U.data = r.data; U.err = ''
+        await loadPlan()
+        const hi = await sb.from('acc_history').select('*').order('week_start', { ascending: false }).limit(200); U.hist = hi.data || []
+        compute()
+      } catch (e) { U.err = /acc_data|does not exist|schema cache/i.test(String(e.message)) ? 'The Accountability partner is not set up in the database yet.' : String(e.message || e) }
+      finally { U.loading = null }
+    })()
+    return U.loading
+  }
+  async function loadPlan() {
+    try { await sb.rpc('acc_tick') } catch (e) {} // tick planned items off from the link checker's live/deleted results
+    const d = today(), p = await sb.from('acc_plans').select('*').eq('day', d).maybeSingle()
+    U.plan = p.data || null; U.lastPlanCheck = Date.now()
+    if (U.plan) { const it = await sb.from('acc_items').select('*').eq('plan_id', U.plan.id).order('pos'); U.items = (it.data || []).map(fromRow) } else U.items = []
+  }
+  const fromRow = (r) => Object.assign({}, r, { at: r.at ? Date.parse(r.at) : null })
+  const toRow = (it) => { const o = Object.assign({}, it, { at: it.at ? new Date(it.at).toISOString() : null }); delete o._tmp; delete o.updated_at; return o }
+  function input() {
+    const D = U.data, s = Object.assign({}, D.settings || {})
+    return { today: today(), now: Date.now(), brands: D.brands, targets: tmap(), tasks: D.tasks, pieces: D.pieces, drafts: D.drafts, waiting: D.waiting || {}, profiles: D.profiles, set: s }
+  }
+  function compute() { if (!U.data) return; try { U.res = A.build(input()) } catch (e) { U.res = null; U.err = 'Could not work out the plan: ' + e.message } }
+  const piecesById = () => { const m = {}; ((U.data && U.data.pieces) || []).forEach((p) => { m[p.id] = p }); (ST.pieces || []).forEach((p) => { m[p.id] = Object.assign({}, m[p.id] || {}, p) }); return m }
+
+  /* ---------- making, changing and pushing the plan ---------- */
+  async function makePlan(silent) {
+    if (!U.data) await loadAll()
+    if (U.plan && U.plan.status === 'pushed') return alert("Today's work was already pushed, so the plan stays as it is.")
+    if (!silent && U.plan && U.items.length && !confirm("Make today's plan again? Your changes to the current plan (order, removed items) are replaced.")) return
+    await loadAll(true); compute(); const r = U.res; if (!r) return
+    const items = r.items.map((x) => toRow(x))
+    const s = await sb.rpc('acc_save', { p_day: r.day, p_summary: A.summary(r), p_items: items, p_by: null })
+    if (s.error) return alert('Could not save the plan: ' + s.error.message)
+    for (const a of A.alerts(r, { plan: { status: 'ready' } })) if (a.key !== 'acc_push' && a.level !== 'info') { try { await sb.rpc('rm_alert', { p_key: a.key, p_level: a.level, p_title: a.title, p_detail: a.detail }) } catch (e) {} }
+    await loadPlan(); U.msg = r.items.length ? "Today's plan is ready: " + r.items.length + ' items.' : 'Nothing to plan today (no targets, no working day, or no work ready).'
+    try { if (typeof bellLoad === 'function') bellLoad() } catch (e) {}
+    redraw()
+  }
+  async function saveOrder() {
+    A.renumber(U.items, set(), U.items.length ? Math.min(...U.items.map((x) => x.at || Infinity)) : null)
+    const rows = U.items.map(toRow), r = await sb.from('acc_items').upsert(rows)
+    if (r.error) { alert('Could not save the change: ' + r.error.message); await loadPlan() }
+    await sb.from('acc_plans').update({ n_items: U.items.length }).eq('id', U.plan.id); U.plan.n_items = U.items.length
+    redraw()
+  }
+  async function move(id, dir) { const i = U.items.findIndex((x) => x.id === id), j = i + dir; if (i < 0 || j < 0 || j >= U.items.length) return; const t = U.items[i]; U.items[i] = U.items[j]; U.items[j] = t; await saveOrder() }
+  async function dropTo(id, toId) { const i = U.items.findIndex((x) => x.id === id), j = U.items.findIndex((x) => x.id === toId); if (i < 0 || j < 0 || i === j) return; const [x] = U.items.splice(i, 1); U.items.splice(j, 0, x); await saveOrder() }
+  async function removeItem(id) {
+    const it = U.items.find((x) => x.id === id); if (!it) return
+    const kids = it.type === 'post' ? U.items.filter((x) => x.parent_pos === it.pos) : []
+    if (!confirm('Take item ' + it.pos + ' out of today\'s plan?' + (kids.length ? '\n\nIts ' + kids.length + ' comment(s) under the post (items ' + kids.map((k) => k.pos).join(', ') + ') go too.' : '') + '\n\nThe task itself stays in the brand; it can be planned another day.')) return
+    const ids = [id].concat(kids.map((k) => k.id)); const r = await sb.from('acc_items').delete().in('id', ids); if (r.error) return alert(r.error.message)
+    U.items = U.items.filter((x) => !ids.includes(x.id)); await saveOrder()
+  }
+  /* swap: another piece of work of the same brand and type that is not in the plan yet */
+  async function swapItem(id) {
+    const it = U.items.find((x) => x.id === id); if (!it || !U.data) return
+    const used = new Set(U.items.map((x) => x.piece_id || x.draft_id + ':' + x.src_sort)), D = U.data
+    const tm = A.taskMap(D.tasks, D.pieces), us = A.order(A.units({ brandId: it.brand_id, tasks: D.tasks, pieces: D.pieces, drafts: D.drafts, tm }))
+    const type = it.type === 'post_comment' && it.parent_pos ? null : it.type
+    const cand = us.find((u) => u.type === type && !used.has(u.piece_id || u.draft_id + ':0'))
+    if (!cand) return alert(type ? 'There is no other ' + A.TONE[type] + ' ready for ' + bName(it.brand_id) + '. Add more work (Find posts → Write a batch) or import it.' : 'A comment under one of today\'s posts cannot be swapped on its own. Swap or remove its post instead.')
+    const tg = tmap()[it.brand_id] || {}, cmax = Math.max(+tg.cpp_min || 0, +tg.cpp_max || 0)
+    if (cand.type === 'post') cand.plannedComs = cand.coms.slice(0, cmax || cand.coms.length)
+    const mk = (extra) => A.toItem(Object.assign({ pos: 0, part: 1, at: it.at, brand_id: it.brand_id, unit: cand, type: cand.type, step: cand.type === 'post' ? 1 : 0 }, extra), it.code, {})
+    const fresh = [mk({ pos: 90001 })]
+    ;(cand.plannedComs || []).forEach((c, k) => fresh.push(mk({ pos: 90002 + k, type: 'post_comment', step: 2, com: c, parent_pos: 90001 })))
+    const kids = it.type === 'post' ? U.items.filter((x) => x.parent_pos === it.pos) : [], gone = [it].concat(kids)
+    const r = await sb.from('acc_items').delete().in('id', gone.map((x) => x.id)); if (r.error) return alert(r.error.message)
+    const at = U.items.indexOf(it); U.items = U.items.filter((x) => !gone.includes(x))
+    const rows = fresh.map((x) => Object.assign(toRow(x), { plan_id: U.plan.id, day: U.plan.day, status: 'planned' }))
+    rows.forEach((x) => { delete x.id })
+    const ins = await sb.from('acc_items').insert(rows).select(); if (ins.error) { alert(ins.error.message); await loadPlan(); return redraw() }
+    const made = (ins.data || []).map(fromRow).sort((a, b) => a.pos - b.pos)
+    // the post goes where the old item was; its comments follow two places later each
+    U.items.splice(at, 0, made[0]); made.slice(1).forEach((m, k) => U.items.splice(Math.min(U.items.length, at + 2 * (k + 1)), 0, m))
+    await saveOrder()
+  }
+  async function pushToday() {
+    if (!U.plan) return alert('There is no plan for today yet. Press "Make today\'s plan" first.')
+    if (U.plan.status === 'pushed') return alert('Already pushed today.')
+    const nd = new Set(U.items.filter((x) => x.draft_id && !x.task_id).map((x) => x.draft_id)).size
+    if (!confirm('Push today\'s work to the team?\n\n' + U.items.length + ' items' + (nd ? '; ' + nd + ' approved draft(s) become brand tasks now (like "Push to brand tasks")' : '') + '. They are not planned twice. Links that come in tick the items off by themselves.')) return
+    const r = await sb.rpc('acc_push', { p_plan: U.plan.id }); if (r.error) return alert('Could not push: ' + r.error.message)
+    U.msg = 'Pushed. ' + (r.data && r.data.new_tasks ? r.data.new_tasks + ' draft(s) became brand tasks. ' : '') + 'Share the plan with the team (Copy or Download).'
+    try { if (typeof load === 'function') await load() } catch (e) {}
+    await loadAll(true); popup(); try { if (typeof bellLoad === 'function') bellLoad() } catch (e) {}
+    redraw()
+  }
+  async function snooze() {
+    if (!U.plan) return; const until = A.snoozeUntil(Date.now(), 60)
+    const r = await sb.from('acc_plans').update({ snooze_until: until }).eq('id', U.plan.id); if (r.error) return alert(r.error.message)
+    U.plan.snooze_until = until; popup(); toast('Snoozed for 1 hour. It comes back after that.')
+  }
+
+  /* ---------- targets and settings ---------- */
+  async function saveTarget(bid) {
+    const g = (k) => document.getElementById('acct_' + k), n = (k) => Math.max(0, Math.round(+((g(k) || {}).value || 0)))
+    const days = [...document.querySelectorAll('.acc-day input:checked')].map((x) => +x.value)
+    const cmin = n('cpp_min'), cmax = Math.max(cmin, n('cpp_max'))
+    const row = { brand_id: bid, on: g('on').checked, code: (g('code').value || '').trim().toUpperCase().slice(0, 8) || null, posts: n('posts'), cpp_min: cmin, cpp_max: cmax, comments: n('comments'), replies: n('replies'),
+      week_start: +g('week_start').value, days: days.length ? days : [1, 2, 3, 4, 5, 6], start_on: g('start_on').value || null, end_on: g('end_on').value || null, buffer: g('buffer').value === '' ? null : n('buffer'), updated_at: new Date().toISOString(), updated_by: me.id }
+    const r = await sb.from('acc_targets').upsert(row); if (r.error) return alert('Could not save the targets: ' + r.error.message)
+    U.tg = null; await loadAll(true); toast('Targets saved'); redraw()
+  }
+  async function saveSettings() {
+    const g = (k) => (document.getElementById('accs_' + k) || {}).value
+    const vals = { gap_min: +g('gap_min'), gap_max: +g('gap_max'), warm_min: +g('warm_min'), warm_max: +g('warm_max'), buffer: +g('buffer'), part: +g('part'), start: g('start'), cap_per_person: +g('cap_per_person'), team_cap: +g('team_cap') || 0, owner: g('owner') || 'Elvis' }
+    const s = A.settings(vals); Object.keys(vals).forEach((k) => { vals[k] = s[k] })
+    const r = await sb.from('acc_settings').upsert(Object.keys(vals).map((k) => ({ k, v: vals[k], updated_at: new Date().toISOString() }))); if (r.error) return alert(r.error.message)
+    U.setOpen = false; await loadAll(true); toast('Settings saved' + (s.gap_min !== +g('gap_min') ? ' (gaps are never under 10 minutes)' : '')); redraw()
+  }
+  /* Tell the planner */
+  async function addRule(text) {
+    text = String(text == null ? (document.getElementById('acc_rule') || {}).value || '' : text).trim(); if (!text) return null
+    if (!U.data) await loadAll()
+    const brands = (U.data.brands || []).map((b) => Object.assign({}, b, { code: (tmap()[b.id] || {}).code })), r = A.parseRule(text, brands, today())
+    const rules = ((U.data.settings || {}).rules || []).filter((x) => !x.until || x.until >= today()).concat([Object.assign(r, { id: 'r' + Date.now(), by: (me && me.name) || '' })])
+    const w = await sb.from('acc_settings').upsert({ k: 'rules', v: rules, updated_at: new Date().toISOString() }); if (w.error) { alert(w.error.message); return null }
+    const el = document.getElementById('acc_rule'); if (el) el.value = ''
+    await loadAll(true)
+    U.msg = 'Got it: ' + A.ruleText(r) + '.' + (r.kind === 'note' ? ' I could not turn this into a rule, so it is printed at the top of the plan for the team.' : '') + (U.plan && U.plan.status === 'ready' ? ' Press "Make today\'s plan again" to apply it now.' : '')
+    redraw(); return r
+  }
+  async function dropRule(id) {
+    const rules = ((U.data.settings || {}).rules || []).filter((x) => x.id !== id)
+    const w = await sb.from('acc_settings').upsert({ k: 'rules', v: rules, updated_at: new Date().toISOString() }); if (w.error) return alert(w.error.message)
+    await loadAll(true); redraw()
+  }
+
+  /* ---------- the text, Word and PDF ---------- */
+  function planTitle() { return "Today's work — " + new Date(Date.parse(today() + 'T12:00:00Z')).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + ' (' + U.items.length + ' items)' }
+  function itemsLabelled() { return U.items.map((x) => Object.assign({}, x, { code: x.code || A.brandCode(bName(x.brand_id)) })) }
+  const notes = () => ((U.plan && U.plan.summary && U.plan.summary.notes) || (U.res && U.res.notes) || [])
+  const text = () => A.planText(itemsLabelled(), Object.assign({}, set(), { notes: notes() }), planTitle())
+  function dl(fmt) {
+    if (!U.items.length) return alert('There is no plan to download yet.')
+    const name = 'todays-work-' + today()
+    if (fmt === 'txt') return fsave(name + '.txt', text(), 'text/plain')
+    if (fmt === 'doc') {
+      const body = text().split('\n').map((l) => /^PART \d/.test(l) ? '<h2>' + h(l) + '</h2>' : /^\d+\. /.test(l) ? '<p><b>' + h(l) + '</b></p>' : /^NOTES FROM/.test(l) || l === planTitle() ? '<h1>' + h(l) + '</h1>' : l ? '<p>' + h(l) + '</p>' : '').join('')
+      return fsave(name + '.doc', '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><style>body{font-family:Calibri,Arial;font-size:11pt}h1{font-size:16pt}h2{font-size:13pt;color:#C2410C;margin-top:18pt}p{margin:0 0 4pt}</style></head><body>' + body + '</body></html>', 'application/msword')
+    }
+    if (fmt === 'pdf') return pdf(name)
+  }
+  function loadScript(src) { return new Promise((ok, no) => { if (document.querySelector('script[src="' + src + '"]')) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('Could not load the PDF maker. Check the internet connection.')); document.head.appendChild(s) }) }
+  async function pdf(name) {
+    try { await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js') } catch (e) { return alert(e.message) }
+    const doc = new window.jspdf.jsPDF({ unit: 'pt', format: 'a4' }), W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), M = 40
+    let y = M
+    const put = (l, o) => { doc.setFont('helvetica', o.b ? 'bold' : 'normal'); doc.setFontSize(o.s || 10); if (o.c) doc.setTextColor(...o.c); else doc.setTextColor(20, 30, 32)
+      const ls = doc.splitTextToSize(l.replace(/[^\x00-\xFF—–→•]/g, '?').replace(/[—–]/g, '-').replace(/→/g, '->').replace(/•/g, '-'), W - 2 * M)
+      ls.forEach((x) => { if (y > H - M) { doc.addPage(); y = M } doc.text(x, M, y); y += (o.s || 10) * 1.35 }) }
+    text().split('\n').forEach((l) => { if (!l) { y += 5; return } if (/^PART \d/.test(l)) { y += 6; put(l, { b: 1, s: 12, c: [194, 65, 12] }) } else if (/^\d+\. /.test(l)) put(l, { b: 1 }); else if (l === planTitle()) put(l, { b: 1, s: 15 }); else put(l, {}) })
+    doc.save(name + '.pdf')
+  }
+
+  /* ---------- the page ---------- */
+  const dot = (s) => '<i class="acc-dot acc-' + (s || 'none') + '" aria-hidden="true"></i>'
+  const SLBL = { green: 'On track', yellow: 'At risk', red: 'Behind', none: 'No targets' }
+  function view() {
+    if (!staff()) return '<div class="cb">Only admins and managers can open the Accountability partner.</div>'
+    if (!U.data && !U.err) { loadAll().then(() => { autoPlan(); redraw() }); return '<h1>Accountability partner</h1><div class="cb">Loading this week\'s numbers…</div>' }
+    if (U.err && !U.data) return '<h1>Accountability partner</h1><div class="warn">' + h(U.err) + ' <button onclick="ACU.reload()">Try again</button></div>'
+    const r = U.res || { brands: [], short: [], items: [], capacity: { total: 0, rows: [] }, learned: { sub: {} } }, p = U.plan, s = set()
+    const nB = new Set(U.items.map((x) => x.brand_id)).size
+    let o = '<div class="row" style="align-items:center"><h1 style="margin:0">Accountability partner</h1><span style="flex:1"></span><button onclick="ACU.reload()">Refresh</button>' + (admin() ? '<button class="' + (U.setOpen ? 'p' : '') + '" onclick="ACU.setOpen=!ACU.setOpen;draw()">Settings</button>' : '') + '</div>'
+    o += '<p class="s" style="margin:4px 0 0">Makes sure every live brand hits its weekly targets: plans each day across brands, spaces the work out, ticks off what really went live and nags until the work is pushed.</p>'
+    if (U.msg) o += '<div class="acc-msg" role="status">' + h(U.msg) + ' <button class="sm" onclick="ACU.msg=\'\';draw()">OK</button></div>'
+    if (U.setOpen && admin()) o += settingsHtml(s)
+    // push banner
+    if (p && p.status === 'ready' && U.items.length) o += '<div class="acc-push"><div><b>Today\'s work is ready: ' + U.items.length + ' item' + (U.items.length === 1 ? '' : 's') + ' across ' + nB + ' brand' + (nB === 1 ? '' : 's') + '.</b> Check it below, share it with the team, then press the button.</div><button class="p" onclick="ACU.push()">I\'ve pushed today\'s work</button></div>'
+    // act now and today's progress
+    const prog = U.items.length ? A.progress(itemsLabelled(), piecesById(), Date.now(), s) : null
+    const act = A.actNow({ plan: p, items: itemsLabelled(), prog, res: r, now: Date.now(), set: s })
+    if (act.length) o += '<div class="cb acc-act"><b>Act now</b>' + act.map((x) => '<div class="acc-al acc-al-' + x.level + '">' + h(x.text) + '</div>').join('') + '</div>'
+    if (prog) o += progHtml(prog)
+    // status lights
+    const rows = r.brands
+    o += '<div class="cb"><div class="row" style="margin:0;align-items:center"><b>This week</b><span class="s">' + (rows[0] && rows[0].week ? 'week of ' + fmtD(rows[0].week.start) : '') + '</span></div>'
+    if (!rows.length) o += '<p class="s">No live brands right now. Paused brands and brands in the Trash are never planned.</p>'
+    o += '<div class="acc-lights">' + rows.map((b) => '<div class="acc-light acc-b-' + (b.none ? 'none' : b.status) + '">' + dot(b.none ? 'none' : b.status) + '<div style="flex:1;min-width:0"><div><b>' + h(b.brand.name) + '</b> <span class="s">' + h(b.code || '') + ' · ' + (b.skipped ? 'skipped today (Tell the planner)' : SLBL[b.none ? 'none' : b.status]) + '</span></div><div class="s">' + h(b.reason) + '</div></div><button class="sm" onclick="ACU.editT(\'' + b.brand.id + '\')">' + (b.none ? 'Set targets' : 'Targets') + '</button></div>').join('') + '</div>'
+    if (U.tg) o += targetHtml(U.tg)
+    o += gauges(rows) + weekTable(rows) + '</div>'
+    // loud alerts
+    const al = A.alerts(r, { plan: p }).filter((a) => a.key !== 'acc_push')
+    if (al.length) o += '<div class="cb"><b>Needs your attention</b>' + al.map((a) => '<div class="acc-al acc-al-' + a.level + '"><b>' + h(a.title) + '</b><div>' + h(a.detail) + '</div>' + (/^acc_short_/.test(a.key) ? '<button class="sm" onclick="ST.tab=\'find\';draw()">Open Reddit work</button>' : '') + '</div>').join('') + '</div>'
+    // tell the planner
+    o += rulesHtml()
+    // today's plan
+    o += planHtml(p, r)
+    o += learnHtml(r) + historyHtml()
+    return o
+  }
+  function progHtml(g) {
+    const seg = (n, c, l) => (n ? '<i style="flex:' + n + ';background:' + c + '" title="' + l + ': ' + n + '"></i>' : '')
+    return '<div class="cb"><div class="row" style="margin:0;align-items:center"><b>Today\'s progress</b><span class="s">' + g.pct + '% published · checked by the link checker every few minutes</span><span style="flex:1"></span><button class="sm" onclick="ACU.reload()">Check now</button></div>'
+      + '<div class="acc-bar">' + seg(g.live, '#1E8A5E', 'Live') + seg(g.published, '#1E6F78', 'Being confirmed') + seg(g.deleted, '#C23B4E', 'Deleted') + seg(g.open, '#BAC6C3', 'Still to publish') + seg(g.moved, '#E0A100', 'Moved to tomorrow') + '</div>'
+      + '<div class="s"><b>' + g.live + '</b> live · <b>' + g.published + '</b> being confirmed · <b>' + g.deleted + '</b> deleted · <b>' + g.open + '</b> still to publish' + (g.late.length ? ' (<span class="acc-red">' + g.late.length + ' late</span>)' : '') + (g.moved ? ' · ' + g.moved + ' moved to tomorrow' : '') + ' — of ' + g.total + '</div>'
+      + '<div class="acc-pb">' + Object.keys(g.byBrand).map((b) => { const x = g.byBrand[b]; return '<span><b>' + h(bName(b)) + '</b> ' + (x.live + x.published) + '/' + x.total + (x.deleted ? ' · ' + x.deleted + ' deleted' : '') + '</span>' }).join('') + '</div></div>'
+  }
+  const fmtD = (d) => new Date(Date.parse(d + 'T12:00:00Z')).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+  /* the picture of the week: per brand (and all brands) done / being confirmed / still to do / buffer, with a marker for where we should be today */
+  function bar(q, label, sub, big) {
+    const bt = Math.max(1, q.bt), w = (n) => Math.max(0, Math.min(100, (n / bt) * 100)), done = Math.min(q.live, bt), pend = Math.min(q.pending, bt - done), todo = Math.max(0, q.target - done - pend), buf = Math.max(0, bt - Math.max(q.target, done + pend))
+    const exp = q.expected, pct = q.target ? Math.round((q.live / q.target) * 100) : 0
+    return '<div class="acc-g' + (big ? ' acc-g-big' : '') + '"><div class="acc-g-h"><span>' + label + '</span><span class="s">' + (sub || '') + '</span><b>' + q.live + ' / ' + q.target + (pct ? ' · ' + pct + '%' : '') + '</b></div>'
+      + '<div class="acc-g-bar" role="img" aria-label="' + h(String(label).replace(/<[^>]+>/g, '')) + ': ' + q.live + ' done of ' + q.target + ', ' + q.pending + ' being confirmed, ' + q.leftTarget + ' left">'
+      + '<i class="g-done" style="width:' + w(done) + '%"></i><i class="g-pend" style="width:' + w(pend) + '%"></i><i class="g-todo" style="width:' + w(todo) + '%"></i><i class="g-buf" style="width:' + w(buf) + '%"></i>'
+      + (exp ? '<em class="g-exp" style="left:' + w(exp) + '%" title="Where we should be by today: ' + exp + '"></em>' : '') + '<em class="g-tgt" style="left:' + w(q.target) + '%" title="Target ' + q.target + '"></em></div>'
+      + '<div class="acc-g-f s">' + q.leftTarget + ' left' + (q.daysLeft ? ' · ' + q.daysLeft + ' working day' + (q.daysLeft === 1 ? '' : 's') + ' left · needs ' + Math.ceil(q.leftTarget / q.daysLeft) + '/day' : '') + (q.deleted ? ' · <span class="acc-red">' + q.deleted + ' deleted</span>' : '') + (q.behind ? ' · <span class="acc-red">behind by ' + q.behind + '</span>' : q.live >= q.target ? ' · <b style="color:#1E8A5E">target met</b>' : ' · on pace') + '</div></div>'
+  }
+  function sumQ(list) { const o = { target: 0, bt: 0, live: 0, pending: 0, deleted: 0, leftTarget: 0, expected: 0, behind: 0, daysLeft: 0 }; list.forEach((q) => { ['target', 'bt', 'live', 'pending', 'deleted', 'leftTarget', 'expected', 'behind'].forEach((k) => { o[k] += q[k] || 0 }); o.daysLeft = Math.max(o.daysLeft, q.daysLeft || 0) }); return o }
+  function gauges(rows) {
+    const live = rows.filter((b) => !b.none); if (!live.length) return ''
+    const all = sumQ([].concat(...live.map((b) => A.TYPES.map((k) => b.q[k]))))
+    let o = '<div class="acc-gs">' + bar(all, '<b>All brands</b>', 'this week, all work', true)
+    o += '<div class="acc-g-grid">' + live.map((b) => { const ks = A.TYPES.filter((k) => b.q[k].target)
+      return '<div class="acc-g-card">' + bar(sumQ(ks.map((k) => b.q[k])), dot(b.status) + '<b>' + h(b.brand.name) + '</b>', 'buffer +' + b.buffer + '%') + ks.map((k) => bar(b.q[k], TL[k], '')).join('') + '</div>' }).join('') + '</div>'
+    return o + '<div class="s acc-g-key"><i class="acc-sw" style="background:#1E8A5E"></i> done (live) <i class="acc-sw" style="background:#4FA3AC"></i> being confirmed <i class="acc-sw" style="background:#BAC6C3"></i> still to do <i class="acc-sw acc-sw-buf"></i> buffer (extra to cover removals) <i class="acc-sw" style="background:#0E2A2E;width:3px"></i> where we should be today</div></div>'
+  }
+  function weekTable(rows) {
+    const live = rows.filter((b) => !b.none); if (!live.length) return '<p class="s" style="margin-top:10px">Set weekly targets for a brand to start planning (press <b>Set targets</b>).</p>'
+    let t = '<details style="margin-top:12px"><summary class="s"><b>The numbers in a table</b></summary><div class="scrollx" style="margin-top:8px"><table class="et acc-t"><tr><th>Brand</th><th>Work</th><th class="n">Target</th><th class="n">With buffer</th><th class="n">Done (live)</th><th class="n">Confirming</th><th class="n">Deleted</th><th class="n">Left</th><th class="n">Today</th></tr>'
+    live.forEach((b) => { A.TYPES.filter((k) => b.q[k].target).forEach((k, i, arr) => { const q = b.q[k]
+      t += '<tr>' + (i === 0 ? '<td rowspan="' + arr.length + '">' + dot(b.status) + h(b.brand.name) + '<div class="s">buffer +' + b.buffer + '%</div></td>' : '') + '<td>' + TL[k] + (k === 'post_comment' ? ' <span class="s">(' + (((tmap()[b.brand.id] || {}).cpp_min) || 0) + '-' + (((tmap()[b.brand.id] || {}).cpp_max) || 0) + ' per post)</span>' : '') + '</td><td class="n">' + q.target + '</td><td class="n">' + q.bt + '</td><td class="n"><b>' + q.live + '</b></td><td class="n">' + q.pending + '</td><td class="n">' + (q.deleted ? '<span class="acc-red">' + q.deleted + '</span>' : 0) + '</td><td class="n">' + q.leftTarget + (q.left > q.leftTarget ? ' <span class="s">(' + q.left + ' with buffer)</span>' : '') + '</td><td class="n">' + q.today + (q.extra ? ' <span class="acc-red" title="Behind: added to today to catch up">+' + q.extra + ' catch-up</span>' : '') + '</td></tr>' }) })
+    return t + '</table></div></details>'
+  }
+  function targetHtml(bid) {
+    const b = ((U.data && U.data.brands) || []).find((x) => x.id === bid) || { name: '' }, t = tmap()[bid] || {}, s = set(), v = (k, d) => (t[k] == null ? d : t[k])
+    const num = (k, l, d, hint) => '<label><span class="s">' + l + '</span><input id="acct_' + k + '" type="number" min="0" value="' + v(k, d) + '" style="width:90px">' + (hint ? '<span class="s">' + hint + '</span>' : '') + '</label>'
+    const days = (t.days && t.days.length ? t.days : [1, 2, 3, 4, 5, 6]).map(Number)
+    const DN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+    return '<div class="cb acc-edit" id="acc_tg"><div class="row" style="margin:0"><b>Weekly targets: ' + h(b.name) + '</b><span style="flex:1"></span><button class="sm" onclick="ACU.tg=null;draw()">Close</button></div>'
+      + '<div class="row acc-f">' + num('posts', 'New posts a week', 0) + num('cpp_min', 'Comments per post: at least', 1) + num('cpp_max', 'at most', 2) + num('comments', 'Comments on existing threads a week', 0) + num('replies', 'Replies to comments a week (optional)', 0) + '</div>'
+      + '<div class="row acc-f"><label><span class="s">Week starts on</span><select id="acct_week_start">' + DN.map((d, i) => '<option value="' + i + '"' + (+v('week_start', 1) === i ? ' selected' : '') + '>' + d + '</option>').join('') + '</select></label>'
+      + '<div class="acc-day"><span class="s">Working days</span><div>' + [1, 2, 3, 4, 5, 6, 0].map((i) => '<label><input type="checkbox" value="' + i + '"' + (days.includes(i) ? ' checked' : '') + '>' + DN[i] + '</label>').join('') + '</div></div>'
+      + '<label><span class="s">Buffer % (empty = default ' + s.buffer + '%)</span><input id="acct_buffer" type="number" min="0" value="' + (t.buffer == null ? '' : t.buffer) + '" style="width:90px"></label>'
+      + '<label><span class="s">Starts on (optional)</span><input id="acct_start_on" type="date" value="' + (t.start_on || '') + '"></label><label><span class="s">Ends on (optional)</span><input id="acct_end_on" type="date" value="' + (t.end_on || '') + '"></label>'
+      + '<label><span class="s">Short code in the plan</span><input id="acct_code" maxlength="8" value="' + h(t.code || A.brandCode(b.name)) + '" style="width:90px"></label>'
+      + '<label class="acc-on"><input id="acct_on" type="checkbox"' + (t.on === false ? '' : ' checked') + '> Plan this brand</label></div>'
+      + '<p class="s">The plan aims at the target plus the buffer, to cover sudden removals. If this brand\'s removals are high, the buffer goes up by itself. Times are Nairobi time.</p><button class="p" onclick="ACU.saveT(\'' + bid + '\')">Save targets</button></div>'
+  }
+  function settingsHtml(s) {
+    const f = (k, l, type) => '<label><span class="s">' + l + '</span><input id="accs_' + k + '" type="' + (type || 'number') + '" value="' + h(s[k]) + '" style="width:' + (type === 'text' ? 120 : 90) + 'px"></label>'
+    return '<div class="cb"><b>Planner settings</b><div class="row acc-f">' + f('gap_min', 'Gap between publications, min (never under 10)') + f('gap_max', 'max') + f('warm_min', 'Warm-up before comments under a post, min') + f('warm_max', 'max') + f('buffer', 'Default buffer %') + f('part', 'Items per part') + f('start', 'Day starts at', 'time') + f('cap_per_person', 'Items a person can publish a day (until learned)') + f('team_cap', 'Team limit a day (0 = learn it)') + f('owner', 'Owner name in alerts', 'text') + '</div><p class="s">The daily plan is made at 07:00 Nairobi; the evening summary comes at 19:00.</p><button class="p" onclick="ACU.saveSet()">Save settings</button></div>'
+  }
+  function rulesHtml() {
+    const rules = A.activeRules((U.data.settings || {}).rules, today())
+    return '<div class="cb"><b>Tell the planner</b><p class="s" style="margin:4px 0 8px">Type a request in plain words. Examples: <i>skip Dripify today</i> · <i>Linguaschools first</i> · <i>max 15 items a day</i> · <i>start at 10:00</i> · <i>gap 18-22 minutes</i> · <i>avoid r/marketing for Dripify</i> · <i>skip AMPM until friday</i>. Anything else is kept as a note at the top of the plan for the team.</p>'
+      + '<div class="row" style="margin:0"><input id="acc_rule" placeholder="e.g. skip Dripify today" style="flex:1;min-width:200px" onkeydown="if(event.key===\'Enter\')ACU.rule()"><button class="p" onclick="ACU.rule()">Add</button></div>'
+      + (rules.length ? '<div class="acc-rules">' + rules.map((r) => '<span class="chip ' + (r.kind === 'note' ? 'mut' : 'checking') + '">' + h(A.ruleText(r)) + ' <button class="acc-x" title="Remove this" aria-label="Remove ' + h(A.ruleText(r)) + '" onclick="ACU.dropRule(\'' + r.id + '\')">&times;</button></span>').join('') + '</div>' : '') + '</div>'
+  }
+  function planHtml(p, r) {
+    const byId = piecesById(), s = set()
+    let o = '<div class="cb" id="acc_plan"><div class="row" style="margin:0;align-items:center"><b>Today\'s plan</b><span class="s">' + (p ? (p.status === 'pushed' ? 'pushed ' + new Date(p.pushed_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : p.status === 'closed' ? 'closed for today' : 'not pushed yet') + ' · made by ' + h(p.built_by || '') + '</span>' : '') + '<span style="flex:1"></span>'
+    if (!p || p.status !== 'pushed') o += '<button class="' + (p ? '' : 'p') + '" onclick="ACU.make()">' + (p ? 'Make today\'s plan again' : 'Make today\'s plan') + '</button>'
+    o += '<button onclick="ACU.preview()" title="See the plan for the next working day (nothing is saved or pushed)">Preview next day</button>'
+    if (U.items.length) o += '<button onclick="ACU.copy()">Copy all</button>' + '<button onclick="ACU.dl(\'txt\')">Text</button><button onclick="ACU.dl(\'doc\')">Word</button><button onclick="ACU.dl(\'pdf\')">PDF</button>'
+    o += '</div>'
+    if (U.pv) o += '<div class="acc-pv"><div class="row" style="margin:0"><b>Preview of ' + h(fmtD(U.pv.day)) + ': ' + U.pv.n + ' items</b><span class="s">nothing saved or pushed</span><span style="flex:1"></span><button class="sm" onclick="ACU.cpPv()">Copy</button><button class="sm" onclick="ACU.pv=null;draw()">Close</button></div><pre>' + h(U.pv.text) + '</pre></div>'
+    if (!p) return o + '<p class="s">No plan yet for today. It is made by itself at 07:00 Nairobi once a brand has targets, or press <b>Make today\'s plan</b>.</p></div>'
+    const sm = p.summary || {}
+    const extra = (sm.brands || []).filter((b) => b.q).map((b) => { const e = A.TYPES.reduce((a, k) => a + ((b.q[k] && b.q[k].extra) || 0), 0); return e ? b.name + ' +' + e : '' }).filter(Boolean)
+    o += '<p class="s">' + U.items.length + ' items, ' + s.gap_min + '-' + s.gap_max + ' minutes apart, in parts of ' + s.part + '. ' + (extra.length ? '<b>Catch-up added (behind this week):</b> ' + h(extra.join(', ')) + '. ' : '') + (sm.trimmed ? '<b>' + sm.trimmed + ' items left for later</b>: the team publishes about ' + (sm.capacity || {}).total + ' a day. ' : '') + 'Drag an item to move it, or use the arrows.</p>'
+    if ((sm.notes || []).length) o += '<div class="acc-notes"><b>Notes for the team:</b> ' + sm.notes.map(h).join(' · ') + '</div>'
+    const ev = p.evening; if (ev) o += '<div class="acc-msg"><b>Evening summary:</b> ' + h(ev.text) + '</div>'
+    let part = 0
+    U.items.forEach((it) => {
+      if (it.part !== part) { part = it.part; const xs = U.items.filter((x) => x.part === part); o += '<div class="acc-part">PART ' + part + ' — items ' + xs[0].pos + '-' + xs[xs.length - 1].pos + '. ' + s.gap_min + '-' + s.gap_max + ' min gap between each publication.</div>' }
+      const stt = A.itemState(it, byId), ch = ST_CH[stt] || [stt, 'mut'], L = Object.assign({}, it, { code: it.code || A.brandCode(bName(it.brand_id)) }), open = U.open[it.id]
+      o += '<div class="acc-it acc-ty-' + it.type + '" draggable="true" data-id="' + it.id + '" ondragstart="ACU.dragS(event)" ondragover="event.preventDefault()" ondrop="ACU.dragD(event)">'
+        + '<div class="row" style="margin:0;align-items:flex-start;gap:8px"><span class="acc-grip" aria-hidden="true" title="Drag to move">&#8942;&#8942;</span><div style="flex:1;min-width:0"><div><b>' + it.pos + '. ' + h(A.head(L)) + '</b></div><div class="s">~' + A.hhmm(it.at, s.tz_min) + ' · ' + h(bName(it.brand_id)) + (it.src === 'draft' && !it.task_id ? ' · approved draft (becomes a task when pushed)' : '') + '</div></div><span class="chip ' + ch[1] + '">' + ch[0] + '</span></div>'
+        + '<div class="acc-body' + (open ? ' on' : '') + '" onclick="ACU.open[\'' + it.id + '\']=!ACU.open[\'' + it.id + '\'];draw(true)">' + h(A.itemText(L, s.tz_min).split('\n').slice(1).join('\n')) + '</div>'
+        + '<div class="row acc-btns"><button class="sm" title="Move up" aria-label="Move item ' + it.pos + ' up" onclick="ACU.mv(\'' + it.id + '\',-1)">&uarr;</button><button class="sm" title="Move down" aria-label="Move item ' + it.pos + ' down" onclick="ACU.mv(\'' + it.id + '\',1)">&darr;</button><button class="sm" onclick="ACU.swap(\'' + it.id + '\')">Swap</button><button class="sm" onclick="ACU.rm(\'' + it.id + '\')">Remove</button><button class="sm" onclick="ACU.cp1(\'' + it.id + '\')">Copy</button></div></div>'
+    })
+    return o + '</div>'
+  }
+  function learnHtml(r) {
+    const subs = Object.values(r.learned.sub || {}).filter((x) => x.n >= 3 && x.rate >= 0.3).sort((a, b) => b.rate - a.rate).slice(0, 8)
+    const cap = r.capacity || { rows: [] }
+    return '<details class="cb"><summary><b>What the planner learned</b> <span class="s">removals, team output</span></summary>'
+      + '<p class="s">Subreddits with many removals (last 60 days). The plan puts them last, and a brand\'s buffer goes up when its removals are high.</p>'
+      + (subs.length ? '<table class="et"><tr><th>Brand</th><th>Subreddit</th><th class="n">Published</th><th class="n">Removed</th><th class="n">Rate</th><th class="n">Lives about</th></tr>' + subs.map((x) => '<tr><td>' + h(bName(x.brand_id)) + '</td><td>r/' + h(x.sub) + (x.avoid ? ' <span class="chip bad">avoid</span>' : '') + '</td><td class="n">' + x.n + '</td><td class="n">' + x.removed + '</td><td class="n">' + Math.round(x.rate * 100) + '%</td><td class="n">' + (x.survH == null ? '-' : x.survH < 48 ? x.survH + ' h' : Math.round(x.survH / 24) + ' days') + '</td></tr>').join('') + '</table>' : '<p class="s">No subreddit with many removals. Good.</p>')
+      + '<p class="s" style="margin-top:10px">Team: about <b>' + cap.total + '</b> items a day' + (cap.manual ? ' (your limit in Settings)' : '') + '. The plan never asks for more; it warns you instead.</p>'
+      + (cap.rows && cap.rows.length ? '<table class="et"><tr><th>Person</th><th class="n">Days worked (14)</th><th class="n">Items a day</th></tr>' + cap.rows.map((x) => '<tr><td>' + h(x.name) + '</td><td class="n">' + x.days + '</td><td class="n">' + (x.avg == null ? 'not learned yet' : x.avg) + '</td></tr>').join('') + '</table>' : '') + '</details>'
+  }
+  function historyHtml() {
+    const D = U.data, tm = A.taskMap(D.tasks, D.pieces), T = tmap(), now = Date.now(), d0 = today(), sset = set()
+    const brands = ((U.res && U.res.brands) || []).filter((b) => !b.none)
+    if (!brands.length) return '<div class="cb"><b>Week by week and the past 7 days</b><p class="s">Set targets for a brand to see its weeks here.</p></div>'
+    const W = brands.map((b) => ({ b, weeks: A.weeksBack(D.pieces, tm, b.brand.id, T[b.brand.id], d0, 8, sset), p7: A.past7(D.pieces, tm, b.brand.id, now) }))
+    // the chart: all brands together, oldest week first
+    const tot = W[0].weeks.map((w, i) => ({ start: w.start, t: W.reduce((a, x) => a + x.weeks[i].target, 0), d: W.reduce((a, x) => a + x.weeks[i].live, 0) })).reverse()
+    const mx = Math.max(1, ...tot.map((x) => Math.max(x.t, x.d))), bw = 46, ch = 120
+    let o = '<div class="cb"><b>Week by week</b> <span class="s">weeks run Monday to Sunday · done = live work published that week</span>'
+    o += '<svg class="acc-chart" viewBox="0 0 ' + (tot.length * bw + 10) + ' ' + (ch + 34) + '" role="img" aria-label="Target and done per week, all brands">' + tot.map((x, i) => { const X = 8 + i * bw, th = (x.t / mx) * ch, dh = (x.d / mx) * ch
+      return '<rect x="' + X + '" y="' + (ch - th + 4) + '" width="16" height="' + th + '" class="acc-c-t"><title>Week of ' + fmtD(x.start) + ': target ' + x.t + '</title></rect><rect x="' + (X + 18) + '" y="' + (ch - dh + 4) + '" width="16" height="' + dh + '" class="acc-c-d"><title>Week of ' + fmtD(x.start) + ': done ' + x.d + '</title></rect><text x="' + (X + 17) + '" y="' + (ch + 20) + '" text-anchor="middle" class="acc-c-l">' + fmtD(x.start) + '</text>' }).join('') + '</svg>'
+    o += '<div class="s"><i class="acc-sw acc-c-t"></i> target (today\'s targets) &nbsp; <i class="acc-sw acc-c-d"></i> done (live)</div>'
+    o += '<div class="scrollx"><table class="et acc-t" style="margin-top:8px"><tr><th>Brand</th>' + W[0].weeks.map((w) => '<th class="n">' + fmtD(w.start) + '–' + fmtD(w.end) + (w.current ? '<div class="s">this week</div>' : '') + '</th>').join('') + '</tr>'
+      + W.map((x) => '<tr><td>' + dot(x.b.status) + h(x.b.brand.name) + '<div class="s">target ' + x.weeks[0].target + '/week</div></td>' + x.weeks.map((w) => '<td class="n"><b>' + w.live + '</b>' + (w.deleted ? ' <span class="acc-red" title="deleted">-' + w.deleted + '</span>' : '') + (w.pending ? ' <span class="s" title="being confirmed">+' + w.pending + '?</span>' : '') + '<div>' + (w.current ? '<span class="chip ' + (w.met ? 'ok' : 'mut') + '">' + (w.met ? 'met' : 'in progress') + '</span>' : w.met === true ? '<span class="chip ok">met</span>' : w.live || w.deleted ? '<span class="chip bad">missed</span>' : '<span class="s">-</span>') + '</div></td>').join('') + '</tr>').join('') + '</table></div>'
+    o += '<p class="s">Older weeks are measured against today\'s targets. The exact targets of each week are saved every evening (19:00).</p></div>'
+    // the past 7 days, rolling
+    o += '<div class="cb"><b>Past 7 days</b> <span class="s">' + fmtD(A.addDays(d0, -6)) + ' to today, any week</span><div class="scrollx"><table class="et acc-t" style="margin-top:8px"><tr><th>Brand</th>' + A.TYPES.map((k) => '<th class="n">' + TL[k] + '</th>').join('') + '<th class="n">Live</th><th class="n">Being confirmed</th><th class="n">Deleted</th><th class="n">Still live</th></tr>'
+      + W.map((x) => { const c = x.p7, all = c.total.live + c.total.deleted; return '<tr><td>' + h(x.b.brand.name) + '</td>' + A.TYPES.map((k) => '<td class="n">' + c[k].live + (c[k].deleted ? ' <span class="acc-red">-' + c[k].deleted + '</span>' : '') + '</td>').join('') + '<td class="n"><b>' + c.total.live + '</b></td><td class="n">' + c.total.pending + '</td><td class="n">' + c.total.deleted + '</td><td class="n">' + (all ? Math.round((c.total.live / all) * 100) + '%' : '-') + '</td></tr>' }).join('') + '</table></div></div>'
+    return o
+  }
+  /* when the section opens and there is no plan yet on a working day, make it (like the 07:00 timer does) */
+  let autoTried = ''
+  async function autoPlan() {
+    if (U.plan || !U.res || autoTried === today()) return; autoTried = today()
+    const hr = +A.hhmm(Date.now(), set().tz_min).slice(0, 2); if (hr < 7 || hr >= 19) return
+    if (U.res.items.length) await makePlan(true)
+  }
+
+  /* ---------- the brand page box ---------- */
+  function brandBox(bid) {
+    if (!staff()) return ''
+    if (!U.data) { if (!U.err) loadAll().then(() => { if (ST.bid === bid) redraw() }); return '<div class="cb acc-box"><b>Accountability</b> <span class="s">loading…</span></div>' }
+    const w = (U.res && U.res.brands || []).find((b) => b.brand.id === bid)
+    if (!w) return ''
+    let o = '<div class="cb acc-box"><div class="row" style="margin:0;align-items:center">' + dot(w.none ? 'none' : w.status) + '<b>Accountability</b><span class="s">' + h(w.reason) + '</span><span style="flex:1"></span><button class="sm" onclick="ACU.editT(\'' + bid + '\',1)">' + (w.none ? 'Set weekly targets' : 'Edit targets') + '</button><button class="sm" onclick="ST.tab=\'acc\';ST.bid=null;draw()">Open Accountability partner</button></div>'
+    if (!w.none) o += '<div class="acc-gs">' + A.TYPES.filter((k) => w.q[k].target).map((k) => bar(w.q[k], TL[k], '')).join('') + '</div>'
+    if (false) o += '<div class="acc-mini">' + A.TYPES.filter((k) => w.q[k].target).map((k) => { const q = w.q[k]; return '<div><b>' + TL[k] + '</b><span>target ' + q.target + ' · with buffer ' + q.bt + ' · <b>done ' + q.live + '</b> · deleted ' + q.deleted + ' · left ' + q.leftTarget + '</span></div>' }).join('') + '</div>'
+    try { const D = U.data, c = A.past7(D.pieces, A.taskMap(D.tasks, D.pieces), bid, Date.now()); o += '<div class="s" style="margin-top:6px"><b>Past 7 days:</b> ' + c.total.live + ' live · ' + c.total.pending + ' being confirmed · ' + c.total.deleted + ' deleted</div>' } catch (e) {}
+    if (U.tg === bid) o += targetHtml(bid)
+    return o + '</div>'
+  }
+
+  /* ---------- the big reminder ---------- */
+  function popup() {
+    let el = document.getElementById('acc_pop')
+    const show = staff() && U.plan && A.needsPopup(U.plan, Date.now()) && !(ST.tab === 'acc' && document.getElementById('acc_plan'))
+    if (!show) { if (el) el.remove(); return }
+    const nB = new Set(U.items.map((x) => x.brand_id)).size
+    const html = '<div class="acc-pop-in" role="alertdialog" aria-modal="true" aria-labelledby="acc_pop_t"><div class="acc-pop-ic" aria-hidden="true">!</div><h2 id="acc_pop_t">Today\'s work is ready: ' + U.plan.n_items + ' item' + (U.plan.n_items === 1 ? '' : 's') + ' across ' + nB + ' brand' + (nB === 1 ? '' : 's') + '.</h2><p>Push it to the team. This comes back on every page and every hour until you do.</p><div class="row" style="justify-content:center"><button class="p" onclick="ST.tab=\'acc\';ST.bid=null;document.getElementById(\'acc_pop\').remove();draw()">Open the plan</button><button onclick="ACU.push()">I\'ve pushed today\'s work</button><button onclick="ACU.snooze()">Snooze 1 hour</button></div></div>'
+    if (!el) { el = document.createElement('div'); el.id = 'acc_pop'; el.className = 'acc-pop'; document.body.appendChild(el) }
+    if (el.innerHTML !== html) el.innerHTML = html
+  }
+  async function tick() {
+    if (!staff()) return
+    try { if (Date.now() - U.lastPlanCheck > 5 * MIN) { if (!U.data) await loadAll(); else { await loadPlan(); compute() } } } catch (e) {}
+    popup()
+  }
+  setInterval(tick, MIN)
+
+  /* ---------- hooking into the app ---------- */
+  if (typeof window.navTabs === 'function') {
+    const n0 = window.navTabs
+    window.navTabs = function () { const t = n0.apply(this, arguments); if (staff()) { const i = t.findIndex((x) => x[0] === 'brands'); const lbl = 'Accountability partner' + (U.plan && U.plan.status === 'ready' && U.plan.n_items ? ' (!)' : ''); t.splice(i + 1, 0, ['acc', lbl]) } return t }
+  }
+  if (typeof window.tabOk === 'function') { const t0 = window.tabOk; window.tabOk = function () { if (ST.tab === 'acc') return staff(); return t0.apply(this, arguments) } }
+  if (typeof window.brandPage === 'function') {
+    const b0 = window.brandPage
+    window.brandPage = function () { const html = b0.apply(this, arguments); const b = ST.brands.find((x) => x.id === ST.bid); if (!b || b.status !== 'live' || b.archived_at) return html; const k = html.indexOf('<div class="cb strip">'); return k < 0 ? html + brandBox(b.id) : html.slice(0, k) + brandBox(b.id) + html.slice(k) }
+  }
+  if (typeof window.draw === 'function') { const d0 = window.draw; window.draw = function () { const r = d0.apply(this, arguments); setTimeout(popup, 0); return r } }
+  setTimeout(tick, 2500)
+
+  /* ---------- the Viko assistant ---------- */
+  if (window.VIKO && VIKO.tool) {
+    const left = async () => { await loadAll(true); const rs = (U.res.brands || []).filter((b) => !b.none); if (!rs.length) return { done: 'No brand has weekly targets yet. Open Accountability partner and press Set targets.' }
+      return { done: 'This week:\n' + rs.map((b) => '- ' + (b.status === 'green' ? '🟢' : b.status === 'yellow' ? '🟡' : '🔴') + ' **' + b.brand.name + '**: ' + A.TYPES.filter((k) => b.q[k].target).map((k) => b.q[k].leftTarget + ' ' + A.TNAME[k] + ' left (' + b.q[k].live + '/' + b.q[k].target + ' done)').join(', ')).join('\n') } }
+    VIKO.tool('acc_left', "What is left this week for each brand's weekly targets (Accountability partner).", {}, [], { run: left })
+    VIKO.tool('acc_make_plan', "Make today's work plan across all live brands (Accountability partner). Replaces a plan that is not pushed yet.", {}, [], { run: async () => { await makePlan(true); return { done: U.msg + ' Open Accountability partner to check it.' } } })
+    VIKO.tool('acc_push', "Mark today's planned work as pushed to the team (approved drafts in the plan become brand tasks).", {}, [], { write: true, about: () => "push today's work to the team (" + ((U.plan && U.plan.n_items) || 0) + ' items)', run: async () => { await loadAll(true); if (!U.plan) return { error: "There is no plan for today yet. Say \"make today's plan\" first." }; if (U.plan.status === 'pushed') return { done: 'Already pushed today.' }; const r = await sb.rpc('acc_push', { p_plan: U.plan.id }); if (r.error) return { error: r.error.message }; await loadAll(true); popup(); return { done: "Pushed today's work: " + U.items.length + ' items.' } } })
+    VIKO.tool('acc_tell', 'Give the Accountability planner an instruction in plain words, e.g. "skip Dripify today", "Linguaschools first", "max 15 items a day", "start at 10:00", "avoid r/marketing".', { request: { type: 'string', description: 'The instruction' } }, ['request'], { write: true, admin: true, about: (a) => 'tell the planner: "' + String(a.request || '').slice(0, 120) + '"', run: async (a) => { const r = await addRule(a.request); return r ? { done: U.msg } : { error: 'Could not save it.' } } })
+    ;(VIKO.plans = VIKO.plans || []).push((q) => {
+      const t = q.toLowerCase()
+      if (/^\s*(tell the planner|planner)\s*[:,-]?\s*/.test(t)) return { tool: 'acc_tell', args: { request: q.replace(/^\s*(tell the planner|planner)\s*[:,-]?\s*/i, '') } }
+      if (/\bpush (today'?s|the|todays) (work|plan)\b/.test(t)) return { tool: 'acc_push', args: {} }
+      if (/\b(make|build|create|regenerate|redo)\b.*\b(today'?s|todays|the daily|daily) plan\b|\bplan (for )?today\b/.test(t)) return { tool: 'acc_make_plan', args: {} }
+      if (/\b(left|remaining|behind|on track)\b.*\b(this week|week)\b|\bweekly targets?\b/.test(t)) return { tool: 'acc_left', args: {} }
+      return null
+    })
+  }
+
+  /* ---------- styles ---------- */
+  const css = document.createElement('style')
+  css.textContent = [
+    '.acc-dot{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:8px;flex:none;vertical-align:-1px}.acc-green{background:#1E8A5E}.acc-yellow{background:#E0A100}.acc-red{background:#C23B4E}.acc-none{background:#BAC6C3}',
+    'span.acc-red{background:none;color:#C23B4E;font-weight:700}',
+    '.acc-lights{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px;margin-top:12px}',
+    '.acc-light{display:flex;align-items:flex-start;gap:6px;border:1px solid var(--ln);border-radius:12px;padding:10px 12px;border-left-width:5px}.acc-b-green{border-left-color:#1E8A5E}.acc-b-yellow{border-left-color:#E0A100}.acc-b-red{border-left-color:#C23B4E}.acc-b-none{border-left-color:#BAC6C3}',
+    '.acc-push{display:flex;gap:14px;align-items:center;flex-wrap:wrap;justify-content:space-between;background:#FFF1E8;border:2px solid #FF5A1F;color:#5a2a10;border-radius:14px;padding:14px 18px;margin:14px 0;font-size:15px}',
+    '.acc-msg{background:var(--blbg,#DDEDEE);border-radius:12px;padding:10px 14px;margin:12px 0}.acc-notes{background:#FBF0D6;color:#5C4010;border-radius:10px;padding:8px 12px;margin:8px 0}',
+    '.acc-al{border-radius:12px;padding:10px 14px;margin:8px 0;border:1px solid var(--ln)}.acc-al-problem{background:#FBE3E6;border-color:#E9A9B3;color:#6b1622}.acc-al-warning{background:#FBF0D6;border-color:#EBCB85;color:#5C4010}.acc-al-info{background:#DDEDEE}',
+    '.acc-al .sm{margin-top:6px}',
+    '.acc-f{gap:12px;align-items:flex-end;flex-wrap:wrap}.acc-f label{display:flex;flex-direction:column;gap:4px}.acc-day div{display:flex;gap:6px;flex-wrap:wrap}.acc-day label{flex-direction:row;align-items:center;gap:3px}.acc-on{flex-direction:row!important;align-items:center}',
+    '.acc-rules{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}.acc-x{border:0;background:none;padding:0 0 0 4px;font-size:15px;cursor:pointer;color:inherit;min-height:0}',
+    '.acc-part{font-weight:800;color:#C2410C;margin:18px 0 6px;font-size:14px}',
+    '.acc-it{border:1px solid var(--ln);border-radius:12px;padding:10px 12px;margin:6px 0;background:var(--surface,#fff);border-left:4px solid #93A3A0}.acc-ty-post{border-left-color:#FF5A1F}.acc-ty-post_comment{border-left-color:#1E6F78;margin-left:18px}.acc-ty-comment{border-left-color:#1E8A5E}.acc-ty-reply{border-left-color:#7a5cc2}',
+    '.acc-it.drag{opacity:.4}.acc-grip{cursor:grab;color:#93A3A0;letter-spacing:-3px;padding-top:2px;user-select:none}',
+    '.acc-body{white-space:pre-wrap;font-size:13.5px;margin:6px 0 0;max-height:4.4em;overflow:hidden;cursor:pointer;position:relative}.acc-body.on{max-height:none}',
+    '.acc-btns{margin:6px 0 0;gap:6px}.acc-btns .sm{padding:4px 10px}',
+    '.acc-box{border-left:5px solid #FF5A1F}.acc-mini{display:grid;gap:4px;margin-top:8px;font-size:13.5px}.acc-mini div{display:flex;gap:8px;flex-wrap:wrap}',
+    '.acc-chart{width:100%;max-width:560px;height:auto;margin-top:8px}.acc-c-t{fill:#BAC6C3}.acc-c-d{fill:#1E8A5E}.acc-c-l{font-size:9px;fill:currentColor}.acc-sw{display:inline-block;width:10px;height:10px;border-radius:2px;vertical-align:0}i.acc-c-t{background:#BAC6C3}i.acc-c-d{background:#1E8A5E}',
+    '.acc-gs{margin-top:12px}.acc-g{margin:8px 0}.acc-g-h{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}.acc-g-h b:last-child{margin-left:auto}.acc-g-big .acc-g-bar{height:20px}',
+    '.acc-g-bar{position:relative;display:flex;height:12px;border-radius:99px;background:#EDF1F0;overflow:visible;margin:4px 0 2px}.acc-g-bar i{display:block;height:100%}.acc-g-bar i:first-child{border-radius:99px 0 0 99px}',
+    '.g-done{background:#1E8A5E}.g-pend{background:#4FA3AC}.g-todo{background:#BAC6C3}.g-buf,.acc-sw-buf{background:repeating-linear-gradient(45deg,#D5DDDB 0 4px,#EDF1F0 4px 8px)}',
+    '.g-exp{position:absolute;top:-4px;bottom:-4px;width:3px;background:#0E2A2E;border-radius:2px;margin-left:-1px}.g-tgt{position:absolute;top:-2px;bottom:-2px;width:2px;background:#FF5A1F;margin-left:-1px}',
+    '.acc-g-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px;margin-top:12px}.acc-g-card{border:1px solid var(--ln);border-radius:12px;padding:8px 12px}.acc-g-card .acc-g:not(:first-child){padding-left:10px;font-size:13px}',
+    '.acc-g-key{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:8px}',
+    'html[data-theme=dark] .acc-g-bar{background:#272c2c}html[data-theme=dark] .g-exp{background:#e8f0ef}html[data-theme=dark] .acc-g-card{border-color:#3d4543}',
+    '@media (max-width:640px){.acc-g-grid{grid-template-columns:1fr}}',
+    '.acc-pv{border:1px dashed #93A3A0;border-radius:12px;padding:10px 12px;margin:10px 0}.acc-pv pre{white-space:pre-wrap;font:13px/1.45 inherit;font-family:inherit;max-height:420px;overflow:auto;margin:8px 0 0}',
+    '.acc-t td{vertical-align:top}.acc-bar{display:flex;height:14px;border-radius:99px;overflow:hidden;background:#E3E9E7;margin:10px 0 6px}.acc-pb{display:flex;gap:14px;flex-wrap:wrap;margin-top:6px;font-size:13px}',
+    '.acc-act{border:2px solid #C23B4E}html[data-theme=dark] .acc-bar{background:#272c2c}',
+    '.acc-pop{position:fixed;inset:0;background:rgba(8,20,22,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px}',
+    '.acc-pop-in{background:#fff;color:#0E2A2E;max-width:520px;width:100%;border-radius:18px;padding:26px 24px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.35);border-top:6px solid #FF5A1F}.acc-pop-in h2{margin:8px 0;font-size:21px}.acc-pop-in p{margin:0 0 16px}.acc-pop-in .row{gap:8px;flex-wrap:wrap}',
+    '.acc-pop-ic{width:44px;height:44px;border-radius:50%;background:#FF5A1F;color:#fff;font-weight:900;font-size:26px;line-height:44px;margin:0 auto}',
+    'html[data-theme=dark] .acc-push{background:#3a2214;color:#ffd9c2}html[data-theme=dark] .acc-it{background:#141f22}html[data-theme=dark] .acc-pop-in{background:#141f22;color:#e8f0ef}',
+    'html[data-theme=dark] .acc-al-problem{background:#3b1820;color:#f6c9d0;border-color:#6d2a36}html[data-theme=dark] .acc-al-warning,html[data-theme=dark] .acc-notes{background:#3a2f16;color:#f2dab3;border-color:#715e35}html[data-theme=dark] .acc-msg,html[data-theme=dark] .acc-al-info{background:#16383D;color:#d5ecee}',
+    'html[data-theme=dark] .acc-part{color:#ff9a6a}html[data-theme=dark] .acc-light{border-color:#3d4543}',
+    '@media (max-width:640px){.acc-lights{grid-template-columns:1fr}.acc-ty-post_comment{margin-left:8px}.acc-push{font-size:14px}}',
+  ].join('')
+  document.head.appendChild(css)
+
+  /* ---------- buttons ---------- */
+  let dragId = null
+  Object.assign(U, {
+    view, brandBox, reload: async () => { U.data = null; U.err = ''; await loadAll(true); redraw() }, make: () => makePlan(false), push: pushToday, snooze, mv: move, rm: removeItem, swap: swapItem, dl,
+    copy: () => copy(text(), 'Today\'s plan copied'), cp1: (id) => { const it = itemsLabelled().find((x) => x.id === id); if (it) copy(A.itemText(it, set().tz_min), 'Item ' + it.pos + ' copied') },
+    editT: (bid, onBrand) => { U.tg = U.tg === bid ? null : bid; redraw(); setTimeout(() => { const e = document.getElementById('acc_tg'); if (e) e.scrollIntoView({ block: 'center', behavior: 'smooth' }) }, 60) },
+    preview: async () => { U.msg = 'Making the preview…'; redraw(); try { await sb.functions.invoke('acc-plan', { body: { mode: 'preview' } }) } catch (e) {} const r = await sb.from('acc_settings').select('v').eq('k', 'preview').maybeSingle(); U.pv = r.data && r.data.v; U.msg = U.pv ? '' : 'Could not make the preview. Try again.'; redraw() },
+    cpPv: () => U.pv && copy(U.pv.text, 'Preview copied'),
+    saveT: saveTarget, saveSet: saveSettings, rule: () => addRule(), dropRule, load: loadAll, popup, makePlan,
+    dragS: (e) => { dragId = e.currentTarget.dataset.id; e.currentTarget.classList.add('drag'); try { e.dataTransfer.setData('text/plain', dragId) } catch (x) {} },
+    dragD: (e) => { e.preventDefault(); const to = e.currentTarget.dataset.id; if (dragId && to) dropTo(dragId, to); dragId = null },
+  })
+})()
