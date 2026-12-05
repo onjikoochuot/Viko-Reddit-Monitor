@@ -216,7 +216,7 @@
     o += rulesHtml()
     // today's plan
     o += planHtml(p, r)
-    o += learnHtml(r) + historyHtml()
+    o += reportsHtml() + learnHtml(r) + historyHtml()
     return o
   }
   function progHtml(g) {
@@ -332,6 +332,59 @@
       + W.map((x) => { const c = x.p7, all = c.total.live + c.total.deleted; return '<tr><td>' + h(x.b.brand.name) + '</td>' + A.TYPES.map((k) => '<td class="n">' + c[k].live + (c[k].deleted ? ' <span class="acc-red">-' + c[k].deleted + '</span>' : '') + '</td>').join('') + '<td class="n"><b>' + c.total.live + '</b></td><td class="n">' + c.total.pending + '</td><td class="n">' + c.total.deleted + '</td><td class="n">' + (all ? Math.round((c.total.live / all) * 100) + '%' : '-') + '</td></tr>' }).join('') + '</table></div></div>'
     return o
   }
+  /* ---------- weekly reports (Monday to Sunday): target vs live, every link; PDF, Word, Excel, Text ---------- */
+  function repData() {
+    const D = U.data, wk = U.rw || A.weekOf(today(), 1).start
+    const tasks = (ST.allT && ST.allT.length ? ST.allT : D.tasks), pieces = (ST.allP && ST.allP.length ? ST.allP : D.pieces)
+    return A.weekReport({ weekStart: wk, brands: D.brands, targets: tmap(), tasks, pieces, set: set(), withDeleted: !!U.rdel, brandId: U.rb || '' })
+  }
+  function reportsHtml() {
+    const cur = A.weekOf(today(), 1).start, weeks = []; for (let i = 0; i < 12; i++) weeks.push(A.addDays(cur, -7 * i))
+    const wk = U.rw || cur, r = repData()
+    let o = '<div class="cb" id="acc_rep"><b>Weekly reports</b> <span class="s">target vs live for a week (Monday to Sunday), with every live link</span>'
+    o += '<div class="row acc-f" style="margin:10px 0 0"><label><span class="s">Week</span><select onchange="ACU.rw=this.value;draw()">' + weeks.map((w) => '<option value="' + w + '"' + (w === wk ? ' selected' : '') + '>' + fmtD(w) + ' – ' + fmtD(A.addDays(w, 6)) + (w === cur ? ' (this week)' : '') + '</option>').join('') + '</select></label>'
+      + '<label><span class="s">Brand</span><select onchange="ACU.rb=this.value;draw()"><option value="">All brands</option>' + ((U.data.brands || []).filter((b) => !b.trashed_at).map((b) => '<option value="' + b.id + '"' + (U.rb === b.id ? ' selected' : '') + '>' + h(b.name) + '</option>').join('')) + '</select></label>'
+      + '<label class="acc-on"><input type="checkbox"' + (U.rdel ? ' checked' : '') + ' onchange="ACU.rdel=this.checked;draw()"> Include deleted work</label></div>'
+    if (!r.brands.length) return o + '<p class="s">Nothing published that week, and no targets.</p></div>'
+    o += '<div class="acc-rl">' + r.brands.map((b) => '<div>' + (b.met === true ? '<span class="chip ok">Target met · report ready</span>' : b.met === false ? '<span class="chip ' + (wk === cur ? 'mut' : 'bad') + '">' + (wk === cur ? 'In progress' : 'Target missed') + '</span>' : '<span class="chip mut">No target</span>') + ' <b>' + h(b.name) + '</b> <span class="s">' + b.live + ' live of ' + b.target + (b.pending ? ' · ' + b.pending + ' being confirmed' : '') + (b.deleted ? ' · ' + b.deleted + ' deleted' : '') + '</span></div>').join('') + '</div>'
+    o += '<div class="row" style="margin:10px 0 0"><span class="s"><b>' + r.live + '</b> live of <b>' + r.target + '</b> target · ' + r.met + ' of ' + r.withTargets + ' brands met their target</span><span style="flex:1"></span><button class="p" onclick="ACU.rep(\'pdf\')">PDF</button><button onclick="ACU.rep(\'doc\')">Word</button><button onclick="ACU.rep(\'xlsx\')">Excel</button><button onclick="ACU.rep(\'txt\')">Text</button></div></div>'
+    return o
+  }
+  async function rep(fmt) {
+    const r = repData(); if (!r.brands.length) return alert('There is nothing to report for that week.')
+    const who = U.rb ? (r.brands[0] || {}).name || 'brand' : 'all-brands', name = ('weekly-report-' + who + '-' + r.week.start).replace(/[^\w\-]+/g, '-'), tz = set().tz_min
+    if (fmt === 'txt') return fsave(name + '.txt', A.reportText(r, tz), 'text/plain')
+    const rows = (b) => b.items.map((x, i) => [i + 1, A.dayOf(x.at, tz), A.TONE[x.type], 'r/' + x.sub, x.state === 'live' ? 'Live' : x.state === 'deleted' ? 'Deleted' : 'Being confirmed', x.title || String(x.text || '').slice(0, 90), x.url])
+    if (fmt === 'xlsx') {
+      if (typeof XLSX === 'undefined') return alert('The Excel maker is not loaded. Check the internet connection and refresh.')
+      const wb = XLSX.utils.book_new(), sum = [['Weekly report', r.week.start + ' to ' + r.week.end], [], ['Brand', 'Work', 'Target', 'Live', 'Being confirmed', 'Deleted', 'Met?']]
+      r.brands.forEach((b) => { sum.push([b.name, 'All work', b.target, b.live, b.pending, b.deleted, b.met === true ? 'Yes' : b.met === false ? 'No' : '-']); b.types.forEach((t) => sum.push(['', t.name, t.target, t.live, t.pending, t.deleted, t.met === true ? 'Yes' : t.met === false ? 'No' : '-'])) })
+      const s1 = XLSX.utils.aoa_to_sheet(sum); s1['!cols'] = [30, 30, 8, 8, 16, 8, 6].map((w) => ({ wch: w })); XLSX.utils.book_append_sheet(wb, s1, 'Summary')
+      const all = [['Brand', '#', 'Date', 'Work', 'Subreddit', 'Status', 'Title or text', 'Link']]; r.brands.forEach((b) => rows(b).forEach((x) => all.push([b.name].concat(x))))
+      const s2 = XLSX.utils.aoa_to_sheet(all); s2['!cols'] = [24, 4, 11, 26, 20, 14, 60, 60].map((w) => ({ wch: w })); XLSX.utils.book_append_sheet(wb, s2, 'Links')
+      return XLSX.writeFile(wb, name + '.xlsx')
+    }
+    if (fmt === 'doc') {
+      let b0 = '<h1>Weekly report: ' + h(fmtD(r.week.start)) + ' – ' + h(fmtD(r.week.end)) + '</h1><p>All brands: <b>' + r.live + '</b> live of <b>' + r.target + '</b> target. Targets met: ' + r.met + ' of ' + r.withTargets + ' brands.</p>'
+      r.brands.forEach((b) => { b0 += '<h2>' + h(b.name) + ' — ' + (b.met === true ? 'target met' : b.met === false ? 'target not met' : 'no target') + ' (' + b.live + ' of ' + b.target + ')</h2><p>' + b.types.map((t) => h(t.name) + ': ' + t.live + ' of ' + t.target + (t.deleted ? ' (' + t.deleted + ' deleted)' : '')).join('<br>') + '</p>'
+        if (b.items.length) b0 += '<table border="1" cellpadding="4" style="border-collapse:collapse;font-size:9pt"><tr><th>#</th><th>Date</th><th>Work</th><th>Subreddit</th><th>Status</th><th>Title or text</th><th>Link</th></tr>' + rows(b).map((x) => '<tr>' + x.map((c, i) => '<td>' + (i === 6 ? '<a href="' + h(c) + '">' + h(c) + '</a>' : h(c)) + '</td>').join('') + '</tr>').join('') + '</table>' })
+      return fsave(name + '.doc', '<html><head><meta charset="utf-8"><style>body{font-family:Calibri,Arial;font-size:11pt}h1{font-size:17pt}h2{font-size:13pt;color:#C2410C;margin-top:16pt}</style></head><body>' + b0 + '</body></html>', 'application/msword')
+    }
+    try { await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'); await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js') } catch (e) { return alert(e.message) }
+    const doc = new window.jspdf.jsPDF({ unit: 'pt', format: 'a4' }), M = 40, W = doc.internal.pageSize.getWidth(), clean = (t) => String(t == null ? '' : t).replace(/[—–]/g, '-').replace(/[^\x00-\xFF]/g, '')
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text(clean('Weekly report: ' + fmtD(r.week.start) + ' - ' + fmtD(r.week.end)), M, 52)
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(11); doc.text(clean('All brands: ' + r.live + ' live of ' + r.target + ' target. Targets met: ' + r.met + ' of ' + r.withTargets + ' brands.'), M, 72)
+    doc.autoTable({ startY: 86, head: [['Brand', 'Target', 'Live', 'Confirming', 'Deleted', 'Met?']], body: r.brands.map((b) => [clean(b.name), b.target, b.live, b.pending, b.deleted, b.met === true ? 'Yes' : b.met === false ? 'No' : '-']), margin: { left: M, right: M }, styles: { fontSize: 9 }, headStyles: { fillColor: [14, 42, 46] } })
+    r.brands.forEach((b) => {
+      let y = doc.lastAutoTable.finalY + 26; if (y > doc.internal.pageSize.getHeight() - 90) { doc.addPage(); y = 52 }
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor(194, 65, 12); doc.text(clean(b.name + ' - ' + (b.met === true ? 'target met' : b.met === false ? 'target not met' : 'no target') + ' (' + b.live + ' of ' + b.target + ')'), M, y); doc.setTextColor(20, 30, 32)
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.text(clean(b.types.map((t) => t.name + ': ' + t.live + '/' + t.target).join('   ')), M, y + 14)
+      doc.autoTable({ startY: y + 22, head: [['#', 'Date', 'Work', 'Subreddit', 'Status', 'Title or text', 'Link']], body: rows(b).map((x) => x.map(clean)), margin: { left: M, right: M }, styles: { fontSize: 7.5, cellPadding: 3, overflow: 'linebreak' }, headStyles: { fillColor: [30, 111, 120] }, columnStyles: { 0: { cellWidth: 18 }, 1: { cellWidth: 52 }, 5: { cellWidth: 120 }, 6: { cellWidth: 130, textColor: [30, 111, 120] } },
+        didDrawCell: (d) => { if (d.section === 'body' && d.column.index === 6 && d.cell.raw) doc.link(d.cell.x, d.cell.y, d.cell.width, d.cell.height, { url: d.cell.raw }) } })
+    })
+    doc.save(name + '.pdf')
+  }
+
   /* when the section opens and there is no plan yet on a working day, make it (like the 07:00 timer does) */
   let autoTried = ''
   async function autoPlan() {
@@ -343,7 +396,7 @@
   /* ---------- the brand page box ---------- */
   function brandBox(bid) {
     if (!staff()) return ''
-    if (!U.data) { if (!U.err) loadAll().then(() => { if (ST.bid === bid) redraw() }); return '<div class="cb acc-box"><b>Accountability</b> <span class="s">loading…</span></div>' }
+    if (!U.data) { if (U.err) return ''; loadAll().then(() => { if (ST.bid === bid) redraw() }); return '<div class="cb acc-box"><b>Accountability</b> <span class="s">loading…</span></div>' }
     const w = (U.res && U.res.brands || []).find((b) => b.brand.id === bid)
     if (!w) return ''
     let o = '<div class="cb acc-box"><div class="row" style="margin:0;align-items:center">' + dot(w.none ? 'none' : w.status) + '<b>Accountability</b><span class="s">' + h(w.reason) + '</span><span style="flex:1"></span><button class="sm" onclick="ACU.editT(\'' + bid + '\',1)">' + (w.none ? 'Set weekly targets' : 'Edit targets') + '</button><button class="sm" onclick="ST.tab=\'acc\';ST.bid=null;draw()">Open Accountability partner</button></div>'
@@ -392,8 +445,10 @@
     VIKO.tool('acc_make_plan', "Make today's work plan across all live brands (Accountability partner). Replaces a plan that is not pushed yet.", {}, [], { run: async () => { await makePlan(true); return { done: U.msg + ' Open Accountability partner to check it.' } } })
     VIKO.tool('acc_push', "Mark today's planned work as pushed to the team (approved drafts in the plan become brand tasks).", {}, [], { write: true, about: () => "push today's work to the team (" + ((U.plan && U.plan.n_items) || 0) + ' items)', run: async () => { await loadAll(true); if (!U.plan) return { error: "There is no plan for today yet. Say \"make today's plan\" first." }; if (U.plan.status === 'pushed') return { done: 'Already pushed today.' }; const r = await sb.rpc('acc_push', { p_plan: U.plan.id }); if (r.error) return { error: r.error.message }; await loadAll(true); popup(); return { done: "Pushed today's work: " + U.items.length + ' items.' } } })
     VIKO.tool('acc_tell', 'Give the Accountability planner an instruction in plain words, e.g. "skip Dripify today", "Linguaschools first", "max 15 items a day", "start at 10:00", "avoid r/marketing".', { request: { type: 'string', description: 'The instruction' } }, ['request'], { write: true, admin: true, about: (a) => 'tell the planner: "' + String(a.request || '').slice(0, 120) + '"', run: async (a) => { const r = await addRule(a.request); return r ? { done: U.msg } : { error: 'Could not save it.' } } })
+    VIKO.tool('acc_week_report', 'Open the weekly report (target vs live, every link) in the Accountability partner, ready to download as PDF, Word, Excel or Text.', { brand: { type: 'string', description: 'Brand name, or empty for all brands' }, last_week: { type: 'boolean', description: 'true for last week, false for this week' } }, [], { run: async (a) => { await loadAll(); const b = a.brand ? (U.data.brands || []).find((x) => x.name.toLowerCase().includes(String(a.brand).toLowerCase())) : null; U.rb = b ? b.id : ''; U.rw = a.last_week ? A.addDays(A.weekOf(today(), 1).start, -7) : ''; ST.tab = 'acc'; ST.bid = null; redraw(); setTimeout(() => { const e = document.getElementById('acc_rep'); if (e) e.scrollIntoView({ block: 'start', behavior: 'smooth' }) }, 300); const r = repData(); return { done: 'The weekly report is open (' + (b ? b.name : 'all brands') + ', week of ' + r.week.start + '): ' + r.live + ' live of ' + r.target + ' target. Press PDF, Word, Excel or Text to download it.' } } })
     ;(VIKO.plans = VIKO.plans || []).push((q) => {
       const t = q.toLowerCase()
+      if (/\bweekly report\b|\breport for (this|last) week\b/.test(t)) { const b = (U.data && U.data.brands || []).find((x) => t.includes(x.name.toLowerCase().split(' ')[0])); return { tool: 'acc_week_report', args: { brand: b ? b.name : '', last_week: /last week/.test(t) } } }
       if (/^\s*(tell the planner|planner)\s*[:,-]?\s*/.test(t)) return { tool: 'acc_tell', args: { request: q.replace(/^\s*(tell the planner|planner)\s*[:,-]?\s*/i, '') } }
       if (/\bpush (today'?s|the|todays) (work|plan)\b/.test(t)) return { tool: 'acc_push', args: {} }
       if (/\b(make|build|create|regenerate|redo)\b.*\b(today'?s|todays|the daily|daily) plan\b|\bplan (for )?today\b/.test(t)) return { tool: 'acc_make_plan', args: {} }
@@ -431,6 +486,7 @@
     'html[data-theme=dark] .acc-g-bar{background:#272c2c}html[data-theme=dark] .g-exp{background:#e8f0ef}html[data-theme=dark] .acc-g-card{border-color:#3d4543}',
     '@media (max-width:640px){.acc-g-grid{grid-template-columns:1fr}}',
     '.acc-pv{border:1px dashed #93A3A0;border-radius:12px;padding:10px 12px;margin:10px 0}.acc-pv pre{white-space:pre-wrap;font:13px/1.45 inherit;font-family:inherit;max-height:420px;overflow:auto;margin:8px 0 0}',
+    '.acc-rl{display:grid;gap:6px;margin-top:10px}',
     '.acc-t td{vertical-align:top}.acc-bar{display:flex;height:14px;border-radius:99px;overflow:hidden;background:#E3E9E7;margin:10px 0 6px}.acc-pb{display:flex;gap:14px;flex-wrap:wrap;margin-top:6px;font-size:13px}',
     '.acc-act{border:2px solid #C23B4E}html[data-theme=dark] .acc-bar{background:#272c2c}',
     '.acc-pop{position:fixed;inset:0;background:rgba(8,20,22,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px}',
@@ -450,6 +506,7 @@
     copy: () => copy(text(), 'Today\'s plan copied'), cp1: (id) => { const it = itemsLabelled().find((x) => x.id === id); if (it) copy(A.itemText(it, set().tz_min), 'Item ' + it.pos + ' copied') },
     editT: (bid, onBrand) => { U.tg = U.tg === bid ? null : bid; redraw(); setTimeout(() => { const e = document.getElementById('acc_tg'); if (e) e.scrollIntoView({ block: 'center', behavior: 'smooth' }) }, 60) },
     preview: async () => { U.msg = 'Making the preview…'; redraw(); try { await sb.functions.invoke('acc-plan', { body: { mode: 'preview' } }) } catch (e) {} const r = await sb.from('acc_settings').select('v').eq('k', 'preview').maybeSingle(); U.pv = r.data && r.data.v; U.msg = U.pv ? '' : 'Could not make the preview. Try again.'; redraw() },
+    rep, rw: '', rb: '', rdel: false,
     cpPv: () => U.pv && copy(U.pv.text, 'Preview copied'),
     saveT: saveTarget, saveSet: saveSettings, rule: () => addRule(), dropRule, load: loadAll, popup, makePlan,
     dragS: (e) => { dragId = e.currentTarget.dataset.id; e.currentTarget.classList.add('drag'); try { e.dataTransfer.setData('text/plain', dragId) } catch (x) {} },

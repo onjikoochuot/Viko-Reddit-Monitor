@@ -58,6 +58,19 @@ Deno.serve(async (req) => {
     // 2. tick work off
     const t = await sb.rpc('acc_tick'); if (!t.error) done.push('ticked ' + t.data)
 
+    // 2b. a brand that reached its weekly target: its weekly report is ready (once per brand per week)
+    if (Object.keys(targets).length) {
+      const wk = ACC.build({ today, now, brands: D.brands, targets, tasks: D.tasks, pieces: D.pieces, drafts: [], profiles: D.profiles, set })
+      for (const b of ACC.metBrands(wk.brands)) {
+        const key = 'acc_met_' + b.brand.id + '_' + b.week.start
+        const seen = await sb.from('acc_alert_log').select('id').eq('key', key).limit(1)
+        if ((seen.data || []).length) continue
+        const tot = ACC.TYPES.reduce((a: number, k: string) => a + b.q[k].live, 0), tg = ACC.TYPES.reduce((a: number, k: string) => a + b.q[k].target, 0)
+        await logOnce({ key, level: 'info', title: 'Weekly target met: ' + b.brand.name + ' (' + tot + ' of ' + tg + ' live)', detail: 'The weekly report is ready. Open Accountability partner → Weekly reports, choose ' + b.brand.name + ', then PDF, Word, Excel or Text.' })
+        done.push('target met: ' + b.brand.name)
+      }
+    }
+
     // 3. the reminder comes back every hour until pushed
     if (plan && ACC.needsPopup(plan, now) && hour < eveH + 2) {
       const nB = new Set(((await sb.from('acc_items').select('brand_id').eq('plan_id', plan.id)).data || []).map((x: { brand_id: string }) => x.brand_id)).size

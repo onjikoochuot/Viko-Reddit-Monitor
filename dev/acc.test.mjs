@@ -318,3 +318,24 @@ test('drafts waiting for approval are mentioned when work is short', () => {
   const al = A.alerts(A.build(w), {}).find((a) => a.key === 'acc_short_bD')
   assert.match(al.detail, /4 drafts are waiting for approval in Reddit work\./)
 })
+
+test('weekly report: target vs live per brand with every link, Monday to Sunday', () => {
+  const brands = [{ id: 'b', name: 'Dripify' }, { id: 'c', name: 'Other' }]
+  const tasks = [{ id: 't', brand_id: 'b', kind: 'comment', seq: 4, sub: 'sales', thread: 'https://www.reddit.com/r/sales/comments/a/b/' }, { id: 'p', brand_id: 'b', kind: 'post', seq: 2, sub: 'saas' }]
+  const pc = (task, kind, d, st, url) => ({ task_id: task, brand_id: 'b', kind, url, status: st, published_at: d, ptitle: kind === 'post' ? 'My post' : '' })
+  const pieces = [pc('t', 'comment', '2026-11-30T06:00:00Z', 'live', 'https://reddit.com/c1'), pc('t', 'comment', '2026-12-01T06:00:00Z', 'removed', 'https://reddit.com/c2'), pc('p', 'post', '2026-12-02T06:00:00Z', 'live', 'https://reddit.com/p1'), pc('t', 'comment', '2026-12-07T06:00:00Z', 'live', 'https://reddit.com/next-week')]
+  const r = A.weekReport({ weekStart: '2026-11-30', brands, targets: { b: { posts: 1, comments: 2, cpp_min: 0 } }, tasks, pieces })
+  assert.deepEqual(r.week, { start: '2026-11-30', end: '2026-12-06' })
+  assert.equal(r.brands.length, 1) // a brand with no target and no work is left out
+  const b = r.brands[0]
+  assert.deepEqual([b.target, b.live, b.deleted, b.met], [3, 2, 1, false])
+  assert.deepEqual(b.items.map((x) => x.url), ['https://reddit.com/c1', 'https://reddit.com/p1']) // deleted left out unless asked
+  assert.equal(A.weekReport({ weekStart: '2026-11-30', brands, targets: { b: { posts: 1, comments: 2 } }, tasks, pieces, withDeleted: true }).brands[0].items.length, 3)
+  const txt = A.reportText(r)
+  assert.match(txt, /^WEEKLY REPORT — 2026-11-30 to 2026-12-06 \(Monday to Sunday\)/)
+  assert.match(txt, /== Dripify — target not met \(2 live of 3\)/)
+  assert.match(txt, /new post · r\/saas · LIVE · My post\n {6}https:\/\/reddit\.com\/p1/)
+  // met when every type reaches its target
+  const met = A.weekReport({ weekStart: '2026-11-30', brands, targets: { b: { posts: 1, comments: 1 } }, tasks, pieces })
+  assert.equal(met.brands[0].met, true)
+})
