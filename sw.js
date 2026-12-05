@@ -4,7 +4,7 @@
    - The app's own files and libraries are kept for speed and refreshed in the background.
    - Supabase (logins and all data) is never stored here: data is always fresh and the website and the app share
      the same login. */
-const VER = 'rm-2026-12-05h'
+const VER = 'rm-2026-12-05i'
 const SHELL = ['./offline.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/icon.svg']
 const STATIC_HOSTS = ['cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'fonts.googleapis.com', 'fonts.gstatic.com']
 
@@ -22,7 +22,7 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url)
   if (/supabase\.(co|in)$/.test(url.hostname) || url.pathname.includes('/functions/v1/') || url.pathname.includes('/rest/v1/') || url.pathname.includes('/auth/v1/')) return // never stored
   if (req.mode === 'navigate') {
-    e.respondWith(fetch(req).catch(() => caches.match('./offline.html', { ignoreSearch: true })))
+    e.respondWith(fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }).catch(() => fetch(req)).catch(() => caches.match('./offline.html', { ignoreSearch: true }))) // always ask the server, never the browser's 10-minute copy
     return
   }
   const same = url.origin === self.location.origin
