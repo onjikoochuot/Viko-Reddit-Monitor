@@ -11,6 +11,6 @@
 - App icons from `icons/icon.svg`: `node dev/make-icons.js`
 
 ## When you change a script file
-`index.html` loads `importer.js?v=1` (the task reader), `viko-agent.js?v=3`, `accountability.js?v=1` (Accountability partner engine), `acc-ui.js?v=1` (its screen), `pwa.js?v=1`, `ui.js?v=1` and `fixes.js?v=1`. The installed app keeps these
+`index.html` loads `importer.js?v=1` (the task reader), `viko-agent.js?v=3`, `accountability.js?v=2` (Accountability partner engine), `acc-ui.js?v=2` (its screen), `pwa.js?v=1`, `ui.js?v=1` and `fixes.js?v=1`. The installed app keeps these
 files for speed, so **raise the number after `?v=`** in `index.html` whenever you change one of them. When you change
 `sw.js`, change `VER` at its top: users then see "New version ready".

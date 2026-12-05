@@ -462,6 +462,36 @@
     return out
   }
 
+  /* ---------- the weekly report: target vs live per brand, with every link (Monday to Sunday by default) ---------- */
+  function weekReport(o) { // o: {weekStart (day), brands, targets:{id:row}, tasks, pieces, set, withDeleted, brandId}
+    const set = settings(o.set), tm = taskMap(o.tasks, o.pieces), from = dayMs(o.weekStart, set.tz_min), to = dayMs(addDays(o.weekStart, 7), set.tz_min)
+    const brands = (o.brands || []).filter((b) => !o.brandId || b.id === o.brandId)
+    const out = brands.map((b) => {
+      const tg = (o.targets || {})[b.id], T = targetsOf(tg), c = countRange(o.pieces, tm, b.id, from, to)
+      const items = (o.pieces || []).filter((p) => p.brand_id === b.id && p.url && p.published_at && tm[p.task_id] && !tm[p.task_id].trashed_at && Date.parse(p.published_at) >= from && Date.parse(p.published_at) < to)
+        .map((p) => { const t = tm[p.task_id], st = stateOf(p); return { type: typeOf(p, t), state: st, sub: subOf(t.sub) || (String(p.url).match(/\/r\/([^/]+)/i) || [])[1] || '', url: p.url, title: p.ptitle || p.title || '', text: p.body || p.snip || '', at: Date.parse(p.published_at), seq: t.seq || null, kind: t.kind } })
+        .filter((x) => x.state === 'live' || (o.withDeleted && x.state === 'deleted') || x.state === 'pending')
+        .sort((a, b) => a.at - b.at)
+      const types = TYPES.filter((k) => T[k] || c[k].live || c[k].deleted).map((k) => ({ type: k, name: TNAME[k], target: T[k], live: c[k].live, pending: c[k].pending, deleted: c[k].deleted, met: T[k] ? c[k].live >= T[k] : null }))
+      const target = TYPES.reduce((a, k) => a + T[k], 0), met = target ? TYPES.every((k) => c[k].live >= T[k]) : null
+      return { id: b.id, name: b.name, code: (tg && tg.code) || '', target, live: c.total.live, pending: c.total.pending, deleted: c.total.deleted, met, types, items }
+    }).filter((x) => x.target || x.items.length)
+    const sum = (k) => out.reduce((a, x) => a + x[k], 0)
+    return { week: { start: o.weekStart, end: addDays(o.weekStart, 6) }, brands: out, target: sum('target'), live: sum('live'), pending: sum('pending'), deleted: sum('deleted'), met: out.filter((x) => x.met).length, withTargets: out.filter((x) => x.target).length }
+  }
+  function reportText(r, tz) {
+    const L = ['WEEKLY REPORT — ' + r.week.start + ' to ' + r.week.end + ' (Monday to Sunday)', 'All brands: ' + r.live + ' live of ' + r.target + ' target' + (r.pending ? ', ' + r.pending + ' being confirmed' : '') + (r.deleted ? ', ' + r.deleted + ' deleted' : '') + '. Targets met: ' + r.met + ' of ' + r.withTargets + ' brands.', '']
+    r.brands.forEach((b) => {
+      L.push('== ' + b.name + ' — ' + (b.met === true ? 'TARGET MET' : b.met === false ? 'target not met' : 'no target') + ' (' + b.live + ' live of ' + b.target + ')')
+      b.types.forEach((t) => L.push('   ' + t.name + ': ' + t.live + ' live of ' + t.target + (t.pending ? ', ' + t.pending + ' being confirmed' : '') + (t.deleted ? ', ' + t.deleted + ' deleted' : '')))
+      b.items.forEach((x, i) => L.push('   ' + (i + 1) + '. ' + dayOf(x.at, tz) + ' · ' + TONE[x.type] + ' · r/' + x.sub + ' · ' + (x.state === 'live' ? 'LIVE' : x.state === 'deleted' ? 'DELETED' : 'being confirmed') + (x.title ? ' · ' + x.title : '') + '\n      ' + x.url))
+      L.push('')
+    })
+    return L.join('\n')
+  }
+  /* brands that reached their weekly target (for the "report ready" alert) */
+  const metBrands = (weekRows) => (weekRows || []).filter((b) => !b.none && b.q && TYPES.some((k) => b.q[k].target) && TYPES.every((k) => b.q[k].live >= b.q[k].target))
+
   /* ---------- "Tell the planner": plain requests become rules (free, no AI) ----------
      skip <brand> [today|until <date>|tomorrow] · <brand> first · max <n> items [a day|today] · start at 10:00 · gap 15-18 min
      avoid r/<sub> [for <brand>] · warm-up 15 min · anything else is kept as a note printed at the top of the plan */
@@ -519,7 +549,7 @@
       short: res.short, capacity: { total: res.capacity.total, learned: res.capacity.learned, manual: res.capacity.manual, rows: res.capacity.rows }, wanted: res.wanted, trimmed: res.trimmed, notes: res.notes || [], rules: (res.rules || []).map(ruleText) }
   }
 
-  const ACC = { problems, progress, actNow, countRange, past7, weeksBack, parseRule, activeRules, ruleText, applyRules, findBrandIn, summary, TYPES, TNAME, TONE, DEF, MIN_GAP, settings, dayOf, dayMs, addDays, dow, atTime, hhmm, weekOf, workDays, isReplyLink, typeOf, stateOf, taskMap, weekCount, targetsOf, quota, brandWeek, bufferFor, statusOf,
+  const ACC = { weekReport, reportText, metBrands, problems, progress, actNow, countRange, past7, weeksBack, parseRule, activeRules, ruleText, applyRules, findBrandIn, summary, TYPES, TNAME, TONE, DEF, MIN_GAP, settings, dayOf, dayMs, addDays, dow, atTime, hhmm, weekOf, workDays, isReplyLink, typeOf, stateOf, taskMap, weekCount, targetsOf, quota, brandWeek, bufferFor, statusOf,
     learn, capacity, units, order, pick, sequence, brandCode, build, spreadSubs, toItem, taskLabel, head, itemText, planText, renumber, check, itemState, needsPopup, snoozeUntil, alerts, evening, comsOf }
   root.ACC = ACC
   if (typeof module !== 'undefined' && module.exports) module.exports = ACC
