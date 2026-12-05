@@ -2558,7 +2558,19 @@ function botJobs(jobs){(jobs||[]).forEach(j=>{const prev=BOT.jobs[j.id];BOT.jobs
 /* ===== notification bell ===== */
 const BELLS={rows:[],seen:{},open:false,first:true,showFixed:false,t:0};
 function bellSeenKey(){return 'rm_bell_'+((me&&me.id)||'x')}
-async function bellLoad(){if(!me||!isStaffU()||ST.tok)return;const b=$('bell');if(b)b.style.display='inline-flex';
+/* the AnyAPI wallet: shown at the top of the bell, checked when the bell opens and every 30 minutes; a bell alert when it runs low */
+const BAL={usd:null,at:0,err:'',busy:false},BAL_LOW=3;
+function balHtml(){const v=BAL.usd,low=v!=null&&v<BAL_LOW;
+ return '<div class="bellrow'+(low?' warn':'')+'" style="margin:0 0 12px"><div class="row" style="align-items:center;margin:0"><div><b>AnyAPI balance</b> <span class="s">(Reddit API, Google and the AI)</span><div style="font-size:22px;font-weight:800;margin-top:2px">'+(v==null?(BAL.busy?'Checking...':'-'):'$'+v.toFixed(2))+'</div></div><span style="flex:1"></span><button class="sm" onclick="balLoad(true)"'+(BAL.busy?' disabled':'')+'>Refresh</button><a class="btn sm p" href="https://getanyapi.com" target="_blank" rel="noopener">Add money</a></div>'
+ +'<div class="s" style="margin-top:4px">'+(BAL.err?esc(BAL.err):low?'Running low: add money soon so searches, checks and reports keep working.':BAL.at?'Checked '+bellAgo(BAL.at)+'. You get a bell alert when it drops below $'+BAL_LOW+'.':'')+'</div></div>'}
+async function balLoad(force){if(!me||!isStaffU()||ST.tok||BAL.busy)return;if(!force&&BAL.at&&Date.now()-BAL.at<30*60000)return;BAL.busy=true;if(BELLS.open)bellDraw();
+ try{const{data,error}=await sb.functions.invoke('anyapi-balance',{body:{}});if(error)throw error;if(!data||!data.ok)throw new Error((data&&data.message)||'no answer');
+  BAL.usd=Number(data.usd);BAL.at=Date.now();BAL.err='';
+  if(BAL.usd<BAL_LOW){try{await sb.rpc('rm_alert',{p_key:'anyapi_low',p_level:BAL.usd<0.5?'problem':'warning',p_title:'AnyAPI balance is low: $'+BAL.usd.toFixed(2),p_detail:'Add money at getanyapi.com so Reddit searches, link checks, reports and the AI keep working.'})}catch(e){}}
+  else{try{await sb.rpc('rm_alert_ok',{p_key:'anyapi_low'})}catch(e){}}}
+ catch(e){BAL.err='Could not read the balance: '+String(e.message||e).slice(0,120)}
+ BAL.busy=false;if(BELLS.open)bellDraw()}
+async function bellLoad(){balLoad();if(!me||!isStaffU()||ST.tok)return;const b=$('bell');if(b)b.style.display='inline-flex';
  const{data,error}=await sb.from('rm_alerts').select('*').order('updated_at',{ascending:false}).limit(40);if(error){BELLS.off=true;bellPaint();return}BELLS.off=false;
  let seen={};try{seen=JSON.parse(localStorage.getItem(bellSeenKey())||'{}')}catch(e){}
  const open=(data||[]).filter(a=>!a.resolved_at);
@@ -2568,10 +2580,10 @@ function bellUnseen(){let seen={};try{seen=JSON.parse(localStorage.getItem(bellS
 function bellPaint(){const n=BELLS.rows.filter(a=>!a.resolved_at).length,u=bellUnseen(),e=$('bell_n'),t=$('bell_t'),b=$('bell');if(!b)return;
  if(e){e.textContent=n?String(n):'';e.className=n?(u?'new':'old'):''}if(t)t.textContent=BELLS.off?'Problems (needs the database update)':n?n+' problem'+(n==1?'':'s')+' to look at':'No problems';b.setAttribute('aria-label',t?t.textContent:'Problems')}
 function bellOpen(){BELLS.open=!BELLS.open;let d=$('bellp');if(!d){d=document.createElement('div');d.id='bellp';document.body.appendChild(d);document.addEventListener('click',ev=>{if(BELLS.open&&!ev.target.closest('#bellp')&&!ev.target.closest('#bell')){BELLS.open=false;$('bellp').classList.remove('on')}})}
- d.classList.toggle('on',BELLS.open);if(BELLS.open){const h=document.querySelector('header');d.style.top=((h?h.getBoundingClientRect().bottom:60)+6)+'px';let seen={};try{seen=JSON.parse(localStorage.getItem(bellSeenKey())||'{}')}catch(e){}BELLS.rows.forEach(a=>{if(!a.resolved_at)seen[a.key+'@'+a.created_at]=1});try{localStorage.setItem(bellSeenKey(),JSON.stringify(seen))}catch(e){}bellDraw();bellPaint();bellLoad()}}
+ d.classList.toggle('on',BELLS.open);if(BELLS.open){const h=document.querySelector('header');d.style.top=((h?h.getBoundingClientRect().bottom:60)+6)+'px';let seen={};try{seen=JSON.parse(localStorage.getItem(bellSeenKey())||'{}')}catch(e){}BELLS.rows.forEach(a=>{if(!a.resolved_at)seen[a.key+'@'+a.created_at]=1});try{localStorage.setItem(bellSeenKey(),JSON.stringify(seen))}catch(e){}bellDraw();bellPaint();bellLoad();balLoad(true)}}
 const bellAgo=t=>{const m=Math.round((Date.now()-new Date(t).getTime())/60000);return m<1?'just now':m<60?m+' min ago':m<1440?Math.round(m/60)+' h ago':Math.round(m/1440)+' days ago'};
 function bellDraw(){const d=$('bellp');if(!d)return;const open=BELLS.rows.filter(a=>!a.resolved_at),fixed=BELLS.rows.filter(a=>a.resolved_at).slice(0,10);
- d.innerHTML='<div class="row" style="align-items:center;margin:0 0 8px"><b style="font-size:17px">Problems</b><span style="flex:1"></span><button class="sm" onclick="bellLoad()">Check now</button></div>'
+ d.innerHTML=balHtml()+'<div class="row" style="align-items:center;margin:0 0 8px"><b style="font-size:17px">Problems</b><span style="flex:1"></span><button class="sm" onclick="bellLoad()">Check now</button></div>'
  +(BELLS.off?'<p class="s">The bell needs a small database update. Ask Claude to install it.</p>':'')
  +(open.length?open.map(a=>'<div class="bellrow '+(a.level==='warning'?'warn':'')+'"><div><b>'+esc(a.title)+'</b>'+(a.count>1?' <span class="chip">'+a.count+' times</span>':'')+'</div><div class="s">'+esc(a.detail||'')+'</div><div class="row" style="align-items:center;margin-top:6px"><span class="s">'+bellAgo(a.updated_at)+'</span><span style="flex:1"></span><button class="sm" onclick="bellAsk(\''+esc(a.key)+'\')">Ask Viko</button><button class="sm" onclick="bellFix(\''+esc(a.key)+'\')">Mark as fixed</button></div></div>').join(''):(!BELLS.off?'<p class="s">No problems right now. The site checks every 15 minutes: reports, the proxy, live checks, the AnyAPI wallet and the background timers.</p>':''))
  +(fixed.length?'<details style="margin-top:8px"><summary class="s">Fixed recently ('+fixed.length+')</summary>'+fixed.map(a=>'<div class="s" style="margin:6px 0"><b>'+esc(a.title)+'</b>, fixed '+bellAgo(a.resolved_at)+(a.resolved_by?' ('+esc(a.resolved_by)+')':'')+'</div>').join('')+'</details>':'')}
