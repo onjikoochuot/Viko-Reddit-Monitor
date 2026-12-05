@@ -3737,8 +3737,9 @@ async function fqAiFit(id,auto){const q=FQ(),j=(q.jobs||[]).find(x=>x.id===id);i
    let arr=null;try{arr=a>=0&&z>a?JSON.parse(t.slice(a,z+1)):null}catch(e){}
    (Array.isArray(arr)?arr:[]).forEach(x=>{const m=idx[(parseInt(x&&x.n,10)||0)-1];if(m==null)return;const f=Math.max(0,Math.min(100,parseInt(x.fit,10)||0));const r=R[m];if(r.rel0==null)r.rel0=r.relevance;r.relevance=Math.round(f*0.75+(Number(r.rel0)||0)*0.25);r.aiwhy=String(x.why||'').slice(0,90)});
    done+=idx.length;q.msg='The AI checked '+done+' of '+n+' posts...';fqDraw()}
-  const{error}=await sb.from('find_jobs').update({results:R}).eq('id',id);if(error)throw error;
-  const good=R.filter(r=>r.relevance>=60).length;q.msg=(auto?'Search finished: '+n+' posts found. ':'')+'The AI checked the '+n+' posts: '+good+' fit well (High). The relevance now follows the AI\'s judgement, with its reason under each post. Cost: $'+cost.toFixed(3)+'.'}
+  if(auto)R.sort((a,b)=>(b.relevance||0)-(a.relevance||0));
+  const{error}=await sb.from('find_jobs').update(auto?{results:R,found:R.length}:{results:R}).eq('id',id);if(error)throw error;
+  const good=R.filter(r=>r.relevance>=60).length;q.msg=(auto?'Search finished: Reddit gave '+n+' possible posts and the AI read every one. ':'')+'The AI checked the '+n+' posts: '+good+' fit well (High). The relevance now follows the AI\'s judgement, with its reason under each post. Cost: $'+cost.toFixed(3)+'.'}
  catch(e){q.err='The AI fit check stopped: '+String(e.message||e)}
  q.fitBusy='';q.open[id]=true;fqDraw()}
 async function fqGo(){if(needV16())return;const q=FQ(),b=gwBrand(),sents=sqSplit(q.topics);let topics=sents;q.err='';
@@ -4271,7 +4272,7 @@ async function fqBrowserRun(job,resume){const q=FQ();if(!job)return;
   const subSet=new Set(subs.map(x=>x.toLowerCase()));
   let usedApi=false,apiAcc=null,apiFail='';
   if(API().on!==false){try{
-    const ar=await fqApiFind({topics,subs,sf:sfj,T,want,deadline,keep:p=>isLive(p)&&inDates(p),tick:f=>{const p=Math.round(f*topics.length);if(p>done){done=p;sb.from('find_jobs').update({progress:done,started_at:nowI()}).eq('id',id).then(()=>{});fqLocalJob(id,{progress:done})}}});
+    const aiMode=((job.keywords||{}).sentences||[]).some(sqLong),poolN=aiMode?Math.min(120,want*4):want;const ar=await fqApiFind({topics,subs,sf:sfj,T,want:poolN,maxReq:aiMode?70:undefined,deadline,keep:p=>isLive(p)&&inDates(p),tick:f=>{const p=Math.round(f*topics.length);if(p>done){done=p;sb.from('find_jobs').update({progress:done,started_at:nowI()}).eq('id',id).then(()=>{});fqLocalJob(id,{progress:done})}}});
     apiAcc=ar.acc;
     if(ar.found.size)API().seen=true;
     if(ar.ok&&(ar.found.size||!ar.shape||API().seen)){ar.found.forEach((v,k)=>found.set(k,v));ok=ar.ok;failed+=ar.failed;usedApi=true;API().on=true;API().msg=''}
@@ -4298,7 +4299,7 @@ async function fqBrowserRun(job,resume){const q=FQ();if(!job)return;
    if(outp.length<want&&pool.length)capBroken=true; // not enough different communities: the best of the rest fill the list
    res.length=0;outp.concat(pool,rest).forEach(r=>res.push(r))} // your communities first, then Reddit's own order, taking turns between the keywords
   else res.sort((a,b)=>b.relevance-a.relevance||new Date(b.created)-new Date(a.created));
-  const top=res.slice(0,want),nOther=top.filter(r=>!r._pref).length;top.forEach(r=>{if(!r._pref)r.other=true;delete r._r;delete r._k;delete r._pref});
+  const top=res.slice(0,((job.keywords||{}).sentences||[]).some(sqLong)?Math.min(120,want*4):want),nOther=top.filter(r=>!r._pref).length;top.forEach(r=>{if(!r._pref)r.other=true;delete r._r;delete r._k;delete r._pref});
   const rules={}; // community rules are not collected any more (they were slow and Reddit blocks them); add them by hand in the Community rules tab
   const note=(top.length?(top.length<want?'Found '+top.length+' fitting posts in this period (you asked for '+want+'). Try wider dates or more keywords for more.':'' ):'No live posts fitted these keywords in this period. Try wider dates or more keywords.')+(usedApi&&top.length<want&&(nOld||nDead)?' Reddit returned '+found.size+' posts for these keywords: '+nOld+' were outside your dates'+(nDead?' and '+nDead+' were removed, locked or adult':'')+'.':'')+(nSf?' The subreddit filter ('+(sfj.mode==='only'?'only':'never')+' '+sfj.subs.length+' subreddit'+(sfj.subs.length==1?'':'s')+') hid '+nSf+' post'+(nSf==1?'':'s')+'.':'')+(usedApi&&capBroken&&top.length?' Few different communities had posts, so some communities appear more than '+capUsed+' times.':'')+(usedApi&&nOther?' '+nOther+' of the posts are from other communities (listed after your communities).':'')+(failed?' '+failed+' search'+(failed===1?'':'es')+' could not be completed, so some posts may be missing.':'')+(usedApi&&apiAcc?' Reddit API: '+apiAcc.reqs+' request'+(apiAcc.reqs===1?'':'s')+', '+apiMoney(apiAcc.cost||apiAcc.reqs*0.00035)+'.':'')+(!usedApi&&API().on===false&&API().msg?' (Reddit API not used: '+API().msg+')':'');
   const row={status:'done',retry_local:false,results:top,found:top.length,progress:topics.length,note:note.trim()||null,finished_at:nowI()};
