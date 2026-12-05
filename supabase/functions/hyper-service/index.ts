@@ -1,7 +1,9 @@
 // Reddit Monitor: scheduled checker (Supabase Edge Function named "checker").
 // Runs every 2 minutes (a database timer called link-checker). It finds links that are due for a check,
 // looks them up on Reddit, saves live or deleted, and schedules the next check:
-// 1 minute, 30 minutes, 1 hour, 8 hours after publishing, then every 24 hours.
+// 1 minute, 30 minutes, 1 hour, 8 hours after publishing, then daily, every 2 days after a week,
+// every 4 days after a month and weekly after 3 months (to save API credit).
+// Paused brands and work in the Trash are not checked.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
 const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -125,10 +127,38 @@ function truthOf(hist: any, publishedAt: any, now: any) {
 // </truth>
 function lastProven(h: any[], publishedAt?: string | null): string { return truthOf(h, publishedAt, Date.now()).s; }
 const errWait = (p: any) => { let n = 0; const h = p.hist ?? []; for (let i = h.length - 1; i >= 0 && (h[i].s === "error" || h[i].s === "checking" || /^no proof/.test(String(h[i].m || ""))); i--) n++; return [10, 60, 360][n] !== undefined ? [10, 60, 360][n] * 60000 : EVERY(p); };
-// links older than a week are checked every 2 days (to save API credit); newer ones once a day
-const EVERY = (p: any) => (p.published_at && Date.now() - new Date(p.published_at).getTime() > 7 * 864e5 ? 2 * 864e5 : 864e5);
+// how often a link is checked again (to save API credit): first week daily, then every 2 days, after a month every 4 days, after 3 months weekly
+const EVERY = (p: any) => { const age = p.published_at ? Date.now() - new Date(p.published_at).getTime() : 0; return age > 90 * 864e5 ? 7 * 864e5 : age > 30 * 864e5 ? 4 * 864e5 : age > 7 * 864e5 ? 2 * 864e5 : 864e5; };
 const DAILY_CAP_DEFAULT = 300; // at most this many scheduled checks a day (change it in the table checker_budget)
 const gonePast = (p: any) => { let n = 0; const h = p.hist ?? []; for (let i = h.length - 1; i >= 0 && h[i].s === "removed"; i--) n++; return n; };
+
+/**
+ * Save a check. If the database refuses it (Dec 1 2026: a share link the Reddit API resolved to a link the
+ * database classes as the other kind, post vs comment, was refused every time, so the link stayed due and was
+ * re-checked every 2 minutes, eating the daily cap), save the result again without replacing the link, and if
+ * even that is refused, save an error note and move the next check back so it never loops.
+ * Saves that work the first time are exactly as before.
+ */
+export async function savePiece(db: any, p: any, upd: Record<string, unknown>, now: number) {
+  let w = await db.from("pieces").update(upd).eq("id", p.id);
+  if (w.error && "author" in upd) { delete upd.author; w = await db.from("pieces").update(upd).eq("id", p.id); }
+  if (w.error && "url" in upd) {
+    const refused = String(w.error.message ?? w.error).slice(0, 200);
+    delete upd.url; // the check result (status, history, next check) is kept; only the link replacement is dropped
+    w = await db.from("pieces").update(upd).eq("id", p.id);
+    if (!w.error) return { ok: true, note: "kept the original link (the resolved one was refused: " + refused + ")" };
+  }
+  if (w.error) {
+    const msg = String(w.error.message ?? w.error).slice(0, 260);
+    w = await db.from("pieces").update({
+      hist: [...(p.hist ?? []), { t: now, s: "error", m: "could not save the check: " + msg }].slice(-400),
+      last_check: new Date(now).toISOString(),
+      next_check: new Date(now + errWait(p)).toISOString(),
+    }).eq("id", p.id);
+    return { ok: false, note: msg };
+  }
+  return { ok: true, note: "" };
+}
 
 Deno.serve(async () => {
   const now = Date.now();
@@ -146,6 +176,10 @@ Deno.serve(async () => {
     .not("url", "is", null).neq("status", "todo")
     .lte("next_check", new Date(now).toISOString());
   if (pausedIds.length) q = q.not("brand_id", "in", "(" + pausedIds.join(",") + ")");
+  // work in the Trash is not checked either (it comes back to normal checks if it is restored)
+  const tz = await sb.from("tasks").select("id").not("trashed_at", "is", null).limit(400);
+  const trashedIds = tz.error ? [] : (tz.data ?? []).map((x: any) => String(x.id));
+  if (trashedIds.length) q = q.not("task_id", "in", "(" + trashedIds.join(",") + ")");
   const { data } = await q.order("next_check", { ascending: true }).limit(room);
 
   let checked = 0;
@@ -181,8 +215,7 @@ Deno.serve(async () => {
         next_check: new Date(now + errWait(p)).toISOString(),
       };
     }
-    let w = await sb.from("pieces").update(upd).eq("id", p.id);
-    if (w.error && "author" in upd) { delete upd.author; w = await sb.from("pieces").update(upd).eq("id", p.id); }
+    await savePiece(sb, p, upd, now);
     checked++;
     await new Promise((r) => setTimeout(r, 500));
   }
