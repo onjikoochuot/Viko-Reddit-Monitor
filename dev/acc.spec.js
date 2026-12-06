@@ -327,3 +327,29 @@ test('target editor: clear sections, day buttons, problems shown next to the fie
     await ctx.close()
   }
 })
+
+test('planner settings: clear sections, problems shown next to the field, saves', async ({ browser }) => {
+  for (const [theme, w] of [['light', 1280], ['dark', 1280], ['light', 390]]) {
+    const ctx = await browser.newContext({ viewport: { width: w, height: 900 } }), page = await ctx.newPage()
+    const errors = await open(page, theme)
+    await setup(page)
+    page.on('dialog', (d) => d.accept().catch(() => {}))
+    await page.evaluate(() => { ST.tab = 'acc'; ACU.setOpen = true; draw() })
+    await expect(page.locator('#acc_set .acc-sec')).toHaveCount(4, { timeout: 10000 })
+    if (process.env.SHOTS) await page.locator('#acc_set').screenshot({ path: path.join(process.env.SHOTS, 'settings-' + theme + '-' + w + '.png') })
+    if (theme === 'light' && w === 1280) {
+      await page.fill('#accs_gap_min', '25'); await page.fill('#accs_gap_max', '20')
+      const before = await page.evaluate(() => MOCK_LOG.filter((x) => x.table === 'acc_settings').length)
+      await page.click('#accs_save')
+      await expect(page.locator('#accs_gap_err')).toBeVisible()
+      expect(await page.evaluate(() => MOCK_LOG.filter((x) => x.table === 'acc_settings').length)).toBe(before)
+      await page.fill('#accs_gap_max', '30'); await page.click('#accs_client_targets + .acc-knob')
+      await page.click('#accs_save')
+      await expect.poll(() => page.evaluate(() => MOCK_LOG.filter((x) => x.table === 'acc_settings' && x.op === 'upsert').length)).toBeGreaterThan(before)
+      const up = await page.evaluate(() => MOCK_LOG.filter((x) => x.table === 'acc_settings' && x.op === 'upsert').pop().payload)
+      const v = {}; up.forEach((r) => { v[r.k] = r.v }); expect(v.gap_min).toBe(25); expect(v.gap_max).toBe(30); expect(v.client_targets).toBe(false)
+    }
+    expect(errors).toEqual([])
+    await ctx.close()
+  }
+})

@@ -182,8 +182,13 @@
     const g = (k) => (document.getElementById('accs_' + k) || {}).value
     const ct = !!(document.getElementById('accs_client_targets') || {}).checked
     const vals = { client_targets: ct, gap_min: +g('gap_min'), gap_max: +g('gap_max'), warm_min: +g('warm_min'), warm_max: +g('warm_max'), buffer: +g('buffer'), part: +g('part'), start: g('start'), cap_per_person: +g('cap_per_person'), team_cap: +g('team_cap') || 0, owner: g('owner') || 'Elvis' }
+    // problems are shown next to their field; nothing typed is lost
+    const err = (id, msg) => { const e = document.getElementById(id); if (e) { e.textContent = msg || ''; e.hidden = !msg } return !!msg }
+    const bad = [err('accs_gap_err', +g('gap_max') < +g('gap_min') ? '"At most" cannot be lower than "at least".' : ''), err('accs_warm_err', +g('warm_max') < +g('warm_min') ? '"At most" cannot be lower than "at least".' : '')]
+    if (bad.some(Boolean)) { const f = document.querySelector('#acc_set .acc-err:not([hidden])'); if (f) f.scrollIntoView({ block: 'center', behavior: 'smooth' }); return }
+    const btn = document.getElementById('accs_save'); if (btn) { btn.disabled = true; btn.textContent = 'Saving…' }
     const s = A.settings(vals); Object.keys(vals).forEach((k) => { if (k !== 'client_targets') vals[k] = s[k] })
-    const r = await sb.from('acc_settings').upsert(Object.keys(vals).map((k) => ({ k, v: vals[k], updated_at: new Date().toISOString() }))); if (r.error) return alert(r.error.message)
+    const r = await sb.from('acc_settings').upsert(Object.keys(vals).map((k) => ({ k, v: vals[k], updated_at: new Date().toISOString() }))); if (r.error) { if (btn) { btn.disabled = false; btn.textContent = 'Save settings' } return alert('Could not save the settings: ' + r.error.message) }
     U.setOpen = false; await loadAll(true); toast('Settings saved' + (s.gap_min !== +g('gap_min') ? ' (gaps are never under 10 minutes)' : '')); redraw()
   }
   /* Tell the planner */
@@ -324,8 +329,17 @@
       + '<div class="acc-efoot"><p class="s">The plan aims at the target plus the buffer, to cover sudden removals. If this brand\'s removals are high, the buffer goes up by itself. Times are Nairobi time.</p><button class="p" id="acct_save" onclick="ACU.saveT(\'' + bid + '\')">Save targets</button></div></div>'
   }
   function settingsHtml(s) {
-    const f = (k, l, type) => '<label><span class="s">' + l + '</span><input id="accs_' + k + '" type="' + (type || 'number') + '" value="' + h(s[k]) + '" style="width:' + (type === 'text' ? 120 : 90) + 'px"></label>'
-    return '<div class="cb"><b>Planner settings</b><div class="row acc-f">' + f('gap_min', 'Gap between publications, min (never under 10)') + f('gap_max', 'max') + f('warm_min', 'Warm-up before comments under a post, min') + f('warm_max', 'max') + f('buffer', 'Default buffer %') + f('part', 'Items per part') + f('start', 'Day starts at', 'time') + f('cap_per_person', 'Items a person can publish a day (until learned)') + f('team_cap', 'Team limit a day (0 = learn it)') + f('owner', 'Owner name in alerts', 'text') + '<label class="acc-on"><input id="accs_client_targets" type="checkbox"' + (((U.data.settings || {}).client_targets) === false ? '' : ' checked') + '> Show targets in the weekly report on client pages</label></div><p class="s">The daily plan is made at 07:00 Nairobi; the evening summary comes at 19:00.</p><button class="p" onclick="ACU.saveSet()">Save settings</button></div>'
+    const inp = (k, type) => '<input id="accs_' + k + '" type="' + (type || 'number') + '"' + (type ? '' : ' min="0" inputmode="numeric"') + ' value="' + h(s[k]) + '">'
+    const f = (k, l, hint, type) => '<label class="acc-num"><span class="acc-lb">' + l + '</span>' + inp(k, type) + (hint ? '<span class="s">' + hint + '</span>' : '') + '</label>'
+    const pair = (a, b, l, hint, eid) => '<div class="acc-num acc-pair"><span class="acc-lb">' + l + '</span><div class="acc-pairin"><label><span class="s">at least</span>' + inp(a) + '</label><span class="acc-dash">to</span><label><span class="s">at most</span>' + inp(b) + '</label></div>' + (hint ? '<span class="s">' + hint + '</span>' : '') + '<p class="acc-err" id="' + eid + '" role="alert" hidden></p></div>'
+    const sec = (n, title, body) => '<section class="acc-sec"><h4><span class="acc-step">' + n + '</span>' + title + '</h4>' + body + '</section>'
+    const ct = ((U.data.settings || {}).client_targets) !== false
+    return '<div class="cb acc-edit" id="acc_set"><div class="acc-ehead"><div><div class="acc-eyebrow">Accountability partner</div><h3>Planner settings</h3></div><button class="sm" onclick="ACU.setOpen=false;draw()">Close</button></div>'
+      + sec(1, 'Timing of the day', '<div class="acc-tiles">' + pair('gap_min', 'gap_max', 'Minutes between publications', 'Never under 10 minutes.', 'accs_gap_err') + pair('warm_min', 'warm_max', 'Warm-up before comments under a post, minutes', 'How long a new post waits before its first comment.', 'accs_warm_err') + f('start', 'Day starts at', 'Nairobi time', 'time') + f('part', 'Items per part', 'The plan is handed out in parts of this size.') + '</div>')
+      + sec(2, 'Team capacity', '<div class="acc-tiles">' + f('cap_per_person', 'Items one person can publish a day', 'Used until the planner learns the real number.') + f('team_cap', 'Team limit a day', '0 = learn it from the work done.') + '</div>')
+      + sec(3, 'Buffer and alerts', '<div class="acc-tiles">' + f('buffer', 'Default buffer %', 'Extra work planned to cover removals. A brand can set its own.') + f('owner', 'Owner name in alerts', 'Shown as "Notes from …" at the top of the plan.', 'text') + '</div>')
+      + sec(4, 'Client pages', '<label class="acc-on acc-switch"><input id="accs_client_targets" type="checkbox"' + (ct ? ' checked' : '') + '><span class="acc-knob" aria-hidden="true"></span><span><b>Show targets in the weekly report on client pages</b><span class="s">Off = clients see only the work done, not the targets.</span></span></label>')
+      + '<div class="acc-efoot"><p class="s">The daily plan is made at 07:00 Nairobi; the evening summary comes at 19:00.</p><button class="p" id="accs_save" onclick="ACU.saveSet()">Save settings</button></div></div>'
   }
   function rulesHtml() {
     const rules = A.activeRules((U.data.settings || {}).rules, today())
