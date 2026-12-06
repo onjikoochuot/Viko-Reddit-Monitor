@@ -240,17 +240,20 @@
     const gapAt = (n) => set.gap_min + (n % (set.gap_max - set.gap_min + 1))
     const place = (it) => { it.pos = out.length + 1; it.at = t; out.push(it); last = it.brand_id; t += gapAt(i++) * MIN }
     let guard = 0
+    const fi0 = (b) => { const k = (o.first || []).indexOf(b); return k < 0 ? 99 : k }
+    const ring = Object.keys(q).sort((a, b) => fi0(a) - fi0(b) || q[b].length - q[a].length || a.localeCompare(b)); let rr = 0
     while ((left().length || fol.length) && guard++ < 5000) {
       const due = fol.filter((f) => f.earliest <= t).sort((a, b) => a.earliest - b.earliest)
       let f = due.find((x) => x.brand_id !== last) || null
       const fi = (b) => { const k = (o.first || []).indexOf(b); return k < 0 ? 99 : k }
       const bs = left().sort((a, b) => fi(a) - fi(b) || q[b].length - q[a].length || a.localeCompare(b))
-      const bOther = bs.find((b) => b !== last)
+      // brands take turns in a fixed ring: 1, 2, 3, 4, then 1 again
+      let bOther = null; for (let k = 0; k < ring.length && !bOther; k++) { const c = ring[(rr + k) % ring.length]; if (q[c].length && c !== last) bOther = c }
       if (!f && due.length && due[0].earliest + (set.warm_max - set.warm_min) * MIN <= t) f = due[0] // a comment that waited long enough goes now, even after its own brand
       if (f) { fol.splice(fol.indexOf(f), 1); place(f.item); continue }
       const b = bOther || (due.length ? null : bs[0])
       if (!b) { if (due.length) { const g = due[0]; fol.splice(fol.indexOf(g), 1); place(g.item); continue } t = Math.max(t, Math.min(...fol.map((x) => x.earliest))); continue }
-      const u = q[b].shift()
+      const u = q[b].shift(); rr = (ring.indexOf(b) + 1) % ring.length
       const it = { brand_id: b, unit: u, type: u.type, step: u.type === 'post' ? 1 : 0 }
       place(it)
       if (u.type === 'post') (u.plannedComs || []).forEach((c, k) => fol.push({ brand_id: b, earliest: it.at + set.warm_min * MIN + k * set.gap_min * MIN, item: { brand_id: b, unit: u, com: c, type: 'post_comment', step: 2, parent: it } }))
@@ -308,7 +311,8 @@
     const seq = sequence({ groups, start, set, first: RU.x.first })
     const codes = {}; rows.forEach((r) => { codes[r.brand.id] = r.code })
     const authors = recentAuthors(o.pieces, tm, now)
-    let items = seq.map((it) => toItem(it, codes[it.brand_id], authors))
+    const names = {}; rows.forEach((r) => { names[r.brand.id] = r.brand.name })
+    let items = seq.map((it) => Object.assign(toItem(it, codes[it.brand_id], authors), { brand_name: names[it.brand_id] || '' }))
     if (RU.x.order && RU.x.order !== 'mix') items = arrange(items, RU.x.order, set)
     items.forEach((it) => { const pr = problems(it); if (pr.length) it.notes = (it.notes ? it.notes + ' ' : '') + 'MISSING: ' + pr.join(', ') + '.' })
     return { day: today, brands: rows, items, short, capacity: cap, wanted, plannedTotal: items.length, trimmed, learned: L, set, rules: RU.rules, notes: RU.x.notes.map((r) => (r.brand ? r.brand + ': ' : '') + r.text) }
@@ -350,6 +354,7 @@
     if (links.length) L.push('Links: ' + links.join(' '))
     if (it.att) L.push('Images/files: ' + it.att + ' attached to the task (download them from the brand page).')
     if (it.notes) L.push('Note: ' + it.notes)
+    if (it.brand_name) L.push('Remark to Leave: ' + it.brand_name)
     if (it.type === 'post') L.push('CAPTURE this post URL.')
     return L.join('\n')
   }
@@ -401,8 +406,9 @@
     else if (how === 'comments') order = blocks.slice().sort((a, b) => (isPost(a) ? 1 : 0) - (isPost(b) ? 1 : 0) || a.head.pos - b.head.pos)
     else if (how === 'sub') order = blocks.slice().sort((a, b) => String(a.head.sub || '').toLowerCase().localeCompare(String(b.head.sub || '').toLowerCase()) || a.head.pos - b.head.pos)
     else { // mix: take brands in turn, never the same brand twice in a row when it can be avoided
-      const q = {}; blocks.forEach((b) => { (q[key(b)] = q[key(b)] || []).push(b) }); order = []; let last = null
-      while (Object.values(q).some((x) => x.length)) { const ks = Object.keys(q).filter((k) => q[k].length).sort((a, b) => q[b].length - q[a].length || a.localeCompare(b)); const k = ks.find((x) => x !== last) || ks[0]; order.push(q[k].shift()); last = k }
+      const q = {}; blocks.forEach((b) => { (q[key(b)] = q[key(b)] || []).push(b) }); order = []
+      const ring = Object.keys(q).sort((a, b) => q[b].length - q[a].length || a.localeCompare(b)); let rr = 0
+      while (order.length < blocks.length) { for (let k = 0; k < ring.length; k++) { const c = ring[(rr + k) % ring.length]; if (q[c].length) { order.push(q[c].shift()); rr = (ring.indexOf(c) + 1) % ring.length; break } } }
     }
     if (firstBrand) order = order.filter((b) => b.head.brand_id === firstBrand).concat(order.filter((b) => b.head.brand_id !== firstBrand))
     const out = []
