@@ -123,8 +123,8 @@ test('a post with comments is a sequence: comments after a warm-up, each on a di
   const txt = A.planText(r.items, r.set)
   assert.match(txt, /STEP 1: NEW POST in r\//)
   assert.match(txt, /When the post is live, copy its link and save it here\./)
-  assert.match(txt, /STEP 2: COMMENT on the post from item \d+\n\nTime: about \d\d:\d\d\n\nGo to the post you made in item \d+ \(r\/\w+\)\.\nUse a different account from the one that made the post and from the one that commented in item \d+\./)
-  assert.match(txt, /COMMENT on existing thread\n\nTime: about \d\d:\d\d\n\nGo to this post:\nLink to post: https:\/\/www\.reddit\.com\/r\/\w+\/comments\/[^\n]+\n\nThen leave this comment:\n/)
+  assert.match(txt, /STEP 2: COMMENT on the post from item \d+\n\nGo to the post you made in item \d+ \(r\/\w+\)\.\nUse a different account from the one that made the post and from the one that commented in item \d+\./)
+  assert.match(txt, /COMMENT on existing thread\n\nGo to this post:\nLink to post: https:\/\/www\.reddit\.com\/r\/\w+\/comments\/[^\n]+\n\nThen leave this comment:\n/)
   assert.match(txt, /^PART 1 — items 1-10\. 17-20 min gap between each publication\./)
 })
 
@@ -409,5 +409,9 @@ test('brands take turns 1, 2, 3, 4, then 1 again; every item says which brand na
   assert.equal(s.map((x) => x.brand_id).join(''), 'abcdabcdabca')
   assert.match(A.itemText(m[0], 180), /\n\nAlso leave this remark to that profile:\nBrand A$/)
   const r = A.build(world()); assert.ok(r.items.length && r.items.every((it) => it.brand_name))
+  // comments under a post are mixed in later, never straight after the post, and never before the warm-up
+  const spread = (xs) => xs.filter((x) => x.parent_pos).forEach((k) => { const p = xs.find((x) => x.pos === k.parent_pos); assert.ok(k.pos - p.pos >= 2, 'item ' + k.pos + ' straight after its post'); assert.ok(k.at - p.at >= 10 * MIN) })
+  spread(r.items); assert.deepEqual(A.check(r.items, r.set), [])
+  const g = A.arrange(r.items.map((x) => Object.assign({}, x)), 'brand', r.set), mx = A.arrange(g, 'mix', r.set); spread(mx); assert.deepEqual(A.check(mx, r.set), [])
   assert.match(A.planText(r.items, r.set), /Also leave this remark to that profile:\n/)
 })
