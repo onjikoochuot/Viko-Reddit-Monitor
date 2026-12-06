@@ -66,7 +66,8 @@ Deno.serve(async (req) => {
         const seen = await sb.from('acc_alert_log').select('id').eq('key', key).limit(1)
         if ((seen.data || []).length) continue
         const tot = ACC.TYPES.reduce((a: number, k: string) => a + b.q[k].live, 0), tg = ACC.TYPES.reduce((a: number, k: string) => a + b.q[k].target, 0)
-        await logOnce({ key, level: 'info', title: 'Weekly target met: ' + b.brand.name + ' (' + tot + ' of ' + tg + ' live)', detail: 'The weekly report is ready. Open Accountability partner → Weekly reports, choose ' + b.brand.name + ', then PDF, Word, Excel or Text.' })
+        const per = b.period === 'month' ? 'Monthly' : b.period === 'total' ? 'Campaign' : 'Weekly'
+        await logOnce({ key, level: 'info', title: per + ' target met: ' + b.brand.name + ' (' + tot + ' of ' + tg + ' live)', detail: 'The report is ready. Open Accountability partner → Weekly reports, choose ' + b.brand.name + ', then PDF, Word, Excel or Text.' })
         done.push('target met: ' + b.brand.name)
       }
     }
@@ -89,10 +90,12 @@ Deno.serve(async (req) => {
       if (plan.status === 'ready') await sb.rpc('rm_alert_ok', { p_key: 'acc_push' })
       await sb.rpc('rm_alert', { p_key: 'acc_evening', p_level: ev.open ? 'warning' : 'info', p_title: 'Evening summary: ' + ev.live + ' live, ' + ev.open + ' still open', p_detail: ev.text })
       // the week's history, per brand
-      const rows = res.brands.filter((b: { none?: boolean }) => !b.none).map((b: Record<string, any>) => {
-        const tg: Record<string, number> = {}, dn: Record<string, number> = {}; let del = 0, met = true
-        ACC.TYPES.forEach((k: string) => { tg[k] = b.q[k].target; dn[k] = b.q[k].live; del += b.q[k].deleted; if (b.q[k].live < b.q[k].target) met = false })
-        return { week_start: b.week.start, brand_id: b.brand.id, target: tg, done: dn, deleted: del, met, updated_at: new Date().toISOString() }
+      // always by week (Monday to Sunday); a monthly or campaign target counts with its share of this week
+      const ws = ACC.weekOf(today, 1).start, wr = ACC.weekReport({ weekStart: ws, brands: res.brands.filter((b: { none?: boolean }) => !b.none).map((b: Record<string, any>) => b.brand), targets, tasks: D.tasks, pieces: D.pieces, set, withDeleted: true })
+      const rows = wr.brands.map((b: Record<string, any>) => {
+        const tg: Record<string, number> = {}, dn: Record<string, number> = {}
+        ACC.TYPES.forEach((k: string) => { const t = b.types.find((x: { type: string }) => x.type === k) || { target: 0, live: 0 }; tg[k] = t.target; dn[k] = t.live })
+        return { week_start: ws, brand_id: b.id, target: tg, done: dn, deleted: b.deleted, met: b.met !== false, updated_at: new Date().toISOString() }
       })
       if (rows.length) await sb.from('acc_history').upsert(rows)
       done.push('evening summary')

@@ -25,6 +25,11 @@
       for (const [k, v] of st.filters) rows = rows.filter((r) => String(r[k]) === String(v))
       if (st.op !== 'select') window.MOCK_LOG.push({ table, op: st.op, payload: st.payload })
       if (st.op === 'insert' && window.MOCK_FAIL === table) return { data: null, error: { message: 'test failure' } }
+      // update and delete by id-like filters only (eq), so the screen sees its own changes; anything fancier is only logged
+      if ((st.op === 'update' || st.op === 'delete') && st.wf && st.wf.length && !st.other && DB[table]) {
+        const hit = (r) => st.wf.every(([c, v]) => String(r[c]) === String(v))
+        if (st.op === 'update') DB[table].filter(hit).forEach((r) => Object.assign(r, st.payload)); else DB[table] = DB[table].filter((r) => !hit(r))
+      }
       if (st.op === 'insert') { const ins = [].concat(st.payload).map((r, i) => ({ id: 'n' + Date.now() + i, created_at: iso(Date.now()), ...r })); (DB[table] = DB[table] || []).push(...ins); rows = ins }
       if (st.single || st.maybe) return { data: rows[0] || null, error: rows[0] || st.maybe ? null : { message: 'not found' } }
       return { data: rows, error: null, count: rows.length }
@@ -34,7 +39,8 @@
         if (k === 'then') return (res, rej) => Promise.resolve(result()).then(res, rej)
         if (k === 'single') return () => { st.single = true; return b }
         if (k === 'maybeSingle') return () => { st.maybe = true; return b }
-        if (k === 'eq') return (c, v) => { if (st.op === 'select') st.filters.push([c, v]); return b }
+        if (k === 'eq') return (c, v) => { if (st.op === 'select') st.filters.push([c, v]); else (st.wf = st.wf || []).push([c, v]); return b }
+        if (['in', 'is', 'neq', 'not', 'or', 'gt', 'lt', 'gte', 'lte', 'like'].includes(k) && st.op !== 'select') { st.other = true; return () => b }
         if (['insert', 'update', 'upsert', 'delete'].includes(k)) return (p) => { st.op = k; st.payload = p; return b }
         return () => b
       },

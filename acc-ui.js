@@ -114,6 +114,47 @@
     await loadAll(true); popup(); try { if (typeof bellLoad === 'function') bellLoad() } catch (e) {}
     redraw()
   }
+  const mnuAcc = (label, btns) => { const b = btns.filter(Boolean); return b.length ? '<details class="acc-mnu"><summary class="btn">' + label + '</summary><div>' + b.join('') + '</div></details>' : '' }
+  async function dismiss() {
+    if (!U.plan || !confirm('Dismiss today\'s plan?\n\nNo plan today and no more reminders today. The tasks stay in the brands. Tomorrow\'s plan comes as usual. You can still make a new plan today.')) return
+    const sm = Object.assign({}, U.plan.summary || {}, { dismissed: new Date().toISOString(), dismissed_by: (me && me.name) || '' })
+    const r = await sb.from('acc_plans').update({ status: 'closed', summary: sm, snooze_until: null }).eq('id', U.plan.id); if (r.error) return alert(r.error.message)
+    try { await sb.rpc('rm_alert_ok', { p_key: 'acc_push' }) } catch (e) {}
+    await loadPlan(); popup(); U.msg = 'Today\'s plan was dismissed. No reminders today.'; redraw()
+  }
+  async function trashPlan(noNew) {
+    if (!U.plan) return
+    const pushed = U.plan.status === 'pushed'
+    if (!confirm((noNew ? 'Trash today\'s plan?' : 'Trash today\'s plan and make a new one now?') + '\n\nOnly the plan goes. Tasks stay in the brands' + (pushed ? ' (work already pushed stays pushed and keeps counting when it goes live)' : '') + '.' + (noNew ? ' Without a plan the hourly planner would make one again, so this marks today as "no plan".' : ''))) return
+    if (noNew) { const sm = Object.assign({}, U.plan.summary || {}, { dismissed: new Date().toISOString(), dismissed_by: (me && me.name) || '' }); await sb.from('acc_items').delete().eq('plan_id', U.plan.id); const r = await sb.from('acc_plans').update({ status: 'closed', n_items: 0, summary: sm }).eq('id', U.plan.id); if (r.error) return alert(r.error.message); try { await sb.rpc('rm_alert_ok', { p_key: 'acc_push' }) } catch (e) {} await loadPlan(); popup(); U.msg = 'Today\'s plan was trashed. No plan today.'; return redraw() }
+    const r = await sb.from('acc_plans').delete().eq('id', U.plan.id); if (r.error) return alert('Could not trash the plan: ' + r.error.message)
+    U.plan = null; U.items = []; await makePlan(true)
+  }
+  async function arrangePlan(how) {
+    if (!how || !U.plan) return
+    U.items = A.arrange(U.items, how, set()); await saveOrder(); const e = document.getElementById('acc_arr'); if (e) e.value = ''
+    toast('Plan arranged: ' + A.ARRANGE[how])
+  }
+  async function saveEdit(id) {
+    const it = U.items.find((x) => x.id === id); if (!it) return
+    const body = (document.getElementById('acce_body') || {}).value, title = (document.getElementById('acce_title') || {}).value
+    const up = { body: String(body || '') }; if (it.type === 'post') up.title = String(title || '')
+    const r = await sb.from('acc_items').update(up).eq('id', id); if (r.error) return alert(r.error.message)
+    // the same text in the task (or the approved draft), so the team publishes what the plan says
+    let warn = ''
+    if (it.piece_id) { const pu = it.type === 'post' ? { body: up.body, ptitle: up.title } : { body: up.body }; const x = await sb.from('pieces').update(pu).eq('id', it.piece_id).is('url', null); if (x.error) warn = x.error.message }
+    else if (it.draft_id) {
+      const d = await sb.from('reddit_drafts').select('id,kind,comments,first_comment').eq('id', it.draft_id).maybeSingle()
+      if (d.data) { let du
+        if (it.type === 'post') du = { title: up.title, body: up.body }
+        else if (it.type === 'post_comment') { const cs = A.comsOf(d.data); cs[(it.src_sort || 1) - 1] = up.body; du = { comments: cs, first_comment: cs[0] || '' } }
+        else du = { body: up.body }
+        const x = await sb.from('reddit_drafts').update(Object.assign(du, { updated_at: new Date().toISOString() })).eq('id', it.draft_id); if (x.error) warn = x.error.message }
+    }
+    Object.assign(it, up); U.ed = null
+    try { if (typeof load === 'function') await load() } catch (e) {}
+    toast(warn ? 'Saved in the plan; the task could not be changed: ' + warn : 'Saved in the plan and the task'); redraw()
+  }
   async function snooze() {
     if (!U.plan) return; const until = A.snoozeUntil(Date.now(), 60)
     const r = await sb.from('acc_plans').update({ snooze_until: until }).eq('id', U.plan.id); if (r.error) return alert(r.error.message)
@@ -125,15 +166,18 @@
     const g = (k) => document.getElementById('acct_' + k), n = (k) => Math.max(0, Math.round(+((g(k) || {}).value || 0)))
     const days = [...document.querySelectorAll('.acc-day input:checked')].map((x) => +x.value)
     const cmin = n('cpp_min'), cmax = Math.max(cmin, n('cpp_max'))
-    const row = { brand_id: bid, on: g('on').checked, code: (g('code').value || '').trim().toUpperCase().slice(0, 8) || null, posts: n('posts'), cpp_min: cmin, cpp_max: cmax, comments: n('comments'), replies: n('replies'),
-      week_start: +g('week_start').value, days: days.length ? days : [1, 2, 3, 4, 5, 6], start_on: g('start_on').value || null, end_on: g('end_on').value || null, buffer: g('buffer').value === '' ? null : n('buffer'), updated_at: new Date().toISOString(), updated_by: me.id }
+    const period = (g('period') || {}).value || 'week'; let st0 = g('start_on').value || null, en0 = g('end_on').value || null
+    if (period === 'total' && !en0) { st0 = st0 || today(); en0 = A.addDays(st0, 29); toast('A total needs an end date: set to 30 days (' + st0 + ' to ' + en0 + '). Change it any time.') }
+    const row = { brand_id: bid, period, on: g('on').checked, code: (g('code').value || '').trim().toUpperCase().slice(0, 8) || null, posts: n('posts'), cpp_min: cmin, cpp_max: cmax, comments: n('comments'), replies: n('replies'),
+      week_start: +g('week_start').value, days: days.length ? days : [1, 2, 3, 4, 5, 6], start_on: st0, end_on: en0, buffer: g('buffer').value === '' ? null : n('buffer'), updated_at: new Date().toISOString(), updated_by: me.id }
     const r = await sb.from('acc_targets').upsert(row); if (r.error) return alert('Could not save the targets: ' + r.error.message)
     U.tg = null; await loadAll(true); toast('Targets saved'); redraw()
   }
   async function saveSettings() {
     const g = (k) => (document.getElementById('accs_' + k) || {}).value
-    const vals = { gap_min: +g('gap_min'), gap_max: +g('gap_max'), warm_min: +g('warm_min'), warm_max: +g('warm_max'), buffer: +g('buffer'), part: +g('part'), start: g('start'), cap_per_person: +g('cap_per_person'), team_cap: +g('team_cap') || 0, owner: g('owner') || 'Elvis' }
-    const s = A.settings(vals); Object.keys(vals).forEach((k) => { vals[k] = s[k] })
+    const ct = !!(document.getElementById('accs_client_targets') || {}).checked
+    const vals = { client_targets: ct, gap_min: +g('gap_min'), gap_max: +g('gap_max'), warm_min: +g('warm_min'), warm_max: +g('warm_max'), buffer: +g('buffer'), part: +g('part'), start: g('start'), cap_per_person: +g('cap_per_person'), team_cap: +g('team_cap') || 0, owner: g('owner') || 'Elvis' }
+    const s = A.settings(vals); Object.keys(vals).forEach((k) => { if (k !== 'client_targets') vals[k] = s[k] })
     const r = await sb.from('acc_settings').upsert(Object.keys(vals).map((k) => ({ k, v: vals[k], updated_at: new Date().toISOString() }))); if (r.error) return alert(r.error.message)
     U.setOpen = false; await loadAll(true); toast('Settings saved' + (s.gap_min !== +g('gap_min') ? ' (gaps are never under 10 minutes)' : '')); redraw()
   }
@@ -204,9 +248,9 @@
     if (prog) o += progHtml(prog)
     // status lights
     const rows = r.brands
-    o += '<div class="cb"><div class="row" style="margin:0;align-items:center"><b>This week</b><span class="s">' + (rows[0] && rows[0].week ? 'week of ' + fmtD(rows[0].week.start) : '') + '</span></div>'
+    o += '<div class="cb"><div class="row" style="margin:0;align-items:center"><b>Targets now</b><span class="s">' + (rows[0] && rows[0].week ? 'week of ' + fmtD(A.weekOf(today(), 1).start) + ' · brands with monthly or total targets show their own period' : '') + '</span></div>'
     if (!rows.length) o += '<p class="s">No live brands right now. Paused brands and brands in the Trash are never planned.</p>'
-    o += '<div class="acc-lights">' + rows.map((b) => '<div class="acc-light acc-b-' + (b.none ? 'none' : b.status) + '">' + dot(b.none ? 'none' : b.status) + '<div style="flex:1;min-width:0"><div><b>' + h(b.brand.name) + '</b> <span class="s">' + h(b.code || '') + ' · ' + (b.skipped ? 'skipped today (Tell the planner)' : SLBL[b.none ? 'none' : b.status]) + '</span></div><div class="s">' + h(b.reason) + '</div></div><button class="sm" onclick="ACU.editT(\'' + b.brand.id + '\')">' + (b.none ? 'Set targets' : 'Targets') + '</button></div>').join('') + '</div>'
+    o += '<div class="acc-lights">' + rows.map((b) => '<div class="acc-light acc-b-' + (b.none ? 'none' : b.status) + '">' + dot(b.none ? 'none' : b.status) + '<div style="flex:1;min-width:0"><div><b>' + h(b.brand.name) + '</b> <span class="s">' + h(b.code || '') + (b.period && b.period !== 'week' ? ' · ' + (b.period === 'month' ? 'monthly' : 'campaign total') : '') + ' · ' + (b.skipped ? 'skipped today (Tell the planner)' : SLBL[b.none ? 'none' : b.status]) + '</span></div><div class="s">' + h(b.reason) + '</div></div><button class="sm" onclick="ACU.editT(\'' + b.brand.id + '\')">' + (b.none ? 'Set targets' : 'Targets') + '</button></div>').join('') + '</div>'
     if (U.tg) o += targetHtml(U.tg)
     o += gauges(rows) + weekTable(rows) + '</div>'
     // loud alerts
@@ -241,9 +285,9 @@
   function gauges(rows) {
     const live = rows.filter((b) => !b.none); if (!live.length) return ''
     const all = sumQ([].concat(...live.map((b) => A.TYPES.map((k) => b.q[k]))))
-    let o = '<div class="acc-gs">' + bar(all, '<b>All brands</b>', 'this week, all work', true)
+    let o = '<div class="acc-gs">' + bar(all, '<b>All brands</b>', 'all work, each brand in its own period', true)
     o += '<div class="acc-g-grid">' + live.map((b) => { const ks = A.TYPES.filter((k) => b.q[k].target)
-      return '<div class="acc-g-card">' + bar(sumQ(ks.map((k) => b.q[k])), dot(b.status) + '<b>' + h(b.brand.name) + '</b>', 'buffer +' + b.buffer + '%') + ks.map((k) => bar(b.q[k], TL[k], '')).join('') + '</div>' }).join('') + '</div>'
+      return '<div class="acc-g-card">' + bar(sumQ(ks.map((k) => b.q[k])), dot(b.status) + '<b>' + h(b.brand.name) + '</b>', (b.week && b.week.label ? b.week.label + ' · ' : '') + 'buffer +' + b.buffer + '%') + ks.map((k) => bar(b.q[k], TL[k], '')).join('') + '</div>' }).join('') + '</div>'
     return o + '<div class="s acc-g-key"><i class="acc-sw" style="background:#1E8A5E"></i> done (live) <i class="acc-sw" style="background:#4FA3AC"></i> being confirmed <i class="acc-sw" style="background:#BAC6C3"></i> still to do <i class="acc-sw acc-sw-buf"></i> buffer (extra to cover removals) <i class="acc-sw" style="background:#0E2A2E;width:3px"></i> where we should be today</div></div>'
   }
   function weekTable(rows) {
@@ -258,19 +302,22 @@
     const num = (k, l, d, hint) => '<label><span class="s">' + l + '</span><input id="acct_' + k + '" type="number" min="0" value="' + v(k, d) + '" style="width:90px">' + (hint ? '<span class="s">' + hint + '</span>' : '') + '</label>'
     const days = (t.days && t.days.length ? t.days : [1, 2, 3, 4, 5, 6]).map(Number)
     const DN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-    return '<div class="cb acc-edit" id="acc_tg"><div class="row" style="margin:0"><b>Weekly targets: ' + h(b.name) + '</b><span style="flex:1"></span><button class="sm" onclick="ACU.tg=null;draw()">Close</button></div>'
-      + '<div class="row acc-f">' + num('posts', 'New posts a week', 0) + num('cpp_min', 'Comments per post: at least', 1) + num('cpp_max', 'at most', 2) + num('comments', 'Comments on existing threads a week', 0) + num('replies', 'Replies to comments a week (optional)', 0) + '</div>'
+    const per = t.period || 'week', pw = { week: 'a week', month: 'a month', total: 'in total' }[per]
+    return '<div class="cb acc-edit" id="acc_tg"><div class="row" style="margin:0"><b>Targets: ' + h(b.name) + '</b><span style="flex:1"></span><button class="sm" onclick="ACU.tg=null;draw()">Close</button></div>'
+      + '<div class="row acc-f"><label><span class="s">Target period</span><select id="acct_period" onchange="ACU.perChange(this.value)"><option value="week"' + (per === 'week' ? ' selected' : '') + '>Per week</option><option value="month"' + (per === 'month' ? ' selected' : '') + '>Per month</option><option value="total"' + (per === 'total' ? ' selected' : '') + '>Total (a campaign with an end date)</option></select></label>'
+      + '<span class="s acc-perhint">' + ({ week: 'The numbers are for each week. The plan spreads what is left over the working days left in the week.', month: 'The numbers are for each calendar month. The plan spreads what is left over the working days left in the month.', total: 'The numbers are the total between the start and end dates below. The plan spreads what is left over the working days left.' })[per] + '</span></div>'
+      + '<div class="row acc-f">' + num('posts', 'New posts ' + pw, 0) + num('cpp_min', 'Comments per post: at least', 1) + num('cpp_max', 'at most', 2) + num('comments', 'Comments on existing threads ' + pw, 0) + num('replies', 'Replies to comments ' + pw + ' (optional)', 0) + '</div>'
       + '<div class="row acc-f"><label><span class="s">Week starts on</span><select id="acct_week_start">' + DN.map((d, i) => '<option value="' + i + '"' + (+v('week_start', 1) === i ? ' selected' : '') + '>' + d + '</option>').join('') + '</select></label>'
       + '<div class="acc-day"><span class="s">Working days</span><div>' + [1, 2, 3, 4, 5, 6, 0].map((i) => '<label><input type="checkbox" value="' + i + '"' + (days.includes(i) ? ' checked' : '') + '>' + DN[i] + '</label>').join('') + '</div></div>'
       + '<label><span class="s">Buffer % (empty = default ' + s.buffer + '%)</span><input id="acct_buffer" type="number" min="0" value="' + (t.buffer == null ? '' : t.buffer) + '" style="width:90px"></label>'
-      + '<label><span class="s">Starts on (optional)</span><input id="acct_start_on" type="date" value="' + (t.start_on || '') + '"></label><label><span class="s">Ends on (optional)</span><input id="acct_end_on" type="date" value="' + (t.end_on || '') + '"></label>'
+      + '<label><span class="s">Starts on' + (per === 'total' ? '' : ' (optional)') + '</span><input id="acct_start_on" type="date" value="' + (t.start_on || '') + '"></label><label><span class="s">Ends on' + (per === 'total' ? ' (needed for a total)' : ' (optional)') + '</span><input id="acct_end_on" type="date" value="' + (t.end_on || '') + '"></label>'
       + '<label><span class="s">Short code in the plan</span><input id="acct_code" maxlength="8" value="' + h(t.code || A.brandCode(b.name)) + '" style="width:90px"></label>'
       + '<label class="acc-on"><input id="acct_on" type="checkbox"' + (t.on === false ? '' : ' checked') + '> Plan this brand</label></div>'
       + '<p class="s">The plan aims at the target plus the buffer, to cover sudden removals. If this brand\'s removals are high, the buffer goes up by itself. Times are Nairobi time.</p><button class="p" onclick="ACU.saveT(\'' + bid + '\')">Save targets</button></div>'
   }
   function settingsHtml(s) {
     const f = (k, l, type) => '<label><span class="s">' + l + '</span><input id="accs_' + k + '" type="' + (type || 'number') + '" value="' + h(s[k]) + '" style="width:' + (type === 'text' ? 120 : 90) + 'px"></label>'
-    return '<div class="cb"><b>Planner settings</b><div class="row acc-f">' + f('gap_min', 'Gap between publications, min (never under 10)') + f('gap_max', 'max') + f('warm_min', 'Warm-up before comments under a post, min') + f('warm_max', 'max') + f('buffer', 'Default buffer %') + f('part', 'Items per part') + f('start', 'Day starts at', 'time') + f('cap_per_person', 'Items a person can publish a day (until learned)') + f('team_cap', 'Team limit a day (0 = learn it)') + f('owner', 'Owner name in alerts', 'text') + '</div><p class="s">The daily plan is made at 07:00 Nairobi; the evening summary comes at 19:00.</p><button class="p" onclick="ACU.saveSet()">Save settings</button></div>'
+    return '<div class="cb"><b>Planner settings</b><div class="row acc-f">' + f('gap_min', 'Gap between publications, min (never under 10)') + f('gap_max', 'max') + f('warm_min', 'Warm-up before comments under a post, min') + f('warm_max', 'max') + f('buffer', 'Default buffer %') + f('part', 'Items per part') + f('start', 'Day starts at', 'time') + f('cap_per_person', 'Items a person can publish a day (until learned)') + f('team_cap', 'Team limit a day (0 = learn it)') + f('owner', 'Owner name in alerts', 'text') + '<label class="acc-on"><input id="accs_client_targets" type="checkbox"' + (((U.data.settings || {}).client_targets) === false ? '' : ' checked') + '> Show targets in the weekly report on client pages</label></div><p class="s">The daily plan is made at 07:00 Nairobi; the evening summary comes at 19:00.</p><button class="p" onclick="ACU.saveSet()">Save settings</button></div>'
   }
   function rulesHtml() {
     const rules = A.activeRules((U.data.settings || {}).rules, today())
@@ -281,7 +328,8 @@
   function planHtml(p, r) {
     const byId = piecesById(), s = set()
     let o = '<div class="cb" id="acc_plan"><div class="row" style="margin:0;align-items:center"><b>Today\'s plan</b><span class="s">' + (p ? (p.status === 'pushed' ? 'pushed ' + new Date(p.pushed_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : p.status === 'closed' ? 'closed for today' : 'not pushed yet') + ' · made by ' + h(p.built_by || '') + '</span>' : '') + '<span style="flex:1"></span>'
-    if (!p || p.status !== 'pushed') o += '<button class="' + (p ? '' : 'p') + '" onclick="ACU.make()">' + (p ? 'Make today\'s plan again' : 'Make today\'s plan') + '</button>'
+    if (!p || p.status === 'ready') o += '<button class="' + (p ? '' : 'p') + '" onclick="ACU.make()">' + (p ? 'Make today\'s plan again' : 'Make today\'s plan') + '</button>'
+    if (p) o += mnuAcc('Plan options', [p.status === 'ready' ? '<button onclick="ACU.dismiss()">Dismiss today\'s plan</button>' : '', '<button onclick="ACU.trashPlan()">Trash this plan and make a new one</button>', '<button onclick="ACU.trashPlan(1)">Trash this plan (no plan today)</button>'])
     o += '<button onclick="ACU.preview()" title="See the plan for the next working day (nothing is saved or pushed)">Preview next day</button>'
     if (U.items.length) o += '<button onclick="ACU.copy()">Copy all</button>' + '<button onclick="ACU.dl(\'txt\')">Text</button><button onclick="ACU.dl(\'doc\')">Word</button><button onclick="ACU.dl(\'pdf\')">PDF</button>'
     o += '</div>'
@@ -289,6 +337,8 @@
     if (!p) return o + '<p class="s">No plan yet for today. It is made by itself at 07:00 Nairobi once a brand has targets, or press <b>Make today\'s plan</b>.</p></div>'
     const sm = p.summary || {}
     const extra = (sm.brands || []).filter((b) => b.q).map((b) => { const e = A.TYPES.reduce((a, k) => a + ((b.q[k] && b.q[k].extra) || 0), 0); return e ? b.name + ' +' + e : '' }).filter(Boolean)
+    if (U.items.length > 1) o += '<div class="row" style="margin:8px 0 0;align-items:center"><label><span class="s">Arrange the plan </span><select id="acc_arr" onchange="ACU.arrange(this.value)"><option value="">Choose…</option>' + Object.keys(A.ARRANGE).map((k) => '<option value="' + k + '">' + A.ARRANGE[k] + '</option>').join('') + '</select></label><span class="s">A post always keeps its comments after it. For a lasting order, tell the planner (e.g. <i>posts first</i>).</span></div>'
+    if (p.status === 'closed' && sm.dismissed) o += '<div class="acc-msg">You dismissed today\'s plan' + (sm.dismissed_by ? ' (' + h(sm.dismissed_by) + ')' : '') + '. No reminders today. <button class="sm" onclick="ACU.trashPlan()">Make a new plan</button></div>'
     o += '<p class="s">' + U.items.length + ' items, ' + s.gap_min + '-' + s.gap_max + ' minutes apart, in parts of ' + s.part + '. ' + (extra.length ? '<b>Catch-up added (behind this week):</b> ' + h(extra.join(', ')) + '. ' : '') + (sm.trimmed ? '<b>' + sm.trimmed + ' items left for later</b>: the team publishes about ' + (sm.capacity || {}).total + ' a day. ' : '') + 'Drag an item to move it, or use the arrows.</p>'
     if ((sm.notes || []).length) o += '<div class="acc-notes"><b>Notes for the team:</b> ' + sm.notes.map(h).join(' · ') + '</div>'
     const ev = p.evening; if (ev) o += '<div class="acc-msg"><b>Evening summary:</b> ' + h(ev.text) + '</div>'
@@ -299,7 +349,8 @@
       o += '<div class="acc-it acc-ty-' + it.type + '" draggable="true" data-id="' + it.id + '" ondragstart="ACU.dragS(event)" ondragover="event.preventDefault()" ondrop="ACU.dragD(event)">'
         + '<div class="row" style="margin:0;align-items:flex-start;gap:8px"><span class="acc-grip" aria-hidden="true" title="Drag to move">&#8942;&#8942;</span><div style="flex:1;min-width:0"><div><b>' + it.pos + '. ' + h(A.head(L)) + '</b></div><div class="s">~' + A.hhmm(it.at, s.tz_min) + ' · ' + h(bName(it.brand_id)) + (it.src === 'draft' && !it.task_id ? ' · approved draft (becomes a task when pushed)' : '') + '</div></div><span class="chip ' + ch[1] + '">' + ch[0] + '</span></div>'
         + '<div class="acc-body' + (open ? ' on' : '') + '" onclick="ACU.open[\'' + it.id + '\']=!ACU.open[\'' + it.id + '\'];draw(true)">' + h(A.itemText(L, s.tz_min).split('\n').slice(1).join('\n')) + '</div>'
-        + '<div class="row acc-btns"><button class="sm" title="Move up" aria-label="Move item ' + it.pos + ' up" onclick="ACU.mv(\'' + it.id + '\',-1)">&uarr;</button><button class="sm" title="Move down" aria-label="Move item ' + it.pos + ' down" onclick="ACU.mv(\'' + it.id + '\',1)">&darr;</button><button class="sm" onclick="ACU.swap(\'' + it.id + '\')">Swap</button><button class="sm" onclick="ACU.rm(\'' + it.id + '\')">Remove</button><button class="sm" onclick="ACU.cp1(\'' + it.id + '\')">Copy</button></div></div>'
+        + '<div class="row acc-btns"><button class="sm" title="Move up" aria-label="Move item ' + it.pos + ' up" onclick="ACU.mv(\'' + it.id + '\',-1)">&uarr;</button><button class="sm" title="Move down" aria-label="Move item ' + it.pos + ' down" onclick="ACU.mv(\'' + it.id + '\',1)">&darr;</button><button class="sm" onclick="ACU.swap(\'' + it.id + '\')">Swap</button><button class="sm" onclick="ACU.rm(\'' + it.id + '\')">Remove</button><button class="sm" onclick="ACU.cp1(\'' + it.id + '\')">Copy</button>' + (stt === 'planned' || stt === 'pushed' ? '<button class="sm" onclick="ACU.edit(\'' + it.id + '\')">' + (U.ed === it.id ? 'Close' : 'Edit text') + '</button>' : '') + '</div>'
+        + (U.ed === it.id ? '<div class="acc-ed">' + (it.type === 'post' ? '<label><span class="s">Post title</span><input id="acce_title" value="' + h(it.title || '') + '" style="width:100%"></label>' : '') + '<label><span class="s">' + (it.type === 'post' ? 'Post text' : 'Comment text') + '</span><textarea id="acce_body" rows="5" style="width:100%">' + h(it.body || '') + '</textarea></label><div class="row" style="margin:6px 0 0"><button class="p sm" onclick="ACU.saveEd(\'' + it.id + '\')">Save</button><span class="s">Also changes the task' + (it.draft_id && !it.task_id ? ' (approved draft)' : '') + ', so the team publishes this text.</span></div></div>' : '') + '</div>'
     })
     return o + '</div>'
   }
@@ -352,7 +403,10 @@
   }
   async function rep(fmt) {
     const r = repData(); if (!r.brands.length) return alert('There is nothing to report for that week.')
-    const who = U.rb ? (r.brands[0] || {}).name || 'brand' : 'all-brands', name = ('weekly-report-' + who + '-' + r.week.start).replace(/[^\w\-]+/g, '-'), tz = set().tz_min
+    return dlReport(r, fmt, U.rb ? (r.brands[0] || {}).name || 'brand' : 'all-brands')
+  }
+  async function dlReport(r, fmt, who) {
+    const name = ('weekly-report-' + who + '-' + r.week.start).replace(/[^\w\-]+/g, '-'), tz = A.settings({}).tz_min
     if (fmt === 'txt') return fsave(name + '.txt', A.reportText(r, tz), 'text/plain')
     const rows = (b) => b.items.map((x, i) => [i + 1, A.dayOf(x.at, tz), A.TONE[x.type], 'r/' + x.sub, x.state === 'live' ? 'Live' : x.state === 'deleted' ? 'Deleted' : 'Being confirmed', x.title || String(x.text || '').slice(0, 90), x.url])
     if (fmt === 'xlsx') {
@@ -384,6 +438,41 @@
     })
     doc.save(name + '.pdf')
   }
+
+  /* ---------- the client page: a weekly report for the brand (Monday to Sunday), with downloads ---------- */
+  const CW = (window.ACC_CLIENT = { wk: '', tg: undefined, key: '' })
+  function clientReport(brandName, pieces, tg, weekStart) {
+    // the client page has pieces only; each piece is its own little task so the report can tell posts, comments under our posts, comments and replies apart
+    const tasks = [], ps = []
+    ;(pieces || []).forEach((p, i) => { const id = 'c' + i, kind = p.task_kind || p.kind; tasks.push({ id, brand_id: 'x', kind: kind === 'post' ? 'post' : 'comment', seq: p.task_seq || null, sub: p.sub || '', thread: p.post_url || '' })
+      ps.push({ id: 'p' + i, task_id: id, brand_id: 'x', kind: p.kind || 'comment', url: p.url, status: p.status || 'live', published_at: p.at || p.published_at, ptitle: p.ptitle || '', title: p.title || '', body: p.body || '', snip: p.snip || '' }) })
+    return A.weekReport({ weekStart, brands: [{ id: 'x', name: brandName }], targets: tg ? { x: tg } : {}, tasks, pieces: ps })
+  }
+  function clientCard(brandName, pieces, tok, bid) {
+    const cur = A.weekOf(A.dayOf(Date.now()), 1).start, wk = CW.wk || cur, key = tok + '|' + (bid || '')
+    if (CW.key !== key) { CW.key = key; CW.tg = undefined; sb.rpc('client_targets', { tok, bid: bid || null }).then((r) => { CW.tg = (r && r.data) || null; paintClient() }, () => { CW.tg = null }) }
+    const r = clientReport(brandName, pieces, CW.tg, wk), b = r.brands[0], weeks = []; for (let i = 0; i < 12; i++) weeks.push(A.addDays(cur, -7 * i))
+    let o = '<div class="cb" id="acc_cw"><div class="ct">Weekly report</div><div class="cs">What went live each week (Monday to Sunday)' + (CW.tg ? ', against the plan' : '') + '</div>'
+    o += '<div class="row" style="margin:10px 0 0;align-items:center"><select aria-label="Week" onchange="ACC_CLIENT.wk=this.value;ACC_CLIENT.paint()">' + weeks.map((w) => '<option value="' + w + '"' + (w === wk ? ' selected' : '') + '>' + fmtD(w) + ' – ' + fmtD(A.addDays(w, 6)) + (w === cur ? ' (this week)' : '') + '</option>').join('') + '</select><span style="flex:1"></span>'
+      + (b ? '<button class="p" onclick="ACC_CLIENT.dl(\'pdf\')">Download PDF</button><button onclick="ACC_CLIENT.dl(\'xlsx\')">Excel</button><button onclick="ACC_CLIENT.dl(\'txt\')">Text</button>' : '') + '</div>'
+    if (!b) return o + '<p class="s">Nothing went live that week.</p></div>'
+    if (CW.tg && b.target) o += bar({ target: b.target, bt: b.target, live: b.live, pending: b.pending, deleted: 0, leftTarget: Math.max(0, b.target - b.live), expected: 0, behind: 0, daysLeft: 0 }, '<b>' + h(brandName) + '</b>', wk === cur ? 'this week so far' : '', true)
+      + b.types.filter((t) => t.target || t.live).map((t) => '<div class="s">' + h(t.name) + ': <b>' + t.live + '</b>' + (t.target ? ' of ' + t.target : '') + ' live' + (t.pending ? ' · ' + t.pending + ' being confirmed' : '') + '</div>').join('')
+    else o += '<div class="s" style="margin-top:8px"><b>' + b.live + '</b> live' + (b.pending ? ' · ' + b.pending + ' being confirmed' : '') + '</div>'
+    o += '<div class="acc-cl">' + b.items.filter((x) => x.state === 'live').slice(0, 60).map((x) => '<div><span class="s">' + fmtD(A.dayOf(x.at)) + ' · ' + A.TONE[x.type] + (x.sub ? ' · r/' + h(x.sub) : '') + '</span> <a href="' + (typeof hrefOk === 'function' ? hrefOk(x.url) : h(x.url)) + '" target="_blank" rel="noopener">' + h(x.title || (x.type === 'post' ? 'View post' : 'View comment')) + '</a></div>').join('') + '</div></div>'
+    return o
+  }
+  let CWctx = null
+  function paintClient() {
+    if (!CWctx) return; const old = document.getElementById('acc_cw'); const html = clientCard(CWctx.name, CWctx.pieces, CWctx.tok, CWctx.bid)
+    if (old) old.outerHTML = html; else { const app = document.getElementById('app'); const anchor = app && (app.querySelector('.donut') || app.querySelector('.kpi')); const box = anchor && anchor.closest('.cb, .kpi'); if (box) box.insertAdjacentHTML('afterend', html); else if (app) app.insertAdjacentHTML('beforeend', html) }
+  }
+  CW.paint = paintClient
+  CW.dl = (fmt) => { if (!CWctx) return; const r = clientReport(CWctx.name, CWctx.pieces, CW.tg, CW.wk || A.weekOf(A.dayOf(Date.now()), 1).start); r.brands.forEach((b) => { b.items = b.items.filter((x) => x.state === 'live') }); if (!r.brands.length) return alert('Nothing went live that week.'); dlReport(r, fmt, CWctx.name) }
+  if (typeof window.pView === 'function') { const v0 = window.pView; window.pView = function () { const out = v0.apply(this, arguments); try { if (typeof PT !== 'undefined' && PT.b) { CWctx = { name: PT.b.brand, pieces: (PT.b.pieces || []).filter((p) => p.url), tok: PT.tok, bid: PT.bid }; paintClient() } } catch (e) {} return out } }
+  // the single-brand client link may already be loading when this file arrives: wait for its data, then add the box
+  if (/^#client=/.test(location.hash)) { let n = 0; const iv = setInterval(() => { n++; if (window.CI && !document.getElementById('acc_cw')) { CWctx = { name: window.CN || '', pieces: window.CI.map((i) => Object.assign({ status: 'live' }, i)), tok: decodeURIComponent(location.hash.slice(8)), bid: null }; paintClient() } if (document.getElementById('acc_cw') || n > 100) clearInterval(iv) }, 300) }
+  if (typeof window.bootClient === 'function') { const c0 = window.bootClient; window.bootClient = async function (tok) { const out = await c0.apply(this, arguments); try { if (window.CI) { CWctx = { name: window.CN || '', pieces: window.CI.map((i) => Object.assign({ status: 'live' }, i)), tok, bid: null }; paintClient() } } catch (e) {} return out } }
 
   /* when the section opens and there is no plan yet on a working day, make it (like the 07:00 timer does) */
   let autoTried = ''
@@ -486,7 +575,10 @@
     'html[data-theme=dark] .acc-g-bar{background:#272c2c}html[data-theme=dark] .g-exp{background:#e8f0ef}html[data-theme=dark] .acc-g-card{border-color:#3d4543}',
     '@media (max-width:640px){.acc-g-grid{grid-template-columns:1fr}}',
     '.acc-pv{border:1px dashed #93A3A0;border-radius:12px;padding:10px 12px;margin:10px 0}.acc-pv pre{white-space:pre-wrap;font:13px/1.45 inherit;font-family:inherit;max-height:420px;overflow:auto;margin:8px 0 0}',
-    '.acc-rl{display:grid;gap:6px;margin-top:10px}',
+    '.acc-cl{display:grid;gap:6px;margin-top:10px;max-height:360px;overflow:auto}.acc-cl a{word-break:break-word}',
+    '.acc-rl{display:grid;gap:6px;margin-top:10px}.acc-ed{margin-top:8px;display:grid;gap:6px}.acc-ed label{display:grid;gap:4px}.acc-perhint{max-width:520px}',
+    '.acc-mnu{position:relative}.acc-mnu>summary{list-style:none;cursor:pointer}.acc-mnu>summary::-webkit-details-marker{display:none}.acc-mnu>div{position:absolute;right:0;z-index:20;background:var(--surface,#fff);border:1px solid var(--ln);border-radius:12px;padding:6px;display:grid;gap:4px;min-width:250px;box-shadow:0 8px 24px rgba(0,0,0,.15)}.acc-mnu>div button{text-align:left}',
+    'html[data-theme=dark] .acc-mnu>div{background:#141f22;border-color:#3d4543}',
     '.acc-t td{vertical-align:top}.acc-bar{display:flex;height:14px;border-radius:99px;overflow:hidden;background:#E3E9E7;margin:10px 0 6px}.acc-pb{display:flex;gap:14px;flex-wrap:wrap;margin-top:6px;font-size:13px}',
     '.acc-act{border:2px solid #C23B4E}html[data-theme=dark] .acc-bar{background:#272c2c}',
     '.acc-pop{position:fixed;inset:0;background:rgba(8,20,22,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px}',
@@ -506,7 +598,15 @@
     copy: () => copy(text(), 'Today\'s plan copied'), cp1: (id) => { const it = itemsLabelled().find((x) => x.id === id); if (it) copy(A.itemText(it, set().tz_min), 'Item ' + it.pos + ' copied') },
     editT: (bid, onBrand) => { U.tg = U.tg === bid ? null : bid; redraw(); setTimeout(() => { const e = document.getElementById('acc_tg'); if (e) e.scrollIntoView({ block: 'center', behavior: 'smooth' }) }, 60) },
     preview: async () => { U.msg = 'Making the preview…'; redraw(); try { await sb.functions.invoke('acc-plan', { body: { mode: 'preview' } }) } catch (e) {} const r = await sb.from('acc_settings').select('v').eq('k', 'preview').maybeSingle(); U.pv = r.data && r.data.v; U.msg = U.pv ? '' : 'Could not make the preview. Try again.'; redraw() },
-    rep, rw: '', rb: '', rdel: false,
+    rep, rw: '', rb: '', rdel: false, dismiss, trashPlan, arrange: arrangePlan, saveEd: saveEdit, ed: null,
+    edit: (id) => { U.ed = U.ed === id ? null : id; redraw() },
+    perChange: (v) => { // keep what was typed, switch the period, draw the form again
+      let t = tmap()[U.tg]; if (!t) { t = { brand_id: U.tg, _new: true }; U.data.targets = (U.data.targets || []).concat([t]) }
+      const g = (k) => document.getElementById('acct_' + k)
+      ;['posts', 'cpp_min', 'cpp_max', 'comments', 'replies', 'buffer'].forEach((k) => { const e = g(k); if (e) t[k] = e.value === '' ? null : +e.value })
+      ;['start_on', 'end_on', 'code'].forEach((k) => { const e = g(k); if (e) t[k] = e.value || null })
+      t.period = v; if (v === 'total' && !t.start_on) t.start_on = today(); if (v === 'total' && !t.end_on) t.end_on = A.addDays(t.start_on, 29)
+      redraw() },
     cpPv: () => U.pv && copy(U.pv.text, 'Preview copied'),
     saveT: saveTarget, saveSet: saveSettings, rule: () => addRule(), dropRule, load: loadAll, popup, makePlan,
     dragS: (e) => { dragId = e.currentTarget.dataset.id; e.currentTarget.classList.add('drag'); try { e.dataTransfer.setData('text/plain', dragId) } catch (x) {} },
