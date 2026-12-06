@@ -264,6 +264,23 @@ const commentLike = (o: any) => !!pick(o, ['body', 'text', 'content']) && !pick(
 let CSKU = '' // the comment-search name that worked
 let CSKU_NO = 0 // when none worked (asked again after 6 hours)
 // ---------- who is calling ----------
+
+// A short shared cache for paid look-ups (searches 15 minutes, post reads 30 minutes): when two people open the same
+// search or post, AnyAPI is paid once. Stored in api_cache (only this server can read it); old rows are cleared as it goes.
+const CACHE_MIN: Record<string, number> = { search: 15, read: 30 }
+let cacheSb: any = null
+const cacheDb = () => cacheSb || (cacheSb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!))
+const cacheKey = (op: string, b: any) => op + '|' + JSON.stringify(op === 'search' ? [String(b.query || '').trim().toLowerCase(), b.sort || '', b.timeframe || '', b.cursor || ''] : [String(b.url || '').trim().toLowerCase().replace(/^http:/, 'https:').replace(/[?#].*$/, '').replace(/\/$/, ''), Number(b.pages) || 3, !!b.deep])
+async function cacheGet(op: string, b: any) {
+  if (!CACHE_MIN[op] || b.fresh) return null
+  try { const r = await cacheDb().from('api_cache').select('v,at').eq('k', cacheKey(op, b)).maybeSingle(); if (r.data && Date.now() - Date.parse(r.data.at) < (op === 'search' && b.sort === 'new' ? 5 : CACHE_MIN[op]) * 60000) return r.data.v } catch (_e) { /* no cache: ask AnyAPI */ }
+  return null
+}
+async function cachePut(op: string, b: any, v: any) {
+  if (!CACHE_MIN[op] || !v || !v.ok) return v
+  try { await cacheDb().from('api_cache').upsert({ k: cacheKey(op, b), v, at: new Date().toISOString() }); if (Math.random() < 0.05) await cacheDb().from('api_cache').delete().lt('at', new Date(Date.now() - 864e5).toISOString()) } catch (_e) { /* fine without */ }
+  return v
+}
 const svcCache = new Map<string, boolean>()
 async function isService(token: string): Promise<boolean> { // the Supabase service key (any format): only it can read the locked app_secret table
   if (!token) return false
@@ -778,6 +795,7 @@ Deno.serve(async (req) => {
       }))
       return out({ ok: true, posts, cost: acc.cost })
     }
+    if (CACHE_MIN[op]) { const hit = await cacheGet(op, b); if (hit) return out(Object.assign({}, hit, { cost: 0, cached: true })) }
     if (op === 'search') {
       const q = String(b.query || '').slice(0, 480).trim()
       if (!q) return out({ ok: false, code: 'bad', message: 'Nothing to search for.' }, 400)
@@ -796,7 +814,7 @@ Deno.serve(async (req) => {
       const cost = Number(j.costUsd ?? j.cost ?? (j.output && j.output.costUsd)) || 0
       const res: Record<string, unknown> = { ok: true, posts, next: nextOf(j), cost, dropped }
       if (!posts.length && !emptyList(j)) res.shape = JSON.stringify(j).slice(0, 700) // only when the reply is not simply an empty list
-      return out(res)
+      return out(posts.length ? await cachePut('search', b, res) : res)
     }
 
     if (op === 'read') { // Reddit search page: one post in full with its comments (replies included)
@@ -811,7 +829,8 @@ Deno.serve(async (req) => {
         const n = post && Number(post.num_comments) || 0
         const g = b.deep ? await readDeep(pu, key, acc, n, '', '', Date.now() + 90000) : await commentsOf(pu, key, acc, pages)
         if ((!post || !post.title) && g.post) post = g.post
-        return out({ ok: true, post: post || null, comments: g.comments, more: !g.done && !(n && g.comments.length >= n * 0.9), total: n, cost: acc.cost })
+        const res = { ok: true, post: post || null, comments: g.comments, more: !g.done && !(n && g.comments.length >= n * 0.9), total: n, cost: acc.cost }
+        return out(post ? await cachePut('read', b, res) : res)
       } catch (e) { const c = (e as any).code; return out({ ok: false, code: c || 'error', message: (e as Error).message }) }
     }
 

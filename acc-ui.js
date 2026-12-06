@@ -457,9 +457,9 @@
       + (b ? '<button class="p" onclick="ACC_CLIENT.dl(\'pdf\')">Download PDF</button><button onclick="ACC_CLIENT.dl(\'xlsx\')">Excel</button><button onclick="ACC_CLIENT.dl(\'txt\')">Text</button>' : '') + '</div>'
     if (!b) return o + '<p class="s">Nothing went live that week.</p></div>'
     if (CW.tg && b.target) o += bar({ target: b.target, bt: b.target, live: b.live, pending: b.pending, deleted: 0, leftTarget: Math.max(0, b.target - b.live), expected: 0, behind: 0, daysLeft: 0 }, '<b>' + h(brandName) + '</b>', wk === cur ? 'this week so far' : '', true)
-      + b.types.filter((t) => t.target || t.live).map((t) => '<div class="s">' + h(t.name) + ': <b>' + t.live + '</b>' + (t.target ? ' of ' + t.target : '') + ' live' + (t.pending ? ' · ' + t.pending + ' being confirmed' : '') + '</div>').join('')
+      + b.types.filter((t) => t.target || t.live).map((t) => '<div class="s">' + h(t.name.charAt(0).toUpperCase() + t.name.slice(1)) + ': <b>' + t.live + '</b>' + (t.target ? ' of ' + t.target : '') + ' live' + (t.pending ? ' · ' + t.pending + ' being confirmed' : '') + '</div>').join('')
     else o += '<div class="s" style="margin-top:8px"><b>' + b.live + '</b> live' + (b.pending ? ' · ' + b.pending + ' being confirmed' : '') + '</div>'
-    o += '<div class="acc-cl">' + b.items.filter((x) => x.state === 'live').slice(0, 60).map((x) => '<div><span class="s">' + fmtD(A.dayOf(x.at)) + ' · ' + A.TONE[x.type] + (x.sub ? ' · r/' + h(x.sub) : '') + '</span> <a href="' + (typeof hrefOk === 'function' ? hrefOk(x.url) : h(x.url)) + '" target="_blank" rel="noopener">' + h(x.title || (x.type === 'post' ? 'View post' : 'View comment')) + '</a></div>').join('') + '</div></div>'
+    o += '<div class="acc-cl">' + b.items.filter((x) => x.state === 'live').slice(0, 60).map((x) => '<div class="acc-clr"><span class="acc-cld">' + fmtD(A.dayOf(x.at)) + '</span><span class="acc-clt"><b>' + h(A.TONE[x.type].charAt(0).toUpperCase() + A.TONE[x.type].slice(1)) + '</b>' + (x.sub ? ' · r/' + h(x.sub) : '') + (x.title ? '<br><span class="s">' + h(x.title) + '</span>' : '') + '</span><a class="btn sm" href="' + (typeof hrefOk === 'function' ? hrefOk(x.url) : h(x.url)) + '" target="_blank" rel="noopener">' + (x.type === 'post' ? 'View post' : 'View comment') + '</a></div>').join('') + '</div></div>'
     return o
   }
   let CWctx = null
@@ -508,7 +508,7 @@
   }
   async function tick() {
     if (!staff()) return
-    try { if (Date.now() - U.lastPlanCheck > 5 * MIN) { if (!U.data) await loadAll(); else { await loadPlan(); compute() } } } catch (e) {}
+    try { if (!document.hidden && Date.now() - U.lastPlanCheck > 5 * MIN) { if (!U.data) await loadAll(); else { await loadPlan(); compute() } } } catch (e) {}
     popup()
   }
   setInterval(tick, MIN)
@@ -575,7 +575,8 @@
     'html[data-theme=dark] .acc-g-bar{background:#272c2c}html[data-theme=dark] .g-exp{background:#e8f0ef}html[data-theme=dark] .acc-g-card{border-color:#3d4543}',
     '@media (max-width:640px){.acc-g-grid{grid-template-columns:1fr}}',
     '.acc-pv{border:1px dashed #93A3A0;border-radius:12px;padding:10px 12px;margin:10px 0}.acc-pv pre{white-space:pre-wrap;font:13px/1.45 inherit;font-family:inherit;max-height:420px;overflow:auto;margin:8px 0 0}',
-    '.acc-cl{display:grid;gap:6px;margin-top:10px;max-height:360px;overflow:auto}.acc-cl a{word-break:break-word}',
+    '.acc-cl{display:grid;gap:0;margin-top:12px;max-height:420px;overflow:auto;border-top:1px solid var(--ln)}.acc-clr{display:grid;grid-template-columns:64px 1fr auto;gap:12px;align-items:center;padding:10px 2px;border-bottom:1px solid var(--ln)}.acc-cld{font-variant-numeric:tabular-nums;color:var(--mu);font-size:13px}.acc-clt{min-width:0;font-size:14px}.acc-clr .btn{white-space:nowrap;text-decoration:none}',
+    '@media(max-width:560px){.acc-clr{grid-template-columns:52px 1fr}.acc-clr .btn{grid-column:2;justify-self:start}}',
     '.acc-rl{display:grid;gap:6px;margin-top:10px}.acc-ed{margin-top:8px;display:grid;gap:6px}.acc-ed label{display:grid;gap:4px}.acc-perhint{max-width:520px}',
     '.acc-mnu{position:relative}.acc-mnu>summary{list-style:none;cursor:pointer}.acc-mnu>summary::-webkit-details-marker{display:none}.acc-mnu>div{position:absolute;right:0;z-index:20;background:var(--surface,#fff);border:1px solid var(--ln);border-radius:12px;padding:6px;display:grid;gap:4px;min-width:250px;box-shadow:0 8px 24px rgba(0,0,0,.15)}.acc-mnu>div button{text-align:left}',
     'html[data-theme=dark] .acc-mnu>div{background:#141f22;border-color:#3d4543}',
