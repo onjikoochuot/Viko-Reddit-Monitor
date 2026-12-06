@@ -8,8 +8,12 @@ begin update rm_stamp set n = n + 1, at = now() where id = 1; return null; end $
 revoke all on function public.rm_stamp_bump() from public, anon, authenticated;
 do $$ declare t text; begin
   foreach t in array array['brands','tasks','pieces','profiles','clients','suggestions'] loop
+    -- only real changes count: a row added or removed, or a row whose values really changed
     execute format('drop trigger if exists rm_stamp_t on public.%I', t);
-    execute format('create trigger rm_stamp_t after insert or update or delete on public.%I for each statement execute function public.rm_stamp_bump()', t);
+    execute format('drop trigger if exists rm_stamp_iu on public.%I', t);
+    execute format('drop trigger if exists rm_stamp_u on public.%I', t);
+    execute format('create trigger rm_stamp_iu after insert or delete on public.%I for each row execute function public.rm_stamp_bump()', t);
+    execute format('create trigger rm_stamp_u after update on public.%I for each row when (old.* is distinct from new.*) execute function public.rm_stamp_bump()', t);
   end loop; end $$;
 create or replace function public.rm_stamp_get() returns bigint language sql stable security definer set search_path = public as $$ select n from rm_stamp where id = 1 $$;
 revoke all on function public.rm_stamp_get() from public;
