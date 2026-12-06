@@ -397,3 +397,17 @@ test('plain-word targets for the assistant, and a brand first in the plan', () =
   assert.equal(k[0].brand_id, first); assert.equal(k.length, r.items.length); assert.deepEqual(A.check(k, r.set), [])
   k.forEach((it) => { if (it.parent_pos) assert.ok(k.find((x) => x.pos === it.parent_pos).pos < it.pos) })
 })
+
+test('brands take turns 1, 2, 3, 4, then 1 again; every item says which brand name to leave as the remark', () => {
+  const mk = (b, n) => ({ head: 0, pos: 0, brand_id: b, code: b.toUpperCase(), type: 'comment', sub: 's' + n, thread: 'https://www.reddit.com/r/s/comments/' + b + n, body: 'x', brand_name: 'Brand ' + b.toUpperCase() })
+  const items = []; let pos = 1
+  ;[['a', 4], ['b', 3], ['c', 3], ['d', 2]].forEach(([b, n]) => { for (let i = 0; i < n; i++) items.push(Object.assign(mk(b, i), { pos: pos, at: NOW + pos++ * 20 * MIN })) })
+  const m = A.arrange(items, 'mix', {})
+  assert.deepEqual(m.map((x) => x.brand_id).join(''), 'abcdabcdabca')
+  // the day's sequence rotates the same way
+  const s = A.sequence({ groups: [['a', 4], ['b', 3], ['c', 3], ['d', 2]].map(([b, n]) => ({ brand_id: b, units: Array.from({ length: n }, (_, i) => ({ type: 'comment', sub: 's' + i })) })), start: NOW, set: {} })
+  assert.equal(s.map((x) => x.brand_id).join(''), 'abcdabcdabca')
+  assert.match(A.itemText(m[0], 180), /\nRemark to Leave: Brand A$/)
+  const r = A.build(world()); assert.ok(r.items.length && r.items.every((it) => it.brand_name))
+  assert.match(A.planText(r.items, r.set), /Remark to Leave: /)
+})

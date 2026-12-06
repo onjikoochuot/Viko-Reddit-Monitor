@@ -201,7 +201,7 @@
 
   /* ---------- the text, Word and PDF ---------- */
   function planTitle() { return "Today's work — " + new Date(Date.parse(today() + 'T12:00:00Z')).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + ' (' + U.items.length + ' items)' }
-  function itemsLabelled() { return U.items.map((x) => Object.assign({}, x, { code: x.code || A.brandCode(bName(x.brand_id)) })) }
+  function itemsLabelled() { return U.items.map((x) => Object.assign({}, x, { code: x.code || A.brandCode(bName(x.brand_id)), brand_name: bName(x.brand_id) })) }
   const notes = () => ((U.plan && U.plan.summary && U.plan.summary.notes) || (U.res && U.res.notes) || [])
   const text = () => A.planText(itemsLabelled(), Object.assign({}, set(), { notes: notes() }), planTitle())
   function dl(fmt) {
@@ -345,7 +345,7 @@
     let part = 0
     U.items.forEach((it) => {
       if (it.part !== part) { part = it.part; const xs = U.items.filter((x) => x.part === part); o += '<div class="acc-part">PART ' + part + ' — items ' + xs[0].pos + '-' + xs[xs.length - 1].pos + '. ' + s.gap_min + '-' + s.gap_max + ' min gap between each publication.</div>' }
-      const stt = A.itemState(it, byId), ch = ST_CH[stt] || [stt, 'mut'], L = Object.assign({}, it, { code: it.code || A.brandCode(bName(it.brand_id)) }), open = U.open[it.id]
+      const stt = A.itemState(it, byId), ch = ST_CH[stt] || [stt, 'mut'], L = Object.assign({}, it, { code: it.code || A.brandCode(bName(it.brand_id)), brand_name: bName(it.brand_id) }), open = U.open[it.id]
       o += '<div class="acc-it acc-ty-' + it.type + '" draggable="true" data-id="' + it.id + '" ondragstart="ACU.dragS(event)" ondragover="event.preventDefault()" ondrop="ACU.dragD(event)">'
         + '<div class="row" style="margin:0;align-items:flex-start;gap:8px"><span class="acc-grip" aria-hidden="true" title="Drag to move">&#8942;&#8942;</span><div style="flex:1;min-width:0"><div><b>' + it.pos + '. ' + h(A.head(L)) + '</b></div><div class="s">~' + A.hhmm(it.at, s.tz_min) + ' · ' + h(bName(it.brand_id)) + (it.src === 'draft' && !it.task_id ? ' · approved draft (becomes a task when pushed)' : '') + '</div></div><span class="chip ' + ch[1] + '">' + ch[0] + '</span></div>'
         + '<div class="acc-body' + (open ? ' on' : '') + '" onclick="ACU.open[\'' + it.id + '\']=!ACU.open[\'' + it.id + '\'];draw(true)">' + h(A.itemText(L, s.tz_min).split('\n').slice(1).join('\n')) + '</div>'
