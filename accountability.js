@@ -233,30 +233,30 @@
 
   /* ---------- the day's sequence: mix brands, space every publication, comments after a warm-up ---------- */
   function sequence(o) { // o: {groups:[{brand_id, code, units:[...] }], start(ms), set, recentAuthors}
-    const set = settings(o.set), q = {}, fol = [], out = []
+    const set = settings(o.set), q = {}, out = []
     o.groups.forEach((g) => { q[g.brand_id] = g.units.slice() })
-    const left = () => Object.keys(q).filter((b) => q[b].length)
     let t = o.start, last = null, i = 0
     const gapAt = (n) => set.gap_min + (n % (set.gap_max - set.gap_min + 1))
     const place = (it) => { it.pos = out.length + 1; it.at = t; out.push(it); last = it.brand_id; t += gapAt(i++) * MIN }
     let guard = 0
     const fi0 = (b) => { const k = (o.first || []).indexOf(b); return k < 0 ? 99 : k }
     const ring = Object.keys(q).sort((a, b) => fi0(a) - fi0(b) || q[b].length - q[a].length || a.localeCompare(b)); let rr = 0
-    while ((left().length || fol.length) && guard++ < 5000) {
-      const due = fol.filter((f) => f.earliest <= t).sort((a, b) => a.earliest - b.earliest)
-      let f = due.find((x) => x.brand_id !== last) || null
-      const fi = (b) => { const k = (o.first || []).indexOf(b); return k < 0 ? 99 : k }
-      const bs = left().sort((a, b) => fi(a) - fi(b) || q[b].length - q[a].length || a.localeCompare(b))
-      // brands take turns in a fixed ring: 1, 2, 3, 4, then 1 again
-      let bOther = null; for (let k = 0; k < ring.length && !bOther; k++) { const c = ring[(rr + k) % ring.length]; if (q[c].length && c !== last) bOther = c }
-      if (!f && due.length && due[0].earliest + (set.warm_max - set.warm_min) * MIN <= t) f = due[0] // a comment that waited long enough goes now, even after its own brand
-      if (f) { fol.splice(fol.indexOf(f), 1); place(f.item); continue }
-      const b = bOther || (due.length ? null : bs[0])
-      if (!b) { if (due.length) { const g = due[0]; fol.splice(fol.indexOf(g), 1); place(g.item); continue } t = Math.max(t, Math.min(...fol.map((x) => x.earliest))); continue }
-      const u = q[b].shift(); rr = (ring.indexOf(b) + 1) % ring.length
+    // brands take turns in a fixed ring: 1, 2, 3, 4, then 1 again. A post's comments are not put right after it:
+    // they wait (at least the warm-up) and go out on that brand's next turns, mixed in with the other brands' work.
+    const fq = {}; ring.forEach((b) => { fq[b] = [] })
+    const ready = (b) => q[b].length || fq[b].some((f) => f.earliest <= t), has = (b) => q[b].length || fq[b].length
+    while (ring.some(has) && guard++ < 5000) {
+      let b = null
+      for (let k = 0; k < ring.length && !b; k++) { const c = ring[(rr + k) % ring.length]; if (c !== last && ready(c)) b = c }
+      if (!b && last && ready(last) && !ring.some((c) => c !== last && has(c) && q[c].length)) b = last // only this brand has work now
+      if (!b) { const w = [].concat(...ring.map((c) => fq[c])).map((f) => f.earliest); if (!w.length) break; t = Math.max(t, Math.min(...w)); last = ring.some((c) => c !== last && ready(c)) ? last : null; continue }
+      rr = (ring.indexOf(b) + 1) % ring.length
+      const fi = fq[b].findIndex((f) => f.earliest <= t)
+      if (fi >= 0) { place(fq[b].splice(fi, 1)[0].item); continue }
+      const u = q[b].shift()
       const it = { brand_id: b, unit: u, type: u.type, step: u.type === 'post' ? 1 : 0 }
       place(it)
-      if (u.type === 'post') (u.plannedComs || []).forEach((c, k) => fol.push({ brand_id: b, earliest: it.at + set.warm_min * MIN + k * set.gap_min * MIN, item: { brand_id: b, unit: u, com: c, type: 'post_comment', step: 2, parent: it } }))
+      if (u.type === 'post') (u.plannedComs || []).forEach((c, k) => fq[b].push({ earliest: it.at + set.warm_min * MIN + k * set.gap_min * MIN, item: { brand_id: b, unit: u, com: c, type: 'post_comment', step: 2, parent: it } }))
     }
     // labels: who comments under whose post, on a different account
     out.forEach((it) => {
@@ -349,7 +349,6 @@
   /* one item as simple instructions, like talking to the person doing it */
   function itemText(it, tz) {
     const L = [it.pos + '. ' + head(it)], add = (...xs) => { L.push(''); xs.forEach((x) => L.push(x)) }
-    if (it.at) add('Time: about ' + hhmm(it.at, tz))
     const links = (it.links || []).map((x) => (typeof x === 'string' ? x : x && (x.url || x.u))).filter(Boolean)
     if (it.type === 'post') {
       add('Go to this subreddit:', 'Link to subreddit: https://www.reddit.com/r/' + it.sub + '/submit')
@@ -419,17 +418,20 @@
     else if (how === 'posts') order = blocks.slice().sort((a, b) => (isPost(a) ? 0 : 1) - (isPost(b) ? 0 : 1) || a.head.pos - b.head.pos)
     else if (how === 'comments') order = blocks.slice().sort((a, b) => (isPost(a) ? 1 : 0) - (isPost(b) ? 1 : 0) || a.head.pos - b.head.pos)
     else if (how === 'sub') order = blocks.slice().sort((a, b) => String(a.head.sub || '').toLowerCase().localeCompare(String(b.head.sub || '').toLowerCase()) || a.head.pos - b.head.pos)
-    else { // mix: take brands in turn, never the same brand twice in a row when it can be avoided
+    else { // mix: brands take turns; a post's comments go out on that brand's next turns, not straight after it
       const q = {}; blocks.forEach((b) => { (q[key(b)] = q[key(b)] || []).push(b) }); order = []
-      const ring = Object.keys(q).sort((a, b) => q[b].length - q[a].length || a.localeCompare(b)); let rr = 0
-      while (order.length < blocks.length) { for (let k = 0; k < ring.length; k++) { const c = ring[(rr + k) % ring.length]; if (q[c].length) { order.push(q[c].shift()); rr = (ring.indexOf(c) + 1) % ring.length; break } } }
+      const ring = Object.keys(q).sort((a, b) => q[b].length - q[a].length || a.localeCompare(b)); let rr = 0, last = null
+      const total = items.length; let guard = 0
+      while (order.length < total && guard++ < 5000) {
+        let k0 = null; for (let k = 0; k < ring.length && k0 == null; k++) { const c = ring[(rr + k) % ring.length]; if (q[c].length && (c !== last || ring.every((x) => x === c || !q[x].length))) k0 = c }
+        if (k0 == null) break
+        const blk = q[k0].shift(); order.push({ head: blk.head, kids: [] }); if (blk.kids.length) q[k0].unshift(...blk.kids.map((x) => ({ head: x, kids: [] })))
+        rr = (ring.indexOf(k0) + 1) % ring.length; last = k0
+      }
     }
     if (firstBrand) order = order.filter((b) => b.head.brand_id === firstBrand).concat(order.filter((b) => b.head.brand_id !== firstBrand))
     const out = []
     order.forEach((b) => { out.push(b.head); b.kids.forEach((k) => out.push(k)) })
-    if ((how === 'mix' || !how) && !firstBrand) { // comments under a post move one place later when the next item is another brand
-      for (let i = 0; i < out.length; i++) { const it = out[i]; if (it.parent_pos && i + 1 < out.length && out[i - 1] && out[i - 1].brand_id === it.brand_id && !out[i + 1].parent_pos && out[i + 1].brand_id !== it.brand_id) { out[i] = out[i + 1]; out[i + 1] = it; i++ } }
-    }
     return renumber(out, set, items.length ? Math.min(...items.map((x) => x.at || Infinity)) : null)
   }
 
