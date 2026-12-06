@@ -121,10 +121,10 @@ test('a post with comments is a sequence: comments after a warm-up, each on a di
     })
   })
   const txt = A.planText(r.items, r.set)
-  assert.match(txt, /STEP 1: NEW POST r\//)
-  assert.match(txt, /CAPTURE this post URL\./)
-  assert.match(txt, /STEP 2: COMMENT on the post from item \d+ \(use a different account from item \d+/)
-  assert.match(txt, /COMMENT on existing thread r\/\w+\/comments\//)
+  assert.match(txt, /STEP 1: NEW POST in r\//)
+  assert.match(txt, /When the post is live, copy its link and save it here\./)
+  assert.match(txt, /STEP 2: COMMENT on the post from item \d+\n\nTime: about \d\d:\d\d\n\nGo to the post you made in item \d+ \(r\/\w+\)\.\nUse a different account from the one that made the post and from the one that commented in item \d+\./)
+  assert.match(txt, /COMMENT on existing thread\n\nTime: about \d\d:\d\d\n\nGo to this post:\nLink to post: https:\/\/www\.reddit\.com\/r\/\w+\/comments\/[^\n]+\n\nThen leave this comment:\n/)
   assert.match(txt, /^PART 1 — items 1-10\. 17-20 min gap between each publication\./)
 })
 
@@ -178,7 +178,7 @@ test('order: tasks with a due date first, then the oldest; approved drafts are u
   const r = A.build(w)
   const dp = r.items.find((x) => x.draft_id === 'd1')
   assert.ok(dp); assert.equal(r.items.filter((x) => x.draft_id === 'd1' && x.type === 'post_comment').length, 2) // capped at 2 per post
-  assert.match(A.head(dp), /Post \(new\) — STEP 1: NEW POST r\/newsub/)
+  assert.match(A.head(dp), /Post \(new\) — STEP 1: NEW POST in r\/newsub/)
 })
 
 test('the team: never plan more than it can publish, and say when there is room for more brands', () => {
@@ -407,7 +407,7 @@ test('brands take turns 1, 2, 3, 4, then 1 again; every item says which brand na
   // the day's sequence rotates the same way
   const s = A.sequence({ groups: [['a', 4], ['b', 3], ['c', 3], ['d', 2]].map(([b, n]) => ({ brand_id: b, units: Array.from({ length: n }, (_, i) => ({ type: 'comment', sub: 's' + i })) })), start: NOW, set: {} })
   assert.equal(s.map((x) => x.brand_id).join(''), 'abcdabcdabca')
-  assert.match(A.itemText(m[0], 180), /\nRemark to Leave: Brand A$/)
+  assert.match(A.itemText(m[0], 180), /\n\nAlso leave this remark to that profile:\nBrand A$/)
   const r = A.build(world()); assert.ok(r.items.length && r.items.every((it) => it.brand_name))
-  assert.match(A.planText(r.items, r.set), /Remark to Leave: /)
+  assert.match(A.planText(r.items, r.set), /Also leave this remark to that profile:\n/)
 })

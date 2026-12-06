@@ -68,7 +68,7 @@ for (const theme of ['light', 'dark']) {
     await expect(page.locator('#app')).toContainText('Add more tasks for Acme Tools')
     // make the plan
     await page.click('#acc_plan button:has-text("Make today\'s plan")')
-    await expect(page.locator('#acc_plan')).toContainText('STEP 1: NEW POST r/sales', { timeout: 10000 })
+    await expect(page.locator('#acc_plan')).toContainText('STEP 1: NEW POST in r/sales', { timeout: 10000 })
     await expect(page.locator('#acc_plan')).toContainText('STEP 2: COMMENT on the post from item')
     await expect(page.locator('#acc_plan')).toContainText('ACME C2')
     await expect(page.locator('.acc-part').first()).toContainText('PART 1 — items 1-')
