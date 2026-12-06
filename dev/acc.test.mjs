@@ -384,3 +384,16 @@ test('arrange a plan: grouped by brand, posts first, comments first, by subreddi
   const w = world(); w.set.rules = [A.parseRule('posts first', B, WED)]
   const rp = A.build(w); assert.equal(rp.items[0].type, 'post'); chk(rp.items)
 })
+
+test('plain-word targets for the assistant, and a brand first in the plan', () => {
+  const B = [{ id: 'd', name: 'Dripify' }, { id: 'a', name: 'AMPM Exterminators' }, { id: 'l', name: 'Linguaschools' }]
+  assert.deepEqual(A.parseTarget('set Dripify to 20 comments a month', B, WED), { brand_id: 'd', period: 'month', comments: 20 })
+  assert.deepEqual(A.parseTarget('AMPM 3 posts and 2-3 comments per post a week', B, WED), { brand_id: 'a', period: 'week', cpp_min: 2, cpp_max: 3, posts: 3 })
+  assert.deepEqual(A.parseTarget('Linguaschools 40 comments total until 31 Dec', B, WED), { brand_id: 'l', period: 'total', comments: 40, end_on: '2026-12-31' })
+  assert.equal(A.parseTarget('Dripify 10 comments until 5 jan', B, WED).end_on, '2027-01-05')
+  assert.equal(A.targetText({ period: 'month', comments: 20 }), '20 comments on existing threads a month')
+  const r = A.build(world()), first = r.items[r.items.length - 1].brand_id
+  const k = A.arrange(r.items.map((x) => Object.assign({}, x)), 'keep', r.set, first)
+  assert.equal(k[0].brand_id, first); assert.equal(k.length, r.items.length); assert.deepEqual(A.check(k, r.set), [])
+  k.forEach((it) => { if (it.parent_pos) assert.ok(k.find((x) => x.pos === it.parent_pos).pos < it.pos) })
+})

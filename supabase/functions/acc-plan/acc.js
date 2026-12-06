@@ -389,13 +389,14 @@
 
   /* ---------- arrange a plan a certain way; a post keeps its comments after it ---------- */
   const ARRANGE = { mix: 'Brands mixed', brand: 'Grouped by brand', posts: 'Posts first', comments: 'Comments first', sub: 'By subreddit' }
-  function arrange(items, how, set) {
+  function arrange(items, how, set, firstBrand) { // firstBrand: this brand's work goes to the top (optional)
     const kids = {}, blocks = []
     items.forEach((it) => { if (it.parent_pos) (kids[it.parent_pos] = kids[it.parent_pos] || []).push(it) })
     items.forEach((it) => { if (!it.parent_pos || !items.some((x) => x.pos === it.parent_pos)) blocks.push({ head: it, kids: (kids[it.pos] || []).slice() }) })
     const isPost = (b) => b.head.type === 'post', key = (b) => String(b.head.code || b.head.brand_id || '')
     let order
-    if (how === 'brand') order = blocks.slice().sort((a, b) => key(a).localeCompare(key(b)) || a.head.pos - b.head.pos)
+    if (how === 'keep') order = blocks.slice()
+    else if (how === 'brand') order = blocks.slice().sort((a, b) => key(a).localeCompare(key(b)) || a.head.pos - b.head.pos)
     else if (how === 'posts') order = blocks.slice().sort((a, b) => (isPost(a) ? 0 : 1) - (isPost(b) ? 0 : 1) || a.head.pos - b.head.pos)
     else if (how === 'comments') order = blocks.slice().sort((a, b) => (isPost(a) ? 1 : 0) - (isPost(b) ? 1 : 0) || a.head.pos - b.head.pos)
     else if (how === 'sub') order = blocks.slice().sort((a, b) => String(a.head.sub || '').toLowerCase().localeCompare(String(b.head.sub || '').toLowerCase()) || a.head.pos - b.head.pos)
@@ -403,12 +404,49 @@
       const q = {}; blocks.forEach((b) => { (q[key(b)] = q[key(b)] || []).push(b) }); order = []; let last = null
       while (Object.values(q).some((x) => x.length)) { const ks = Object.keys(q).filter((k) => q[k].length).sort((a, b) => q[b].length - q[a].length || a.localeCompare(b)); const k = ks.find((x) => x !== last) || ks[0]; order.push(q[k].shift()); last = k }
     }
+    if (firstBrand) order = order.filter((b) => b.head.brand_id === firstBrand).concat(order.filter((b) => b.head.brand_id !== firstBrand))
     const out = []
     order.forEach((b) => { out.push(b.head); b.kids.forEach((k) => out.push(k)) })
-    if (how === 'mix' || !how) { // comments under a post move one place later when the next item is another brand
+    if ((how === 'mix' || !how) && !firstBrand) { // comments under a post move one place later when the next item is another brand
       for (let i = 0; i < out.length; i++) { const it = out[i]; if (it.parent_pos && i + 1 < out.length && out[i - 1] && out[i - 1].brand_id === it.brand_id && !out[i + 1].parent_pos && out[i + 1].brand_id !== it.brand_id) { out[i] = out[i + 1]; out[i + 1] = it; i++ } }
     }
     return renumber(out, set, items.length ? Math.min(...items.map((x) => x.at || Infinity)) : null)
+  }
+
+  /* "Dripify 20 comments a month", "set AMPM to 3 posts and 2-3 comments per post a week", "Linguaschools 40 comments total until 31 Dec" */
+  function parseTarget(text, brands, today) {
+    const t = ' ' + String(text || '').toLowerCase().replace(/[,;]/g, ' ') + ' ', out = {}
+    const b = findBrandIn(t, brands); if (b) out.brand_id = b.id
+    if (/\b(per |a |each |every )?month(ly)?\b/.test(t)) out.period = 'month'
+    else if (/\b(in )?total\b|\bcampaign\b|\buntil\b|\bby (mon|tue|wed|thu|fri|sat|sun|\d)/.test(t)) out.period = 'total'
+    else if (/\b(per |a |each |every )?week(ly)?\b/.test(t)) out.period = 'week'
+    const cpp = t.match(/(\d+)\s*(?:-|to)\s*(\d+)\s*comments?\s*(?:per|under|on each|each)\s*post/) || t.match(/(\d+)\s*comments?\s*(?:per|under|on each|each)\s*post/)
+    if (cpp) { out.cpp_min = +cpp[1]; out.cpp_max = +(cpp[2] || cpp[1]) }
+    const t2 = cpp ? t.replace(cpp[0], ' ') : t
+    const m = (re) => { const x = t2.match(re); return x ? +x[1] : null }
+    const posts = m(/(\d+)\s*(?:new\s*)?posts?\b/), com = m(/(\d+)\s*(?:thread\s*)?comments?\b/), rep = m(/(\d+)\s*repl(?:y|ies)\b/)
+    if (posts != null) out.posts = posts; if (com != null) out.comments = com; if (rep != null) out.replies = rep
+    const until = t.match(/\b(?:until|till|to|by|ends?(?: on)?)\s+(\d{4}-\d{2}-\d{2}|\d{1,2}\s+[a-z]{3,9}|[a-z]{3,9}\s+\d{1,2})\b/)
+    if (until) { const d = dayFromWords(until[1], today); if (d) out.end_on = d }
+    const buf = m(/buffer\s*(\d+)/) ?? m(/(\d+)\s*%\s*buffer/); if (buf != null) out.buffer = buf
+    if (/\b(stop|pause|turn off|don'?t plan)\b/.test(t)) out.on = false
+    return out
+  }
+  function dayFromWords(w, today) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(w)) return w
+    const M = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+    const x = w.match(/(\d{1,2})\s+([a-z]{3})/) || (w.match(/([a-z]{3})[a-z]*\s+(\d{1,2})/) || []).slice(0, 3).reverse()
+    if (!x || !x[1]) return null
+    const d = +x[1], mo = M.indexOf(String(x[2]).slice(0, 3)); if (mo < 0 || d < 1 || d > 31) return null
+    let y = +today.slice(0, 4); let s = y + '-' + String(mo + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0'); if (s < today) s = (y + 1) + s.slice(4)
+    return s
+  }
+  function targetText(t) {
+    if (!t) return 'no targets'
+    const per = { week: 'a week', month: 'a month', total: 'in total' }[t.period || 'week'], bits = []
+    if (t.posts) bits.push(t.posts + ' new post' + (t.posts == 1 ? '' : 's') + (t.cpp_max ? ' with ' + (t.cpp_min === t.cpp_max ? t.cpp_min : (t.cpp_min || 0) + '-' + t.cpp_max) + (t.cpp_max == 1 ? ' comment' : ' comments') + ' under each' : ''))
+    if (t.comments) bits.push(t.comments + ' comments on existing threads'); if (t.replies) bits.push(t.replies + ' replies')
+    return (bits.length ? bits.join(', ') : 'nothing') + ' ' + per + (t.period === 'total' && t.end_on ? ' (' + (t.start_on || 'from now') + ' to ' + t.end_on + ')' : '') + (t.on === false ? ' (planning off)' : '')
   }
 
   /* ---------- the day's live state of each planned item ---------- */
@@ -603,7 +641,7 @@
       short: res.short, capacity: { total: res.capacity.total, learned: res.capacity.learned, manual: res.capacity.manual, rows: res.capacity.rows }, wanted: res.wanted, trimmed: res.trimmed, notes: res.notes || [], rules: (res.rules || []).map(ruleText) }
   }
 
-  const ACC = { ARRANGE, arrange, periodOf, targetShare, PNAME, MONTHS, weekReport, reportText, metBrands, problems, progress, actNow, countRange, past7, weeksBack, parseRule, activeRules, ruleText, applyRules, findBrandIn, summary, TYPES, TNAME, TONE, DEF, MIN_GAP, settings, dayOf, dayMs, addDays, dow, atTime, hhmm, weekOf, workDays, isReplyLink, typeOf, stateOf, taskMap, weekCount, targetsOf, quota, brandWeek, bufferFor, statusOf,
+  const ACC = { parseTarget, dayFromWords, targetText, ARRANGE, arrange, periodOf, targetShare, PNAME, MONTHS, weekReport, reportText, metBrands, problems, progress, actNow, countRange, past7, weeksBack, parseRule, activeRules, ruleText, applyRules, findBrandIn, summary, TYPES, TNAME, TONE, DEF, MIN_GAP, settings, dayOf, dayMs, addDays, dow, atTime, hhmm, weekOf, workDays, isReplyLink, typeOf, stateOf, taskMap, weekCount, targetsOf, quota, brandWeek, bufferFor, statusOf,
     learn, capacity, units, order, pick, sequence, brandCode, build, spreadSubs, toItem, taskLabel, head, itemText, planText, renumber, check, itemState, needsPopup, snoozeUntil, alerts, evening, comsOf }
   root.ACC = ACC
   if (typeof module !== 'undefined' && module.exports) module.exports = ACC
