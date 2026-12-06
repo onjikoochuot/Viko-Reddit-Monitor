@@ -535,9 +535,51 @@
     VIKO.tool('acc_push', "Mark today's planned work as pushed to the team (approved drafts in the plan become brand tasks).", {}, [], { write: true, about: () => "push today's work to the team (" + ((U.plan && U.plan.n_items) || 0) + ' items)', run: async () => { await loadAll(true); if (!U.plan) return { error: "There is no plan for today yet. Say \"make today's plan\" first." }; if (U.plan.status === 'pushed') return { done: 'Already pushed today.' }; const r = await sb.rpc('acc_push', { p_plan: U.plan.id }); if (r.error) return { error: r.error.message }; await loadAll(true); popup(); return { done: "Pushed today's work: " + U.items.length + ' items.' } } })
     VIKO.tool('acc_tell', 'Give the Accountability planner an instruction in plain words, e.g. "skip Dripify today", "Linguaschools first", "max 15 items a day", "start at 10:00", "avoid r/marketing".', { request: { type: 'string', description: 'The instruction' } }, ['request'], { write: true, admin: true, about: (a) => 'tell the planner: "' + String(a.request || '').slice(0, 120) + '"', run: async (a) => { const r = await addRule(a.request); return r ? { done: U.msg } : { error: 'Could not save it.' } } })
     VIKO.tool('acc_week_report', 'Open the weekly report (target vs live, every link) in the Accountability partner, ready to download as PDF, Word, Excel or Text.', { brand: { type: 'string', description: 'Brand name, or empty for all brands' }, last_week: { type: 'boolean', description: 'true for last week, false for this week' } }, [], { run: async (a) => { await loadAll(); const b = a.brand ? (U.data.brands || []).find((x) => x.name.toLowerCase().includes(String(a.brand).toLowerCase())) : null; U.rb = b ? b.id : ''; U.rw = a.last_week ? A.addDays(A.weekOf(today(), 1).start, -7) : ''; ST.tab = 'acc'; ST.bid = null; redraw(); setTimeout(() => { const e = document.getElementById('acc_rep'); if (e) e.scrollIntoView({ block: 'start', behavior: 'smooth' }) }, 300); const r = repData(); return { done: 'The weekly report is open (' + (b ? b.name : 'all brands') + ', week of ' + r.week.start + '): ' + r.live + ' live of ' + r.target + ' target. Press PDF, Word, Excel or Text to download it.' } } })
+    // set a brand's targets from plain words or exact numbers; the person sees old and new before anything is saved
+    const brandBy = (n) => { const bs = (U.data && U.data.brands) || [], t = String(n || '').toLowerCase().trim(); return t ? bs.find((b) => b.name.toLowerCase() === t) || bs.find((b) => b.name.toLowerCase().includes(t)) || A.findBrandIn(' ' + t + ' ', bs) : null }
+    const newTarget = (a) => {
+      const bs = (U.data && U.data.brands) || [], words = String(a.request || '')
+      const p = words ? A.parseTarget(words + ' ' + (a.brand || ''), bs, today()) : {}
+      const b = brandBy(a.brand) || (p.brand_id && bs.find((x) => x.id === p.brand_id)); if (!b) return { error: 'Which brand? I could not find "' + (a.brand || words) + '" among the live brands.' }
+      const old = tmap()[b.id] || null, t = Object.assign({ period: 'week', posts: 0, cpp_min: 1, cpp_max: 2, comments: 0, replies: 0, days: [1, 2, 3, 4, 5, 6], week_start: 1, on: true }, old ? JSON.parse(JSON.stringify(old)) : {})
+      ;['period', 'posts', 'cpp_min', 'cpp_max', 'comments', 'replies', 'start_on', 'end_on', 'buffer', 'on'].forEach((k) => { if (p[k] !== undefined) t[k] = p[k]; if (a[k] !== undefined && a[k] !== null && a[k] !== '') t[k] = a[k] })
+      ;['posts', 'cpp_min', 'cpp_max', 'comments', 'replies'].forEach((k) => { t[k] = Math.max(0, Math.round(+t[k] || 0)) }); t.cpp_max = Math.max(t.cpp_min, t.cpp_max)
+      if (!['week', 'month', 'total'].includes(t.period)) t.period = 'week'
+      if (t.period === 'total') { t.start_on = t.start_on || today(); if (!t.end_on) t.end_on = A.addDays(t.start_on, 29) }
+      if (old && ['period', 'posts', 'cpp_min', 'cpp_max', 'comments', 'replies', 'start_on', 'end_on', 'buffer', 'on'].every((k) => String(old[k] ?? '') === String(t[k] ?? ''))) return { error: 'That is already ' + b.name + "'s target: " + A.targetText(old) + '.' }
+      return { b, old, t }
+    }
+    VIKO.tool('acc_set_target', "Set or change a brand's targets in the Accountability partner: per week, per month, or a total for a campaign with an end date. Give the brand and either a plain request (e.g. \"20 comments a month\", \"3 posts with 1-2 comments each a week\", \"40 comments total until 31 Dec\") or exact numbers. The person approves before it is saved.",
+      { brand: { type: 'string', description: 'Brand name' }, request: { type: 'string', description: 'The target in plain words' }, period: { type: 'string', enum: ['week', 'month', 'total'] }, posts: { type: 'number' }, comments: { type: 'number', description: 'Comments on existing threads' }, cpp_min: { type: 'number', description: 'Comments under each new post, at least' }, cpp_max: { type: 'number', description: 'at most' }, replies: { type: 'number' }, start_on: { type: 'string', description: 'YYYY-MM-DD' }, end_on: { type: 'string', description: 'YYYY-MM-DD (needed for a total)' } }, ['brand'],
+      { write: true, admin: true,
+        about: (a) => { const x = newTarget(a); return x.error ? 'change targets (' + x.error + ')' : 'set ' + x.b.name + "'s targets to: " + A.targetText(x.t) + (x.old ? ' (now: ' + A.targetText(x.old) + ')' : ' (no targets yet)') },
+        run: async (a) => { await loadAll(true); const x = newTarget(a); if (x.error) return { error: x.error }
+          const row = { brand_id: x.b.id, period: x.t.period, on: x.t.on !== false, code: x.t.code || null, posts: x.t.posts, cpp_min: x.t.cpp_min, cpp_max: x.t.cpp_max, comments: x.t.comments, replies: x.t.replies, week_start: x.t.week_start ?? 1, days: x.t.days || [1, 2, 3, 4, 5, 6], start_on: x.t.start_on || null, end_on: x.t.end_on || null, buffer: x.t.buffer ?? null, updated_at: new Date().toISOString(), updated_by: me.id }
+          const r = await sb.from('acc_targets').upsert(row); if (r.error) return { error: 'Could not save: ' + r.error.message }
+          await loadAll(true); redraw(); return { done: 'Saved. ' + x.b.name + ': ' + A.targetText(x.t) + '. The next plan uses it; say "make today\'s plan" to plan with it now.' } } })
+    // arrange today's plan a certain way (a post keeps its comments after it)
+    VIKO.tool('acc_arrange', "Arrange today's plan in the Accountability partner: brands mixed, grouped by brand, posts first, comments first, or by subreddit; optionally put one brand's work at the top. The person approves first.",
+      { how: { type: 'string', enum: Object.keys(A.ARRANGE) }, brand_first: { type: 'string', description: 'Brand whose work goes to the top (optional)' } }, [],
+      { write: true,
+        about: (a) => "arrange today's plan: " + (A.ARRANGE[a.how] || (a.brand_first ? 'keep the order' : A.ARRANGE.mix)) + (a.brand_first ? ', ' + ((brandBy(a.brand_first) || {}).name || a.brand_first) + ' first' : ''),
+        run: async (a) => { await loadAll(true); if (!U.plan || !U.items.length) return { error: "There is no plan for today yet. Say \"make today's plan\" first." }
+          const fb = a.brand_first ? brandBy(a.brand_first) : null; if (a.brand_first && !fb) return { error: 'I could not find the brand "' + a.brand_first + '".' }
+          const how = A.ARRANGE[a.how] ? a.how : (fb ? 'keep' : 'mix')
+          U.items = A.arrange(U.items, how, set(), fb ? fb.id : null)
+          await saveOrder(); redraw()
+          return { done: "Today's plan is arranged: " + (A.ARRANGE[how] || 'same order') + (fb ? ', ' + fb.name + ' first' : '') + '. ' + U.items.length + ' items, the gaps between them are kept. Open Accountability partner to see it.' } } })
     ;(VIKO.plans = VIKO.plans || []).push((q) => {
       const t = q.toLowerCase()
       if (/\bweekly report\b|\breport for (this|last) week\b/.test(t)) { const b = (U.data && U.data.brands || []).find((x) => t.includes(x.name.toLowerCase().split(' ')[0])); return { tool: 'acc_week_report', args: { brand: b ? b.name : '', last_week: /last week/.test(t) } } }
+      if (/\b(arrange|order|sort|reorder|rearrange)\b.*\bplan\b|\bplan\b.*\b(posts first|comments first|by brand|by subreddit|mixed)\b|\b(first|at the top|top of)\b.*\bplan\b/.test(t)) {
+        const how = /posts? first/.test(t) ? 'posts' : /comments? first/.test(t) ? 'comments' : /by brand|group/.test(t) ? 'brand' : /subreddit/.test(t) ? 'sub' : /mix/.test(t) ? 'mix' : ''
+        const fm = t.match(/\b(?:put\s+)?([a-z0-9][\w .&'-]{1,40}?)\s+(?:first|at the top)\b/), fb = fm && !/^(posts?|comments?|the|brands?)$/.test(fm[1].trim()) ? brandBy(fm[1]) : null
+        if (how || fb) return { tool: 'acc_arrange', args: { how: how || undefined, brand_first: fb ? fb.name : undefined } }
+      }
+      if (/\b(set|change|make|update)\b.*\btargets?\b|\btargets?\b.*\b(to|=)\s*\d|\b\d+\s*(new\s*)?(posts?|comments?|replies)\b.*\b(a|per|each|every|in)\s*(week|month|total)\b/.test(t)) {
+        const p = A.parseTarget(q, (U.data && U.data.brands) || [], today()), b = p.brand_id && ((U.data && U.data.brands) || []).find((x) => x.id === p.brand_id)
+        if (b) return { tool: 'acc_set_target', args: { brand: b.name, request: q } }
+      }
       if (/^\s*(tell the planner|planner)\s*[:,-]?\s*/.test(t)) return { tool: 'acc_tell', args: { request: q.replace(/^\s*(tell the planner|planner)\s*[:,-]?\s*/i, '') } }
       if (/\bpush (today'?s|the|todays) (work|plan)\b/.test(t)) return { tool: 'acc_push', args: {} }
       if (/\b(make|build|create|regenerate|redo)\b.*\b(today'?s|todays|the daily|daily) plan\b|\bplan (for )?today\b/.test(t)) return { tool: 'acc_make_plan', args: {} }
