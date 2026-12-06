@@ -353,3 +353,27 @@ test('planner settings: clear sections, problems shown next to the field, saves'
     await ctx.close()
   }
 })
+
+test('plan items read as Reddit steps on screen; Swap saves only real columns', async ({ page }) => {
+  const errors = await open(page)
+  await setup(page)
+  page.on('dialog', (d) => d.accept().catch(() => {}))
+  await page.evaluate(() => { ST.tab = 'acc'; ST.bid = null; draw() })
+  await page.click('#acc_plan button:has-text("Make today\'s plan")')
+  await expect(page.locator('#acc_plan')).toContainText('Choose the post type: Text', { timeout: 10000 })
+  await expect(page.locator('#acc_plan')).toContainText('Title (put this in the Title box):')
+  await expect(page.locator('#acc_plan')).toContainText('Also leave this remark to that profile:')
+  // swap a comment for another one of the same brand: the new row has no text-only fields
+  const bid = await page.evaluate(() => { const it = ACU.items.find((x) => x.type === 'comment'); const D = ACU.data, iso = new Date(Date.now() - 864e5).toISOString()
+    D.tasks.push({ id: 'tx9', brand_id: it.brand_id, kind: 'comment', seq: 99, sub: 'extra', thread: 'https://www.reddit.com/r/extra/comments/z9/slug/', created_at: iso, archived_at: null, trashed_at: null })
+    D.pieces.push({ id: 'px9', task_id: 'tx9', brand_id: it.brand_id, kind: 'comment', sort: 0, body: 'see [our page](https://ex.com/p)', links: [], att: ['image/jpeg'], url: null, status: 'todo' })
+    return it.id })
+  const before = await page.evaluate(() => MOCK_LOG.filter((x) => x.table === 'acc_items' && x.op === 'insert').length)
+  await page.locator('#acc_plan .acc-it[data-id="' + bid + '"] button:has-text("Swap")').click()
+  await expect.poll(() => page.evaluate(() => MOCK_LOG.filter((x) => x.table === 'acc_items' && x.op === 'insert').length)).toBeGreaterThan(before)
+  const rows = await page.evaluate(() => MOCK_LOG.filter((x) => x.table === 'acc_items' && x.op === 'insert').pop().payload)
+  ;[].concat(rows).forEach((r) => { expect(r.brand_name).toBeUndefined(); expect(r.media).toEqual({ img: 1 }) })
+  await expect(page.locator('#acc_plan')).toContainText('Put this link on the words "our page" in the comment')
+  await expect(page.locator('#acc_plan')).toContainText('image button in the comment box')
+  expect(errors).toEqual([])
+})

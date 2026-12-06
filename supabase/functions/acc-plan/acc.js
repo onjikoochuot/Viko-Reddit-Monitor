@@ -182,6 +182,14 @@
   const subOf = (s) => String(s || '').replace(/^\/?r\//i, '').trim()
   function comsOf(d) { return d && Array.isArray(d.comments) && d.comments.length ? d.comments.map((c) => (typeof c === 'string' ? c : String((c && c.body) || ''))).filter((x) => x.trim()) : String((d && d.first_comment) || '').trim() ? [String(d.first_comment)] : [] }
   /* units: a post (with the comments under it) or a single comment/reply. Tasks first (already in brand tasks), then approved drafts */
+  /* what a piece carries: images, videos, other files (the attachment list names each file's type) */
+  function mediaOf(att) {
+    const m = { img: 0, vid: 0, file: 0, any: 0 }
+    ;(Array.isArray(att) ? att : []).forEach((x) => { const t = typeof x === 'string' ? x : x && typeof x === 'object' ? String(x.t || '') : ''; if (!t) m.any++; else if (/^image\//.test(t)) m.img++; else if (/^video\//.test(t)) m.vid++; else m.file++ })
+    Object.keys(m).forEach((k) => { if (!m[k]) delete m[k] })
+    return m
+  }
+  const VIDEO_LINK = /(youtube\.com|youtu\.be|vimeo\.com|v\.redd\.it|tiktok\.com|loom\.com|streamable\.com)/i
   function units(o) { // o: {brandId, tasks, pieces, drafts, tm}
     const out = [], byT = {}
     ;(o.pieces || []).forEach((p) => { if (p.brand_id === o.brandId) (byT[p.task_id] = byT[p.task_id] || []).push(p) })
@@ -191,13 +199,13 @@
       const post = ps.find((p) => p.kind === 'post'), coms = ps.filter((p) => p.kind === 'comment')
       const base = { src: 'task', task_id: t.id, seq: t.seq || null, kind: t.kind || (post ? 'post' : 'comment'), sub: subOf(t.sub), due: t.due_on || null, at: Date.parse(t.created_at || 0) || 0 }
       if (post) {
-        if (!post.url) out.push(Object.assign({}, base, { type: 'post', piece_id: post.id, title: post.ptitle || '', body: post.body || '', links: post.links || [], att: (post.att || []).length, coms: coms.filter((c) => !c.url).map((c) => ({ piece_id: c.id, sort: c.sort || 0, body: c.body || '', links: c.links || [] })) }))
-        else coms.filter((c) => !c.url).forEach((c) => out.push(Object.assign({}, base, { type: 'post_comment', piece_id: c.id, body: c.body || '', links: c.links || [], att: (c.att || []).length, thread: post.url, postTitle: post.ptitle || '' })))
-      } else coms.filter((c) => !c.url).forEach((c) => out.push(Object.assign({}, base, { type: isReplyLink(t.thread) ? 'reply' : 'comment', piece_id: c.id, body: c.body || '', links: c.links || [], att: (c.att || []).length, thread: t.thread || '' })))
+        if (!post.url) out.push(Object.assign({}, base, { type: 'post', piece_id: post.id, title: post.ptitle || '', body: post.body || '', links: post.links || [], att: (post.att || []).length, media: mediaOf(post.att), coms: coms.filter((c) => !c.url).map((c) => ({ piece_id: c.id, sort: c.sort || 0, body: c.body || '', links: c.links || [], att: (c.att || []).length, media: mediaOf(c.att) })) }))
+        else coms.filter((c) => !c.url).forEach((c) => out.push(Object.assign({}, base, { type: 'post_comment', piece_id: c.id, body: c.body || '', links: c.links || [], att: (c.att || []).length, media: mediaOf(c.att), thread: post.url, postTitle: post.ptitle || '' })))
+      } else coms.filter((c) => !c.url).forEach((c) => out.push(Object.assign({}, base, { type: isReplyLink(t.thread) ? 'reply' : 'comment', piece_id: c.id, body: c.body || '', links: c.links || [], att: (c.att || []).length, media: mediaOf(c.att), thread: t.thread || '' })))
     })
     ;(o.drafts || []).forEach((d) => {
       if (d.brand_id !== o.brandId || d.trashed_at || d.training || d.status !== 'approved' || d.task_id) return
-      const base = { src: 'draft', draft_id: d.id, seq: null, kind: d.kind, sub: subOf(d.sub), due: null, at: Date.parse(d.approved_at || d.created_at || 0) || 0, links: d.links || [], att: (d.att || []).length }
+      const base = { src: 'draft', draft_id: d.id, seq: null, kind: d.kind, sub: subOf(d.sub), due: null, at: Date.parse(d.approved_at || d.created_at || 0) || 0, links: d.links || [], att: (d.att || []).length, media: mediaOf(d.att) }
       if (d.kind === 'post') out.push(Object.assign({}, base, { type: 'post', title: d.title || '', body: d.body || '', coms: comsOf(d).map((b, i) => ({ sort: i + 1, body: b, links: [] })) }))
       else out.push(Object.assign({}, base, { type: isReplyLink(d.thread_url) ? 'reply' : 'comment', body: d.body || '', thread: d.thread_url || '' }))
     })
@@ -329,7 +337,7 @@
   function toItem(it, code, authors) {
     const u = it.unit, c = it.com
     const o = { pos: it.pos, part: it.part, at: it.at, brand_id: it.brand_id, code, type: it.type, step: it.step, src: u.src, task_id: u.task_id || null, draft_id: u.draft_id || null, seq: u.seq, kind: u.kind, sub: u.sub,
-      piece_id: c ? c.piece_id || null : u.piece_id || null, src_sort: c ? c.sort : 0, title: it.type === 'post' ? u.title : '', body: c ? c.body : u.body, links: c ? c.links || [] : u.links || [], att: c ? 0 : u.att || 0,
+      piece_id: c ? c.piece_id || null : u.piece_id || null, src_sort: c ? c.sort : 0, title: it.type === 'post' ? u.title : '', body: c ? c.body : u.body, links: c ? c.links || [] : u.links || [], att: c ? c.att || 0 : u.att || 0, media: (c ? c.media : u.media) || {},
       thread: it.type === 'post' ? '' : it.type === 'post_comment' && it.parent ? '' : u.thread || '', post_title: u.postTitle || (c ? u.title : ''), parent_pos: it.parent_pos || null, account: it.account || '', notes: '' }
     const used = authors[String(u.sub || '').toLowerCase()]
     if (used && used.size && it.type !== 'post_comment') o.notes = 'Accounts used in r/' + u.sub + ' in the last 2 days: ' + [...used].slice(0, 4).join(', ') + '. Prefer another one.'
@@ -346,26 +354,56 @@
     return L + ' — COMMENT on existing thread'
   }
   const shortLink = (u) => String(u || '').replace(/^https?:\/\/(www\.|old\.|new\.)?reddit\.com\//i, '').replace(/\?.*$/, '') || '(thread link missing)'
-  /* one item as simple instructions, like talking to the person doing it */
+  /* one item as simple instructions, like talking to the person doing it; follows how Reddit's own screens work */
+  const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's')
+  function mediaWords(m) { // "2 images and 1 video"
+    const xs = []; if (m.img) xs.push(plural(m.img, 'image')); if (m.vid) xs.push(plural(m.vid, 'video')); if (m.any) xs.push(plural(m.any, 'image/file', 'images/files'))
+    return xs.join(' and ')
+  }
+  /* a link on certain words, written [the words](https://...) in the text: the person types the words, then puts the link on them */
+  function anchors(text) {
+    const list = []
+    const t = String(text || '').replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (all, w, u) => { list.push({ w: w.trim(), u }); return w })
+    return { text: t, list }
+  }
   function itemText(it, tz) {
     const L = [it.pos + '. ' + head(it)], add = (...xs) => { L.push(''); xs.forEach((x) => L.push(x)) }
-    const links = (it.links || []).map((x) => (typeof x === 'string' ? x : x && (x.url || x.u))).filter(Boolean)
+    const an = anchors(it.body), onWords = new Set(an.list.map((a) => a.u))
+    const links = (it.links || []).map((x) => (typeof x === 'string' ? x : x && (x.url || x.u))).filter((u) => u && !onWords.has(u))
+    const anchorSteps = (where) => an.list.forEach((a) => add('Put this link on the words "' + a.w + '" in the ' + where + ': highlight them, press the link button, and paste:', a.u))
+    const m = Object.assign({}, it.media || {}); if (it.att && !(m.img || m.vid || m.file || m.any)) m.any = it.att
+    const hasMedia = !!(m.img || m.vid || m.any), body = an.text.trim(), dl = 'Download ' + ((m.img || 0) + (m.vid || 0) + (m.any || 0) === 1 ? 'it' : 'them') + ' from the task on the brand page first.'
+    const linkHow = '(highlight the words and use the link button, or paste the link where it fits)'
     if (it.type === 'post') {
+      // Reddit's "Create post" screen: pick the type (Text, Images & Video, Link), then Title, then the body, media or URL
+      const kind = hasMedia ? 'Images & Video' : !body && links.length ? 'Link' : 'Text'
       add('Go to this subreddit:', 'Link to subreddit: https://www.reddit.com/r/' + it.sub + '/submit')
-      add('Then make a new post with this title:', it.title || '(title missing)')
-      add('And this text:', it.body || '(text missing)')
-    } else if (it.type === 'post_comment' && it.parent_pos) {
-      add('Go to the post you made in item ' + it.parent_pos + ' (r/' + it.sub + ').', 'Use a different account from the one that made the post' + ((m) => m ? ' and from the one' + (/,/.test(m[1]) ? 's' : '') + ' that commented in item' + (/,/.test(m[1]) ? 's ' : ' ') + m[1] + '.' : '.')(String(it.account || '').match(/ and items? ([\d, ]+)$/)))
-      add('Then leave this comment:', it.body || '(comment missing)')
-    } else if (it.type === 'reply') {
-      add('Go to this comment:', 'Link to comment: ' + (it.thread || '(link missing)'))
-      add('Then reply with this:', it.body || '(reply missing)')
+      add('Choose the post type: ' + kind)
+      add('Title (put this in the Title box):', it.title || '(title missing)')
+      if (kind === 'Images & Video') {
+        add('Upload the ' + mediaWords(m) + ' attached to this task. ' + dl)
+        if (m.img && m.vid) L.push('Reddit takes either images (up to 20, shown as a gallery) or one video in a post, not both: upload the images, and ask the manager about the video.')
+        else if (m.vid > 1) L.push('Reddit takes one video per post: upload the first one, and ask the manager about the rest.')
+        L.push('If the Images & Video tab is greyed out, this subreddit does not allow them: post it as Text without them and tell the manager.')
+        if (body) { add('Body text (put this in the Body text box under the ' + (m.vid && !m.img ? 'video' : 'images') + '):', body); anchorSteps('body text') }
+      } else if (kind === 'Link') {
+        add('Paste this link in the URL box:', links[0])
+        if (VIDEO_LINK.test(links[0])) L.push('Reddit shows the video player from this link.')
+      } else { add('Body text (put this in the Body text box):', body || '(body text missing)'); anchorSteps('body text') }
+      const more = kind === 'Link' ? links.slice(1) : links
+      if (more.length) add('Add ' + (more.length === 1 ? 'this link' : 'these links') + ' in the body text ' + linkHow + ':', ...more)
     } else {
-      add(it.type === 'post_comment' ? 'Go to our post:' : 'Go to this post:', 'Link to post: ' + (it.thread || '(link missing)'))
-      add('Then leave this comment:', it.body || '(comment missing)')
+      if (it.type === 'post_comment' && it.parent_pos) add('Go to the post you made in item ' + it.parent_pos + ' (r/' + it.sub + ').', 'Use a different account from the one that made the post' + ((x) => x ? ' and from the one' + (/,/.test(x[1]) ? 's' : '') + ' that commented in item' + (/,/.test(x[1]) ? 's ' : ' ') + x[1] + '.' : '.')(String(it.account || '').match(/ and items? ([\d, ]+)$/)))
+      else if (it.type === 'reply') add('Go to this comment:', 'Link to comment: ' + (it.thread || '(link missing)'))
+      else add(it.type === 'post_comment' ? 'Go to our post:' : 'Go to this post:', 'Link to post: ' + (it.thread || '(link missing)'))
+      add(it.type === 'reply' ? 'Then reply with this:' : 'Then leave this comment:', body || '(text missing)')
+      anchorSteps(it.type === 'reply' ? 'reply' : 'comment')
+      if (links.length) add('Add ' + (links.length === 1 ? 'this link' : 'these links') + ' in the ' + (it.type === 'reply' ? 'reply' : 'comment') + ' ' + linkHow + ':', ...links)
+      // Reddit comments take images and GIFs only where the subreddit allows them, and never video files
+      if (m.img || m.any) add('Add the ' + mediaWords({ img: m.img, any: m.any }) + ' attached to this task with the image button in the ' + (it.type === 'reply' ? 'reply' : 'comment') + ' box. ' + dl, 'No image button means this subreddit does not allow images in comments: post it without ' + ((m.img || 0) + (m.any || 0) === 1 ? 'the image' : 'them') + '.')
+      if (m.vid) add('Reddit comments cannot hold video files: post it without the ' + plural(m.vid, 'video') + ', or ask the manager for a link to paste instead.')
     }
-    if (links.length) add('Put these links in it:', ...links)
-    if (it.att) add('Add the ' + it.att + ' image' + (it.att === 1 ? '' : 's') + '/file' + (it.att === 1 ? '' : 's') + ' attached to the task (download them from the brand page).')
+    if (m.file) add('Reddit cannot hold the ' + plural(m.file, 'other file') + ' attached to this task (like a PDF): ask the manager for a link to use instead.')
     if (it.notes) add('Note: ' + it.notes)
     if (it.brand_name) add('Also leave this remark to that profile:', it.brand_name)
     if (it.type === 'post') add('When the post is live, copy its link and save it here.')
@@ -514,7 +552,7 @@
   /* ---------- every kind of task: what is missing before it can be published ---------- */
   function problems(it) {
     const out = [], link = String(it.thread || '')
-    if (it.type === 'post') { if (!it.sub) out.push('no subreddit'); if (!String(it.title || '').trim()) out.push('no post title'); if (!String(it.body || '').trim() && !it.att) out.push('no post text') }
+    if (it.type === 'post') { if (!it.sub) out.push('no subreddit'); if (!String(it.title || '').trim()) out.push('no post title'); if (!String(it.body || '').trim() && !it.att && !(it.links || []).length) out.push('no post text') }
     else {
       if (!String(it.body || '').trim()) out.push('no comment text')
       if ((it.type === 'comment' || it.type === 'reply') && !/reddit\.com\/|redd\.it\//i.test(link)) out.push('no Reddit link to comment under')
@@ -664,7 +702,7 @@
   }
 
   const ACC = { parseTarget, dayFromWords, targetText, ARRANGE, arrange, periodOf, targetShare, PNAME, MONTHS, weekReport, reportText, metBrands, problems, progress, actNow, countRange, past7, weeksBack, parseRule, activeRules, ruleText, applyRules, findBrandIn, summary, TYPES, TNAME, TONE, DEF, MIN_GAP, settings, dayOf, dayMs, addDays, dow, atTime, hhmm, weekOf, workDays, isReplyLink, typeOf, stateOf, taskMap, weekCount, targetsOf, quota, brandWeek, bufferFor, statusOf,
-    learn, capacity, units, order, pick, sequence, brandCode, build, spreadSubs, toItem, taskLabel, head, itemText, planText, renumber, check, itemState, needsPopup, snoozeUntil, alerts, evening, comsOf }
+    learn, capacity, units, mediaOf, anchors, order, pick, sequence, brandCode, build, spreadSubs, toItem, taskLabel, head, itemText, planText, renumber, check, itemState, needsPopup, snoozeUntil, alerts, evening, comsOf }
   root.ACC = ACC
   if (typeof module !== 'undefined' && module.exports) module.exports = ACC
 })(typeof window !== 'undefined' ? window : globalThis)
