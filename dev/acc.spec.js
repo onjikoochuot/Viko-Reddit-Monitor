@@ -377,3 +377,25 @@ test('plan items read as Reddit steps on screen; Swap saves only real columns', 
   await expect(page.locator('#acc_plan')).toContainText('image button in the comment box')
   expect(errors).toEqual([])
 })
+
+test('Find duplicates in drafts: two different comments aimed at the same Reddit post count as duplicates; the newest is kept', async ({ page }) => {
+  const errors = await open(page)
+  let msg = ''
+  page.on('dialog', (d) => { msg = d.message(); d.accept().catch(() => {}) })
+  await page.evaluate(() => {
+    const iso = (h) => new Date(Date.now() - h * 36e5).toISOString(), T = 'https://www.reddit.com/r/tools/comments/abc123/best_drill/'
+    MOCK_DB.tasks.push({ id: 'dA', brand_id: 'b1', kind: 'comment', seq: 501, sub: 'tools', thread: T, created_at: iso(5), archived_at: null, trashed_at: null })
+    MOCK_DB.tasks.push({ id: 'dB', brand_id: 'b1', kind: 'comment', seq: 502, sub: 'tools', thread: T + '?utm=x', created_at: iso(1), archived_at: null, trashed_at: null })
+    MOCK_DB.tasks.push({ id: 'dC', brand_id: 'b1', kind: 'comment', seq: 503, sub: 'tools', thread: T + 'kx9z2p1/', created_at: iso(2), archived_at: null, trashed_at: null })
+    MOCK_DB.pieces.push({ id: 'qA', task_id: 'dA', brand_id: 'b1', kind: 'comment', sort: 0, body: 'Older comment with its own words about drills', url: null, status: 'todo', hist: [] })
+    MOCK_DB.pieces.push({ id: 'qB', task_id: 'dB', brand_id: 'b1', kind: 'comment', sort: 0, body: 'A different newer comment on the very same post', url: null, status: 'todo', hist: [] })
+    MOCK_DB.pieces.push({ id: 'qC', task_id: 'dC', brand_id: 'b1', kind: 'comment', sort: 0, body: 'A reply to one comment there is its own target', url: null, status: 'todo', hist: [] })
+  })
+  await page.evaluate(async () => { await load(); ST.bid = 'b1'; draw() })
+  await page.evaluate(() => { const o = updTasks; window.__trashed = []; updTasks = async (ids, p) => { if (p && p.trashed_at) window.__trashed.push(...ids); return o(ids, p) } })
+  await page.evaluate(() => dupScan())
+  await expect.poll(() => msg).toContain('aimed at the same Reddit post')
+  await expect.poll(() => page.evaluate(() => MOCK_LOG.filter((x) => x.table === 'tasks' && x.op === 'update' && x.payload && x.payload.trashed_at).length)).toBeGreaterThan(0)
+  expect(await page.evaluate(() => window.__trashed)).toEqual(['dA', 't2'])
+  expect(errors).toEqual([])
+})
