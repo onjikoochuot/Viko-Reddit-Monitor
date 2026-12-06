@@ -229,7 +229,7 @@ test('plan options: arrange, edit the text, dismiss, trash and make a new one; m
   // monthly target in the editor
   await page.evaluate(() => { ACU.tg = 'b1'; draw() })
   await page.selectOption('#acct_period', 'month')
-  await expect(page.locator('#acc_tg')).toContainText('Comments on existing threads a month')
+  await expect(page.locator('#acc_tg')).toContainText('The work a month')
   await page.click('#acc_tg button:has-text("Save targets")')
   expect(await page.evaluate(() => MOCK_LOG.some((x) => JSON.stringify(x).includes('"period":"month"')))).toBe(true)
   expect(errors).toEqual([])
@@ -296,4 +296,34 @@ test('the assistant sets targets and arranges the plan, only after Confirm', asy
   const order = await page.evaluate(() => ACU.items.map((x) => x.brand_id))
   expect(order[0]).toBe('b1')
   expect(errors).toEqual([])
+})
+
+test('target editor: clear sections, day buttons, problems shown next to the field, Saving… feedback', async ({ browser }) => {
+  for (const [theme, w] of [['light', 1280], ['dark', 1280], ['light', 390]]) {
+    const ctx = await browser.newContext({ viewport: { width: w, height: 900 } }), page = await ctx.newPage()
+    const errors = await open(page, theme)
+    await setup(page)
+    await page.evaluate(() => { ST.tab = 'acc'; draw(); ACU.editT('b1') })
+    await expect(page.locator('#acc_tg .acc-sec')).toHaveCount(4)
+    // every working day is a big tap target
+    const box = await page.locator('#acc_tg .acc-chip span').first().boundingBox(); expect(box.height).toBeGreaterThanOrEqual(44)
+    if (process.env.SHOTS) await page.locator('#acc_tg').screenshot({ path: path.join(process.env.SHOTS, 'targets-' + theme + '-' + w + '.png') })
+    if (theme === 'light' && w === 1280) {
+      // untick every day and set at most below at least: nothing is saved, both problems show beside their fields
+      await page.evaluate(() => document.querySelectorAll('#acc_tg .acc-chip input').forEach((x) => { x.checked = false }))
+      await page.fill('#acct_cpp_min', '3'); await page.fill('#acct_cpp_max', '1')
+      const before = await page.evaluate(() => MOCK_LOG.filter((x) => x.table === 'acc_targets').length)
+      await page.click('#acct_save')
+      await expect(page.locator('#acct_days_err')).toBeVisible(); await expect(page.locator('#acct_cpp_err')).toBeVisible()
+      expect(await page.evaluate(() => MOCK_LOG.filter((x) => x.table === 'acc_targets').length)).toBe(before)
+      expect(await page.inputValue('#acct_cpp_min')).toBe('3')
+      // fix them: it saves
+      await page.locator('#acc_tg .acc-chip').first().click(); await page.fill('#acct_cpp_max', '4')
+      await page.click('#acct_save')
+      const t = await page.evaluate(() => MOCK_LOG.filter((x) => x.table === 'acc_targets' && x.op === 'upsert').pop().payload)
+      expect(t.days).toEqual([1]); expect(t.cpp_min).toBe(3); expect(t.cpp_max).toBe(4)
+    }
+    expect(errors).toEqual([])
+    await ctx.close()
+  }
 })
