@@ -41,7 +41,7 @@
     if (U.plan) { const it = await sb.from('acc_items').select('*').eq('plan_id', U.plan.id).order('pos'); U.items = (it.data || []).map(fromRow) } else U.items = []
   }
   const fromRow = (r) => Object.assign({}, r, { at: r.at ? Date.parse(r.at) : null })
-  const toRow = (it) => { const o = Object.assign({}, it, { at: it.at ? new Date(it.at).toISOString() : null }); delete o._tmp; delete o.updated_at; return o }
+  const toRow = (it) => { const o = Object.assign({}, it, { at: it.at ? new Date(it.at).toISOString() : null }); delete o._tmp; delete o.updated_at; delete o.brand_name; return o } // brand_name is for the text only, not a column
   function input() {
     const D = U.data, s = Object.assign({}, D.settings || {})
     return { today: today(), now: Date.now(), brands: D.brands, targets: tmap(), tasks: D.tasks, pieces: D.pieces, drafts: D.drafts, waiting: D.waiting || {}, profiles: D.profiles, set: s }
