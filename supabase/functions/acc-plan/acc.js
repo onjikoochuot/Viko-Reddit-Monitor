@@ -338,24 +338,38 @@
 
   /* ---------- labels and the text to hand out ---------- */
   function taskLabel(it) { return (it.code || '') + ' ' + (it.kind === 'post' || it.type === 'post' || (it.type === 'post_comment' && it.src_sort) ? 'Post' : 'C') + (it.seq ? it.seq : ' (new)') }
-  function head(it) {
+  function head(it) { // the item's title line: short and plain; the link goes in the text below, once
     const L = taskLabel(it)
-    if (it.type === 'post') return L + ' — STEP 1: NEW POST r/' + it.sub
-    if (it.type === 'post_comment') return it.parent_pos ? L + ' — STEP 2: COMMENT on the post from item ' + it.parent_pos + ' (' + (it.account || 'use a different account from item ' + it.parent_pos) + ')' : L + ' — COMMENT under our post r/' + it.sub
-    if (it.type === 'reply') return L + ' — REPLY to a comment ' + shortLink(it.thread)
-    return L + ' — COMMENT on existing thread ' + shortLink(it.thread)
+    if (it.type === 'post') return L + ' — STEP 1: NEW POST in r/' + it.sub
+    if (it.type === 'post_comment') return it.parent_pos ? L + ' — STEP 2: COMMENT on the post from item ' + it.parent_pos : L + ' — COMMENT under our post'
+    if (it.type === 'reply') return L + ' — REPLY to a comment'
+    return L + ' — COMMENT on existing thread'
   }
   const shortLink = (u) => String(u || '').replace(/^https?:\/\/(www\.|old\.|new\.)?reddit\.com\//i, '').replace(/\?.*$/, '') || '(thread link missing)'
+  /* one item as simple instructions, like talking to the person doing it */
   function itemText(it, tz) {
-    const L = [it.pos + '. ' + head(it) + (it.at ? '  [~' + hhmm(it.at, tz) + ']' : '')]
-    if (it.type === 'post') { L.push('T: ' + (it.title || '')); L.push('B: ' + (it.body || '')) }
-    else { if (it.type === 'post_comment' && !it.parent_pos && it.thread) L.push('Under: ' + it.thread); if ((it.type === 'comment' || it.type === 'reply') && it.thread) L.push('Link: ' + it.thread); L.push(it.body || '') }
+    const L = [it.pos + '. ' + head(it)], add = (...xs) => { L.push(''); xs.forEach((x) => L.push(x)) }
+    if (it.at) add('Time: about ' + hhmm(it.at, tz))
     const links = (it.links || []).map((x) => (typeof x === 'string' ? x : x && (x.url || x.u))).filter(Boolean)
-    if (links.length) L.push('Links: ' + links.join(' '))
-    if (it.att) L.push('Images/files: ' + it.att + ' attached to the task (download them from the brand page).')
-    if (it.notes) L.push('Note: ' + it.notes)
-    if (it.brand_name) L.push('Remark to Leave: ' + it.brand_name)
-    if (it.type === 'post') L.push('CAPTURE this post URL.')
+    if (it.type === 'post') {
+      add('Go to this subreddit:', 'Link to subreddit: https://www.reddit.com/r/' + it.sub + '/submit')
+      add('Then make a new post with this title:', it.title || '(title missing)')
+      add('And this text:', it.body || '(text missing)')
+    } else if (it.type === 'post_comment' && it.parent_pos) {
+      add('Go to the post you made in item ' + it.parent_pos + ' (r/' + it.sub + ').', 'Use a different account from the one that made the post' + ((m) => m ? ' and from the one' + (/,/.test(m[1]) ? 's' : '') + ' that commented in item' + (/,/.test(m[1]) ? 's ' : ' ') + m[1] + '.' : '.')(String(it.account || '').match(/ and items? ([\d, ]+)$/)))
+      add('Then leave this comment:', it.body || '(comment missing)')
+    } else if (it.type === 'reply') {
+      add('Go to this comment:', 'Link to comment: ' + (it.thread || '(link missing)'))
+      add('Then reply with this:', it.body || '(reply missing)')
+    } else {
+      add(it.type === 'post_comment' ? 'Go to our post:' : 'Go to this post:', 'Link to post: ' + (it.thread || '(link missing)'))
+      add('Then leave this comment:', it.body || '(comment missing)')
+    }
+    if (links.length) add('Put these links in it:', ...links)
+    if (it.att) add('Add the ' + it.att + ' image' + (it.att === 1 ? '' : 's') + '/file' + (it.att === 1 ? '' : 's') + ' attached to the task (download them from the brand page).')
+    if (it.notes) add('Note: ' + it.notes)
+    if (it.brand_name) add('Also leave this remark to that profile:', it.brand_name)
+    if (it.type === 'post') add('When the post is live, copy its link and save it here.')
     return L.join('\n')
   }
   function planText(items, set, title) {
