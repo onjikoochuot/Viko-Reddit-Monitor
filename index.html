@@ -2315,7 +2315,7 @@ function selPaint(k){const n=selLive(k).length,all=SELIDS[k].length,b=document.g
 function selBar(k,ids){SELIDS[k]=ids;const dl=k==='drafts'&&can('work_download');if(!ids.length||!(can('work_delete')||dl))return '';const n=selLive(k).length;
  const acts=k==='drafts'?[].concat(dl?[['Download Excel','p',"selDl('xlsx')"],['Text','',"selDl('txt')"],['CSV','',"selDl('csv')"]]:[],can('work_delete')?[['Delete selected drafts','dng',"selDo('drafts','del')"]]:[]):k==='arc'?[['Restore selected','',"selDo('arc','restore')"],['Move selected to Trash','dng',"selDo('arc','trash')"]]:[['Restore selected','',"selDo('trash','restore')"],['Delete selected forever','dng',"selDo('trash','purge')"]];
  const tip=k==='drafts'?'Tick drafts to download or delete several at once, or Select all':'Tick tasks to act on several at once, or Select all';
- return '<div class="selbar'+(n?' on':'')+'" id="selbar_'+k+'"><button class="sm selall" onclick="selAll(\''+k+'\')">'+(n&&n===ids.length?'Untick all':'Select all ('+ids.length+')')+'</button><span class="seln s">'+(n?n+' selected':tip)+'</span><span style="flex:1"></span>'+(k==='drafts'&&can('work_delete')?'<button class="sm" onclick="dupScan()" title="Find the same post or comment saved more than once, keep the newest">Find duplicates</button>':'')+acts.map(a=>'<button class="sm selact '+a[1]+'" data-l="'+a[0]+'"'+(n?'':' disabled')+' onclick="'+a[2]+'">'+a[0]+(n?' ('+n+')':'')+'</button>').join('')+'</div>'}
+ return '<div class="selbar'+(n?' on':'')+'" id="selbar_'+k+'"><button class="sm selall" onclick="selAll(\''+k+'\')">'+(n&&n===ids.length?'Untick all':'Select all ('+ids.length+')')+'</button><span class="seln s">'+(n?n+' selected':tip)+'</span><span style="flex:1"></span>'+(k==='drafts'&&can('work_delete')?'<button class="sm" onclick="dupScan()" title="Find the same post or comment saved more than once, or two comments aimed at the same Reddit post; keep the newest">Find duplicates</button>':'')+acts.map(a=>'<button class="sm selact '+a[1]+'" data-l="'+a[0]+'"'+(n?'':' disabled')+' onclick="'+a[2]+'">'+a[0]+(n?' ('+n+')':'')+'</button>').join('')+'</div>'}
 function selDl(fmt){const ids=selLive('drafts');if(!ids.length)return alert('Tick at least one draft first.');const b=ST.brands.find(x=>x.id===ST.bid);if(!b)return;
  EXP_ONLY=new Set(ids);try{bsDl(fmt,[b])}finally{EXP_ONLY=null}toast('Downloaded '+ids.length+' draft task'+(ids.length==1?'':'s'))}
 /* Drafts: find the same post or comment saved more than once in this brand, keep the newest, remove the older copies */
@@ -2324,7 +2324,12 @@ async function dupScan(){const b=ST.brands.find(x=>x.id===ST.bid);if(!b)return;i
  const tasks=ST.tasks.filter(t=>t.brand_id===b.id&&!t.archived_at&&!t.trashed_at&&(ST.pby[t.id]||[]).some(p=>!p.url));
  const when=t=>Date.parse(t.created_at||'')||0;tasks.sort((x,y)=>when(y)-when(x)); // newest first: the newest copy is kept
  const seen=new Map(),dropP=new Map(),ex=[];
- for(const t of tasks){for(const p of (ST.pby[t.id]||[]).filter(p=>!p.url)){
+ // the same target post: two draft tasks commenting on one Reddit post (even with different text) are duplicates; a reply to a specific comment is its own target
+ const tgt=t=>{const m=String(t.thread||'').match(/\/comments\/(\w+)(?:\/[^\/?#]*\/(\w+))?/i);return m?'P:'+m[1].toLowerCase()+(m[2]?'/'+m[2].toLowerCase():''):''},seenT=new Map();
+ for(const t of tasks){const ps=ST.pby[t.id]||[];if(ps.some(p=>p.kind==='post'))continue;const k=tgt(t);if(!k)continue;
+   const hit=seenT.get(k);if(!hit){seenT.set(k,t.id);continue}
+   const d=ps.filter(p=>!p.url&&p.kind==='comment');if(!d.length)continue;dropP.set(t.id,d.map(p=>p.id));if(ex.length<6)ex.push('Another comment for the same post: '+String(d[0].body||'').slice(0,60))}
+ for(const t of tasks){if(dropP.has(t.id))continue;for(const p of (ST.pby[t.id]||[]).filter(p=>!p.url)){
    const keys=p.kind==='post'?[nb(p.ptitle).length>=12?'T:'+nb(p.ptitle):'',nb(p.body).length>=20?'B:'+nb(p.body):'']:[nb(p.body).length>=15?'C:'+nb(p.body):''];
    const hit=keys.filter(Boolean).map(k=>seen.get(k)).find(Boolean);
    if(hit&&hit.t!==t.id){if(!dropP.has(t.id))dropP.set(t.id,[]);dropP.get(t.id).push(p.id);if(ex.length<6)ex.push((p.kind==='post'?'Post: ':'Comment: ')+String(p.ptitle||p.body||'').slice(0,70));continue}
@@ -2332,7 +2337,7 @@ async function dupScan(){const b=ST.brands.find(x=>x.id===ST.bid);if(!b)return;i
  if(!dropP.size)return toast('No duplicates found in the drafts of '+b.name);
  const trashT=[],delP=[];dropP.forEach((pids,tid)=>{const ps=ST.pby[tid]||[];if(ps.every(p=>p.url?false:pids.includes(p.id)))trashT.push(tid);else delP.push(...pids)});
  const nP=[...dropP.values()].reduce((a,x)=>a+x.length,0);
- if(!confirm('Found '+nP+' duplicate'+(nP==1?'':'s')+' in the drafts of '+b.name+' (the same post or comment saved more than once).\n\nThe newest copy of each is kept. '+(trashT.length?trashT.length+' draft task'+(trashT.length==1?' that is':'s that are')+' only duplicates go'+(trashT.length==1?'es':'')+' to Trash (restore within '+trashDays()+' days). ':'')+(delP.length?delP.length+' duplicate item'+(delP.length==1?' is':'s are')+' removed from drafts that also have other work. ':'')+'Published work is never touched.\n\nFor example:\n- '+ex.join('\n- ')+'\n\nRemove the duplicates?'))return;
+ if(!confirm('Found '+nP+' duplicate'+(nP==1?'':'s')+' in the drafts of '+b.name+' (the same post or comment saved more than once, or more than one comment aimed at the same Reddit post).\n\nThe newest copy of each is kept. '+(trashT.length?trashT.length+' draft task'+(trashT.length==1?' that is':'s that are')+' only duplicates go'+(trashT.length==1?'es':'')+' to Trash (restore within '+trashDays()+' days). ':'')+(delP.length?delP.length+' duplicate item'+(delP.length==1?' is':'s are')+' removed from drafts that also have other work. ':'')+'Published work is never touched.\n\nFor example:\n- '+ex.join('\n- ')+'\n\nRemove the duplicates?'))return;
  if(trashT.length&&!(await updTasks(trashT,{trashed_at:nowIso()})))return;
  for(let i=0;i<delP.length;i+=100){const{error}=await sb.from('pieces').delete().in('id',delP.slice(i,i+100)).is('url',null);if(error)return alert(error.message)}
  SEL.drafts.clear();await reload();toast('Removed '+nP+' duplicate'+(nP==1?'':'s')+(trashT.length?' ('+trashT.length+' in Trash)':''));
