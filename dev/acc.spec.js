@@ -59,7 +59,7 @@ for (const theme of ['light', 'dark']) {
     const asked = []; page.on('dialog', (d) => { asked.push(d.message()); d.accept().catch(() => {}) })
     await page.evaluate(() => { ST.tab = 'acc'; ST.bid = null; draw() })
     await expect(page.locator('#nv')).toContainText('Accountability partner')
-    await expect(page.locator('#app')).toContainText('This week', { timeout: 10000 })
+    await expect(page.locator('#app')).toContainText('Targets now', { timeout: 10000 })
     await expect(page.locator('.acc-lights')).toContainText('Acme Tools')
     await expect(page.locator('.acc-lights')).toContainText('Dripify')
     await expect(page.locator('.acc-gs').first()).toContainText('Comments on existing threads')
@@ -146,7 +146,7 @@ test('phone screen: the section, the plan, the pop-up and the brand box fit and 
   await setup(page)
   page.on('dialog', (d) => d.accept().catch(() => {}))
   await page.evaluate(() => { ST.tab = 'acc'; ST.bid = null; draw() })
-  await expect(page.locator('#app')).toContainText('This week', { timeout: 10000 })
+  await expect(page.locator('#app')).toContainText('Targets now', { timeout: 10000 })
   await page.click('#acc_plan button:has-text("Make today\'s plan")')
   await expect(page.locator('#acc_plan')).toContainText('STEP 1: NEW POST', { timeout: 10000 })
   // nothing in the section is wider than the phone (tables scroll inside their own box)
@@ -192,5 +192,72 @@ test('weekly reports: target vs live with links, downloads as Text, Word and Exc
   expect(await page.evaluate(() => window.SAVED.name)).toMatch(/^weekly-report-Acme-Tools-/)
   // the assistant opens it
   expect(await page.evaluate(() => { for (const f of VIKO.plans) { const p = f('weekly report for last week'); if (p) return p.tool } })).toBe('acc_week_report')
+  expect(errors).toEqual([])
+})
+
+test('plan options: arrange, edit the text, dismiss, trash and make a new one; monthly targets', async ({ page }) => {
+  const errors = await open(page)
+  await setup(page)
+  page.on('dialog', (d) => d.accept().catch(() => {}))
+  await page.evaluate(() => { ST.tab = 'acc'; ST.bid = null; draw() })
+  await page.click('#acc_plan button:has-text("Make today\'s plan")')
+  await expect(page.locator('#acc_plan')).toContainText('STEP 1: NEW POST', { timeout: 10000 })
+  // arrange: posts first, then grouped by brand; a post keeps its comments after it
+  await page.selectOption('#acc_arr', 'posts')
+  let its = await page.evaluate(() => ACU.items.map((x) => ({ t: x.type, pos: x.pos, par: x.parent_pos, b: x.brand_id })))
+  expect(its[0].t).toBe('post')
+  for (const x of its) if (x.par) expect(its.find((y) => y.pos === x.par).pos).toBeLessThan(x.pos)
+  await page.selectOption('#acc_arr', 'brand')
+  its = await page.evaluate(() => ACU.items.map((x) => x.brand_id))
+  expect(its.join(',')).toMatch(/^(b1,)*(b2,?)*$|^(b2,)*(b1,?)*$/)
+  // edit an item's text
+  await page.locator('.acc-it').first().locator('button:has-text("Edit text")').click()
+  await page.fill('#acce_body', 'New text from the owner')
+  await page.click('.acc-ed button:has-text("Save")')
+  expect(await page.evaluate(() => ACU.items[0].body)).toBe('New text from the owner')
+  expect(await page.evaluate(() => MOCK_LOG.some((x) => x.table === 'pieces' || JSON.stringify(x).includes('New text from the owner')))).toBe(true)
+  // dismiss: no reminder today
+  await page.locator('.acc-mnu summary').click()
+  await page.click('button:has-text("Dismiss today\'s plan")')
+  await expect(page.locator('#acc_plan')).toContainText('You dismissed today')
+  expect(await page.evaluate(() => MOCK_DB.acc_plans[0].status)).toBe('closed')
+  // trash and make a new one
+  await page.locator('.acc-mnu summary').click()
+  await page.click('button:has-text("Trash this plan and make a new one")')
+  await expect(page.locator('#acc_plan')).toContainText('STEP 1: NEW POST', { timeout: 10000 })
+  expect(await page.evaluate(() => ACU.plan && ACU.plan.status)).toBe('ready')
+  // monthly target in the editor
+  await page.evaluate(() => { ACU.tg = 'b1'; draw() })
+  await page.selectOption('#acct_period', 'month')
+  await expect(page.locator('#acc_tg')).toContainText('Comments on existing threads a month')
+  await page.click('#acc_tg button:has-text("Save targets")')
+  expect(await page.evaluate(() => MOCK_LOG.some((x) => JSON.stringify(x).includes('"period":"month"')))).toBe(true)
+  expect(errors).toEqual([])
+})
+
+test('client page: weekly report with the plan target and downloads', async ({ page }) => {
+  const errors = []
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message))
+  await page.route(/supabase-js@[\d.]+\/dist\/umd\/supabase\.min\.js/, (r) => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(path.join(__dirname, 'mock-supabase.js'), 'utf8') }))
+  await page.route(/^https:\/\/(?!cdnjs|cdn\.jsdelivr)/, (r) => r.abort())
+  await page.addInitScript(() => {
+    const d = (n) => new Date(Date.now() - n * 36e5).toISOString()
+    window.MOCK_RPC = {
+      client_report: { brand: 'Acme Tools', items: [
+        { kind: 'post', at: d(1), url: 'https://www.reddit.com/r/tools/comments/a1/x/', post_url: 'https://www.reddit.com/r/tools/comments/a1/x/', score: 5, replies: 2 },
+        { kind: 'comment', at: d(2), url: 'https://www.reddit.com/r/tools/comments/a2/y/c1/', post_url: 'https://www.reddit.com/r/tools/comments/a2/y/', score: 1, replies: 0 }] },
+      client_targets: { brand_id: 'x', period: 'week', posts: 1, cpp_min: 0, cpp_max: 0, comments: 3, replies: 0, days: [0, 1, 2, 3, 4, 5, 6] },
+    }
+  })
+  await page.goto(base + '/index.html#client=tok123')
+  await expect(page.locator('#acc_cw')).toContainText('Weekly report', { timeout: 15000 })
+  await expect(page.locator('#acc_cw')).toContainText('against the plan')
+  await expect(page.locator('#acc_cw')).toContainText('2 / 4')
+  await page.evaluate(() => { window.fsave = (name, data) => { window.SAVED = { name, data } } })
+  await page.click('#acc_cw button:has-text("Text")')
+  const saved = await page.evaluate(() => window.SAVED)
+  expect(saved.name).toMatch(/^weekly-report-Acme-Tools-\d{4}-\d{2}-\d{2}\.txt$/)
+  expect(saved.data).toContain('reddit.com/r/tools/comments/a1')
+  expect(saved.data).not.toMatch(/buffer/i); expect(saved.data).toContain('Acme Tools: 2 live of 4')
   expect(errors).toEqual([])
 })

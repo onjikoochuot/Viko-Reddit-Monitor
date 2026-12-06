@@ -339,3 +339,48 @@ test('weekly report: target vs live per brand with every link, Monday to Sunday'
   const met = A.weekReport({ weekStart: '2026-11-30', brands, targets: { b: { posts: 1, comments: 1 } }, tasks, pieces })
   assert.equal(met.brands[0].met, true)
 })
+
+test('targets per month or a campaign total: spread over the working days left, weekly share in reports', () => {
+  // December 2026 has 27 working days Mon-Sat (Sundays 6, 13, 20, 27); November has 25
+  const m = A.periodOf({ period: 'month' }, WED)
+  assert.deepEqual([m.kind, m.start, m.end, m.label], ['month', '2026-12-01', '2027-01-01', 'in December'])
+  const tasks = [{ id: 't', brand_id: 'b', kind: 'comment', thread: 'https://www.reddit.com/r/x/comments/a/b/' }]
+  const pieces = [{ id: 'p', task_id: 't', brand_id: 'b', kind: 'comment', url: 'u', status: 'live', published_at: '2026-12-01T06:00:00Z' }, { id: 'q', task_id: 't', brand_id: 'b', kind: 'comment', url: 'u', status: 'live', published_at: '2026-11-28T06:00:00Z' }]
+  const tm = A.taskMap(tasks, pieces), brand = { id: 'b', name: 'Dripify' }
+  const w = A.brandWeek({ brand, target: { period: 'month', comments: 52, buffer: 0 }, pieces, tm, today: WED, set: {} })
+  assert.equal(w.workDays.length, 27); assert.equal(w.q.comment.live, 1) // November work does not count in December
+  assert.equal(w.q.comment.daysLeft, 26); assert.equal(w.q.comment.today, 2) // 51 left / 26 days, rounded up
+  assert.match(w.reason, /^Dripify: 1 of 52 comments on existing threads done in December, 26 days left/)
+  // a campaign: 30 comments between 1 and 12 December
+  const c = A.brandWeek({ brand, target: { period: 'total', comments: 30, buffer: 0, start_on: '2026-12-01', end_on: '2026-12-12' }, pieces, tm, today: WED, set: {} })
+  assert.deepEqual([c.week.start, c.week.end, c.workDays.length, c.q.comment.live, c.q.comment.daysLeft, c.q.comment.today], ['2026-12-01', '2026-12-13', 11, 1, 10, 3])
+  assert.equal(A.brandWeek({ brand, target: { period: 'total', comments: 30, start_on: '2026-12-01', end_on: '2026-12-12' }, pieces, tm, today: '2026-12-14', set: {} }).ended, true)
+  // the weekly share of Mon 30 Nov - Sun 6 Dec: 1/25 of November's 52 + 5/27 of December's 52 = 2.08 + 9.63 -> 12
+  assert.equal(A.targetShare({ period: 'month', comments: 52 }, '2026-11-30', '2026-12-07').comment, 12)
+  assert.equal(A.targetShare({ period: 'week', comments: 7 }, '2026-11-30', '2026-12-07').comment, 7)
+  assert.equal(A.targetShare({ period: 'total', comments: 30, start_on: '2026-12-01', end_on: '2026-12-12' }, '2026-11-30', '2026-12-07').comment, 14) // 5 of 11 days
+  const rep = A.weekReport({ weekStart: '2026-11-30', brands: [brand], targets: { b: { period: 'month', comments: 52 } }, tasks, pieces })
+  assert.equal(rep.brands[0].target, 12)
+})
+
+test('arrange a plan: grouped by brand, posts first, comments first, by subreddit, mixed; comments stay after their post', () => {
+  const r = A.build(world())
+  const chk = (items) => { items.forEach((it) => { if (it.parent_pos) { const p = items.find((x) => x.pos === it.parent_pos); assert.ok(p && p.pos < it.pos && p.type === 'post') } }); assert.deepEqual(A.check(items, r.set), []) }
+  const g = A.arrange(r.items.map((x) => Object.assign({}, x)), 'brand', r.set); chk(g)
+  const codes = g.map((x) => x.code); assert.deepEqual(codes, codes.slice().sort())
+  const p = A.arrange(r.items.map((x) => Object.assign({}, x)), 'posts', r.set); chk(p)
+  assert.equal(p[0].type, 'post'); assert.notEqual(p[p.length - 1].type, 'post')
+  const c = A.arrange(r.items.map((x) => Object.assign({}, x)), 'comments', r.set); chk(c)
+  assert.equal(c[0].type, 'comment')
+  chk(A.arrange(r.items.map((x) => Object.assign({}, x)), 'sub', r.set))
+  const m = A.arrange(g.map((x) => Object.assign({}, x)), 'mix', r.set); chk(m)
+  let same = 0; for (let i = 1; i < m.length; i++) if (m[i].brand_id === m[i - 1].brand_id) same++
+  assert.ok(same <= 2, 'mixed again: ' + same)
+  // as a planner rule
+  const B = [{ id: 'bA', name: 'AMPM Exterminators' }]
+  assert.equal(A.parseRule('group by brand', B, WED).how, 'brand')
+  assert.equal(A.parseRule('posts first please', B, WED).how, 'posts')
+  assert.equal(A.parseRule('AMPM first', B, WED).kind, 'first')
+  const w = world(); w.set.rules = [A.parseRule('posts first', B, WED)]
+  const rp = A.build(w); assert.equal(rp.items[0].type, 'post'); chk(rp.items)
+})

@@ -40,9 +40,31 @@
   const atTime = (day, hhmm, tz) => { const [h, m] = String(hhmm).split(':').map(Number); return dayMs(day, tz) + (h * 60 + m) * MIN }
   const hhmm = (ms, tz) => new Date(+ms + (tz == null ? DEF.tz_min : tz) * MIN).toISOString().slice(11, 16)
   function weekOf(day, weekStart) { const ws = weekStart == null ? 1 : +weekStart, back = (dow(day) - ws + 7) % 7, start = addDays(day, -back); return { start, end: addDays(start, 7) } }
-  function workDays(week, days, endOn, startOn) {
+  function workDays(week, days, endOn, startOn) { // any window {start, end (not included)}: a week, a month or a campaign
     const on = new Set((days && days.length ? days : DEF.days).map(Number)), out = []
-    for (let i = 0; i < 7; i++) { const d = addDays(week.start, i); if (on.has(dow(d)) && (!endOn || d <= endOn) && (!startOn || d >= startOn)) out.push(d) }
+    for (let d = week.start; d < (week.end || addDays(week.start, 7)); d = addDays(d, 1)) if (on.has(dow(d)) && (!endOn || d <= endOn) && (!startOn || d >= startOn)) out.push(d)
+    return out
+  }
+  /* the target period: per week (default), per calendar month, or a total for a campaign (start date to end date) */
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+  function periodOf(tg, day, set) {
+    const k = (tg && tg.period) || 'week'
+    if (k === 'month') { const st = day.slice(0, 8) + '01', d = new Date(st + 'T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() + 1); return { kind: 'month', start: st, end: d.toISOString().slice(0, 10), label: 'in ' + MONTHS[+day.slice(5, 7) - 1] } }
+    if (k === 'total') { const st = (tg && tg.start_on) || (tg && tg.updated_at ? dayOf(Date.parse(tg.updated_at), set && set.tz_min) : day), en = tg && tg.end_on ? addDays(tg.end_on, 1) : addDays(st, 30); return { kind: 'total', start: st, end: en, label: 'for the campaign (' + st + ' to ' + addDays(en, -1) + ')' } }
+    const w = weekOf(day, tg && tg.week_start != null ? +tg.week_start : (set && set.week_start != null ? set.week_start : 1)); return { kind: 'week', start: w.start, end: w.end, label: 'this week' }
+  }
+  const PNAME = { week: 'a week', month: 'a month', total: 'in total' }
+  /* the share of a target that falls between two days (a week inside a month or a campaign); per type */
+  function targetShare(tg, from, to, set) {
+    const T = targetsOf(tg), out = {}; TYPES.forEach((k) => { out[k] = 0 }); if (!tg) return out
+    const cache = {}
+    for (let d = from; d < to; d = addDays(d, 1)) {
+      const p = periodOf(tg, d, set); if (d < p.start || d >= p.end) continue
+      const wd = cache[p.start] || (cache[p.start] = workDays(p, tg.days, p.kind === 'total' ? null : tg.end_on, p.kind === 'total' ? null : tg.start_on))
+      if (!wd.includes(d)) continue
+      TYPES.forEach((k) => { out[k] += T[k] / wd.length })
+    }
+    TYPES.forEach((k) => { out[k] = Math.round(out[k] * 100) / 100; out[k] = Math.round(out[k]) })
     return out
   }
 
@@ -93,13 +115,13 @@
     return { target, bt, live, pending, deleted, done: live, left, leftTarget: Math.max(0, target - live), daysLeft, isWork, base, today: todayN, expected, behind, extra }
   }
   function brandWeek(o) { // o: {brand, target(row), pieces, tm, today, set, learned}
-    const set = settings(o.set), tg = o.target || {}, week = weekOf(o.today, tg.week_start == null ? set.week_start : tg.week_start)
-    const wd = workDays(week, tg.days, tg.end_on, tg.start_on)
+    const set = settings(o.set), tg = o.target || {}, week = periodOf(tg, o.today, set)
+    const wd = workDays(week, tg.days, week.kind === 'total' ? null : tg.end_on, week.kind === 'total' ? null : tg.start_on)
     const cnt = weekCount(o.pieces, o.tm, o.brand.id, week, set.tz_min), T = targetsOf(tg)
     const buffer = bufferFor(tg, set, o.learned)
     const q = {}; TYPES.forEach((k) => { q[k] = quota(Object.assign({ target: T[k], buffer, workDays: wd, today: o.today }, cnt[k])) })
-    const st = statusOf(q, o.brand.name)
-    return { brand: o.brand, week, workDays: wd, buffer, q, status: st.status, reason: st.reason, ended: !!(tg.end_on && tg.end_on < o.today) }
+    const st = statusOf(q, o.brand.name, week.kind === 'week' ? '' : ' ' + week.label)
+    return { brand: o.brand, week, period: week.kind, workDays: wd, buffer, q, status: st.status, reason: st.reason, ended: !!(tg.end_on && tg.end_on < o.today) || o.today >= week.end || o.today < week.start }
   }
   function bufferFor(tg, set, learned) {
     const base = tg && tg.buffer != null && tg.buffer !== '' ? Math.max(0, +tg.buffer) : settings(set).buffer
@@ -108,7 +130,7 @@
     return base
   }
   /* green: on pace; yellow: behind but catchable (<= 1.5x the normal day); red: behind more than that, or nothing left in the week */
-  function statusOf(q, name) {
+  function statusOf(q, name, when) {
     let worst = null, rank = 0
     TYPES.forEach((k) => {
       const x = q[k]; if (!x.target) return
@@ -116,7 +138,7 @@
       if (x.live < x.target && x.behind > 0) r = x.daysLeft === 0 || x.today > x.base * 1.5 ? 2 : 1
       if (x.live < x.target && x.daysLeft === 0 && x.left > 0) r = 2
       const need = x.daysLeft ? Math.ceil(x.left / x.daysLeft) : x.left
-      const why = name + ': ' + x.live + ' of ' + x.target + ' ' + TNAME[k] + ' done, ' + x.daysLeft + ' day' + (x.daysLeft === 1 ? '' : 's') + ' left' + (x.left ? ', needs ' + need + '/day' : '')
+      const why = name + ': ' + x.live + ' of ' + x.target + ' ' + TNAME[k] + ' done' + (when || '') + ', ' + x.daysLeft + ' day' + (x.daysLeft === 1 ? '' : 's') + ' left' + (x.left ? ', needs ' + need + '/day' : '')
       if (!worst || r > rank || (r === rank && x.left > worst.left)) { worst = { why, left: x.left }; rank = r }
     })
     if (!worst) return { status: 'none', reason: name + ': no targets set' }
@@ -286,7 +308,8 @@
     const seq = sequence({ groups, start, set, first: RU.x.first })
     const codes = {}; rows.forEach((r) => { codes[r.brand.id] = r.code })
     const authors = recentAuthors(o.pieces, tm, now)
-    const items = seq.map((it) => toItem(it, codes[it.brand_id], authors))
+    let items = seq.map((it) => toItem(it, codes[it.brand_id], authors))
+    if (RU.x.order && RU.x.order !== 'mix') items = arrange(items, RU.x.order, set)
     items.forEach((it) => { const pr = problems(it); if (pr.length) it.notes = (it.notes ? it.notes + ' ' : '') + 'MISSING: ' + pr.join(', ') + '.' })
     return { day: today, brands: rows, items, short, capacity: cap, wanted, plannedTotal: items.length, trimmed, learned: L, set, rules: RU.rules, notes: RU.x.notes.map((r) => (r.brand ? r.brand + ': ' : '') + r.text) }
   }
@@ -361,6 +384,31 @@
     for (let i = 1; i < ts.length; i++) if (ts[i] - ts[i - 1] < MIN_GAP * MIN) bad.push('gap under ' + MIN_GAP + ' minutes before ' + hhmm(ts[i], set.tz_min))
     items.forEach((it) => { if (it.parent_pos) { const p = items.find((x) => x.pos === it.parent_pos); if (!p) bad.push('item ' + it.pos + ' points to a missing post'); else if (it.at && p.at && it.at - p.at < set.warm_min * MIN) bad.push('item ' + it.pos + ' comes too soon after its post') } })
     return bad
+  }
+
+
+  /* ---------- arrange a plan a certain way; a post keeps its comments after it ---------- */
+  const ARRANGE = { mix: 'Brands mixed', brand: 'Grouped by brand', posts: 'Posts first', comments: 'Comments first', sub: 'By subreddit' }
+  function arrange(items, how, set) {
+    const kids = {}, blocks = []
+    items.forEach((it) => { if (it.parent_pos) (kids[it.parent_pos] = kids[it.parent_pos] || []).push(it) })
+    items.forEach((it) => { if (!it.parent_pos || !items.some((x) => x.pos === it.parent_pos)) blocks.push({ head: it, kids: (kids[it.pos] || []).slice() }) })
+    const isPost = (b) => b.head.type === 'post', key = (b) => String(b.head.code || b.head.brand_id || '')
+    let order
+    if (how === 'brand') order = blocks.slice().sort((a, b) => key(a).localeCompare(key(b)) || a.head.pos - b.head.pos)
+    else if (how === 'posts') order = blocks.slice().sort((a, b) => (isPost(a) ? 0 : 1) - (isPost(b) ? 0 : 1) || a.head.pos - b.head.pos)
+    else if (how === 'comments') order = blocks.slice().sort((a, b) => (isPost(a) ? 1 : 0) - (isPost(b) ? 1 : 0) || a.head.pos - b.head.pos)
+    else if (how === 'sub') order = blocks.slice().sort((a, b) => String(a.head.sub || '').toLowerCase().localeCompare(String(b.head.sub || '').toLowerCase()) || a.head.pos - b.head.pos)
+    else { // mix: take brands in turn, never the same brand twice in a row when it can be avoided
+      const q = {}; blocks.forEach((b) => { (q[key(b)] = q[key(b)] || []).push(b) }); order = []; let last = null
+      while (Object.values(q).some((x) => x.length)) { const ks = Object.keys(q).filter((k) => q[k].length).sort((a, b) => q[b].length - q[a].length || a.localeCompare(b)); const k = ks.find((x) => x !== last) || ks[0]; order.push(q[k].shift()); last = k }
+    }
+    const out = []
+    order.forEach((b) => { out.push(b.head); b.kids.forEach((k) => out.push(k)) })
+    if (how === 'mix' || !how) { // comments under a post move one place later when the next item is another brand
+      for (let i = 0; i < out.length; i++) { const it = out[i]; if (it.parent_pos && i + 1 < out.length && out[i - 1] && out[i - 1].brand_id === it.brand_id && !out[i + 1].parent_pos && out[i + 1].brand_id !== it.brand_id) { out[i] = out[i + 1]; out[i + 1] = it; i++ } }
+    }
+    return renumber(out, set, items.length ? Math.min(...items.map((x) => x.at || Infinity)) : null)
   }
 
   /* ---------- the day's live state of each planned item ---------- */
@@ -455,7 +503,7 @@
     let w = weekOf(today, ws)
     for (let i = 0; i < (n || 8); i++) {
       const c = countRange(pieces, tm, brandId, dayMs(w.start, set.tz_min), dayMs(w.end, set.tz_min))
-      const target = TYPES.reduce((a, k) => a + T[k], 0), met = target ? TYPES.every((k) => c[k].live >= T[k]) : null
+      const S = tg ? targetShare(tg, w.start, w.end, set) : T, target = TYPES.reduce((a, k) => a + S[k], 0), met = target ? TYPES.every((k) => c[k].live >= S[k]) : null
       out.push({ start: w.start, end: addDays(w.end, -1), current: i === 0, c, target, live: c.total.live, deleted: c.total.deleted, pending: c.total.pending, met })
       w = { start: addDays(w.start, -7), end: w.start }
     }
@@ -467,7 +515,7 @@
     const set = settings(o.set), tm = taskMap(o.tasks, o.pieces), from = dayMs(o.weekStart, set.tz_min), to = dayMs(addDays(o.weekStart, 7), set.tz_min)
     const brands = (o.brands || []).filter((b) => !o.brandId || b.id === o.brandId)
     const out = brands.map((b) => {
-      const tg = (o.targets || {})[b.id], T = targetsOf(tg), c = countRange(o.pieces, tm, b.id, from, to)
+      const tg = (o.targets || {})[b.id], T = tg ? targetShare(tg, o.weekStart, addDays(o.weekStart, 7), set) : targetsOf(null), c = countRange(o.pieces, tm, b.id, from, to)
       const items = (o.pieces || []).filter((p) => p.brand_id === b.id && p.url && p.published_at && tm[p.task_id] && !tm[p.task_id].trashed_at && Date.parse(p.published_at) >= from && Date.parse(p.published_at) < to)
         .map((p) => { const t = tm[p.task_id], st = stateOf(p); return { type: typeOf(p, t), state: st, sub: subOf(t.sub) || (String(p.url).match(/\/r\/([^/]+)/i) || [])[1] || '', url: p.url, title: p.ptitle || p.title || '', text: p.body || p.snip || '', at: Date.parse(p.published_at), seq: t.seq || null, kind: t.kind } })
         .filter((x) => x.state === 'live' || (o.withDeleted && x.state === 'deleted') || x.state === 'pending')
@@ -480,7 +528,7 @@
     return { week: { start: o.weekStart, end: addDays(o.weekStart, 6) }, brands: out, target: sum('target'), live: sum('live'), pending: sum('pending'), deleted: sum('deleted'), met: out.filter((x) => x.met).length, withTargets: out.filter((x) => x.target).length }
   }
   function reportText(r, tz) {
-    const L = ['WEEKLY REPORT — ' + r.week.start + ' to ' + r.week.end + ' (Monday to Sunday)', 'All brands: ' + r.live + ' live of ' + r.target + ' target' + (r.pending ? ', ' + r.pending + ' being confirmed' : '') + (r.deleted ? ', ' + r.deleted + ' deleted' : '') + '. Targets met: ' + r.met + ' of ' + r.withTargets + ' brands.', '']
+    const L = ['WEEKLY REPORT — ' + r.week.start + ' to ' + r.week.end + ' (Monday to Sunday)', (r.brands.length === 1 ? r.brands[0].name : 'All brands') + ': ' + r.live + ' live of ' + r.target + ' target' + (r.pending ? ', ' + r.pending + ' being confirmed' : '') + (r.deleted ? ', ' + r.deleted + ' deleted' : '') + '. Targets met: ' + r.met + ' of ' + r.withTargets + ' brands.', '']
     r.brands.forEach((b) => {
       L.push('== ' + b.name + ' — ' + (b.met === true ? 'TARGET MET' : b.met === false ? 'target not met' : 'no target') + ' (' + b.live + ' live of ' + b.target + ')')
       b.types.forEach((t) => L.push('   ' + t.name + ': ' + t.live + ' live of ' + t.target + (t.pending ? ', ' + t.pending + ' being confirmed' : '') + (t.deleted ? ', ' + t.deleted + ' deleted' : '')))
@@ -513,6 +561,11 @@
     const raw = String(text || '').trim(), t = raw.toLowerCase(); if (!raw) return null
     const b = findBrandIn(raw, brands), until = untilOf(t, today), base = { text: raw, until, at: today }
     let m
+    if (/\bgroup(ed)? by brand\b|\bbrand by brand\b|\bone brand at a time\b/.test(t)) return Object.assign(base, { kind: 'order', how: 'brand' })
+    if (/\bposts? first\b/.test(t)) return Object.assign(base, { kind: 'order', how: 'posts' })
+    if (/\bcomments? first\b|\bposts? last\b/.test(t)) return Object.assign(base, { kind: 'order', how: 'comments' })
+    if (/\b(by|group(ed)? by) subreddits?\b/.test(t)) return Object.assign(base, { kind: 'order', how: 'sub' })
+    if (/\b(mix|mixed) (the )?brands\b/.test(t)) return Object.assign(base, { kind: 'order', how: 'mix' })
     if (/\b(skip|no work for|leave out|don'?t plan|do not plan|pause)\b/.test(t) && b) return Object.assign(base, { kind: 'skip', brand_id: b.id, brand: b.name })
     if (/\b(first|top|priority|before the others|start with)\b/.test(t) && b) return Object.assign(base, { kind: 'first', brand_id: b.id, brand: b.name })
     if ((m = t.match(/\b(?:max(?:imum)?|only|at most|no more than|cap(?: at)?)\s+(\d{1,3})\s*(?:items?|pieces?|publications?|tasks?)?/))) return Object.assign(base, { kind: 'cap', n: Math.max(1, +m[1]) })
@@ -525,7 +578,7 @@
   const activeRules = (rules, today) => (rules || []).filter((r) => r && !r.off && (!r.until || r.until >= today))
   function ruleText(r) {
     const u = r.until ? (r.until === r.at ? ' (today only)' : ' (until ' + r.until + ')') : ''
-    return ({ skip: 'Skip ' + r.brand, first: r.brand + ' goes first', cap: 'At most ' + r.n + ' items a day', start: 'Start at ' + r.time, gap: 'Gap ' + r.min + '-' + Math.max(r.min, r.max) + ' min', warm: 'Warm-up ' + r.min + '-' + Math.max(r.min, r.max) + ' min', avoid: 'Avoid r/' + r.sub + (r.brand ? ' for ' + r.brand : ''), note: 'Note' + (r.brand ? ' for ' + r.brand : '') + ': ' + r.text })[r.kind] + u
+    return ({ skip: 'Skip ' + r.brand, first: r.brand + ' goes first', cap: 'At most ' + r.n + ' items a day', start: 'Start at ' + r.time, gap: 'Gap ' + r.min + '-' + Math.max(r.min, r.max) + ' min', warm: 'Warm-up ' + r.min + '-' + Math.max(r.min, r.max) + ' min', avoid: 'Avoid r/' + r.sub + (r.brand ? ' for ' + r.brand : ''), note: 'Note' + (r.brand ? ' for ' + r.brand : '') + ': ' + r.text, order: 'Order: ' + (ARRANGE[r.how] || r.how) })[r.kind] + u
   }
   function applyRules(set, rules, today) {
     const R = activeRules(rules, today), o = Object.assign({}, set), x = { skip: new Set(), first: [], avoid: [], notes: [] }
@@ -538,6 +591,7 @@
       else if (r.kind === 'warm') { o.warm_min = r.min; o.warm_max = Math.max(r.min, r.max) }
       else if (r.kind === 'avoid') x.avoid.push(r)
       else if (r.kind === 'note') x.notes.push(r)
+      else if (r.kind === 'order') x.order = r.how
     })
     return { set: settings(o), x, rules: R }
   }
@@ -549,7 +603,7 @@
       short: res.short, capacity: { total: res.capacity.total, learned: res.capacity.learned, manual: res.capacity.manual, rows: res.capacity.rows }, wanted: res.wanted, trimmed: res.trimmed, notes: res.notes || [], rules: (res.rules || []).map(ruleText) }
   }
 
-  const ACC = { weekReport, reportText, metBrands, problems, progress, actNow, countRange, past7, weeksBack, parseRule, activeRules, ruleText, applyRules, findBrandIn, summary, TYPES, TNAME, TONE, DEF, MIN_GAP, settings, dayOf, dayMs, addDays, dow, atTime, hhmm, weekOf, workDays, isReplyLink, typeOf, stateOf, taskMap, weekCount, targetsOf, quota, brandWeek, bufferFor, statusOf,
+  const ACC = { ARRANGE, arrange, periodOf, targetShare, PNAME, MONTHS, weekReport, reportText, metBrands, problems, progress, actNow, countRange, past7, weeksBack, parseRule, activeRules, ruleText, applyRules, findBrandIn, summary, TYPES, TNAME, TONE, DEF, MIN_GAP, settings, dayOf, dayMs, addDays, dow, atTime, hhmm, weekOf, workDays, isReplyLink, typeOf, stateOf, taskMap, weekCount, targetsOf, quota, brandWeek, bufferFor, statusOf,
     learn, capacity, units, order, pick, sequence, brandCode, build, spreadSubs, toItem, taskLabel, head, itemText, planText, renumber, check, itemState, needsPopup, snoozeUntil, alerts, evening, comsOf }
   root.ACC = ACC
   if (typeof module !== 'undefined' && module.exports) module.exports = ACC
