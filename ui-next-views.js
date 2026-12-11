@@ -155,14 +155,21 @@
   /* ---------- side menu: workspace block and brand shortcuts ---------- */
   function side() {
     const nv = document.getElementById('nv'), s = ST(); if (!nv || !s || !nv.children.length) return
+    if (s.xbo == null) { try { s.xbo = !!localStorage.getItem('rm_xbo') } catch (e) { s.xbo = false } }
     if (!nv.querySelector('.xws')) {
       const w = document.createElement('div'); w.className = 'xws'
       w.innerHTML = '<span class="xws-l">V</span><span class="xws-t"><b>Viko Marketing</b><span>Reddit Monitor</span></span>'
       nv.insertBefore(w, nv.firstChild)
     }
     const old = nv.querySelector('.xbl'); const bb = [...nv.querySelectorAll(':scope>button')].find((x) => /^\s*Brands/.test(x.textContent))
-    const list = s.brands.filter((b) => !b.archived_at && b.status === 'live').sort(by('name')).slice(0, 8)
-    const sig = list.map((b) => b.id + (s.bid === b.id ? '*' : '')).join(',')
+    if (bb && !bb.dataset.xb) {
+      bb.dataset.xb = '1'
+      const tg = document.createElement('span'); tg.className = 'xbtg' + (s.xbo ? ' open' : ''); tg.setAttribute('aria-hidden', 'true'); tg.textContent = '▶'; bb.appendChild(tg)
+      bb.setAttribute('aria-expanded', s.xbo ? 'true' : 'false')
+      bb.addEventListener('click', () => { s.xbo = !s.xbo; try { localStorage.setItem('rm_xbo', s.xbo ? '1' : '') } catch (e) {} }, true)
+    }
+    const list = s.xbo ? s.brands.filter((b) => !b.archived_at && b.status === 'live').sort(by('name')) : []
+    const sig = (s.xbo ? 'o' : 'c') + list.map((b) => b.id + (s.bid === b.id ? '*' : '')).join(',')
     if (old && old.dataset.sig === sig) return
     if (old) old.remove()
     if (!bb || !list.length) return

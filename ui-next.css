@@ -355,3 +355,83 @@ html[data-ui=new] .xempty-i{width:40px;height:40px;border-radius:10px;background
 }
 html[data-ui=new] nav .xbl-i::before,html[data-ui=new] nav .xbl-i::after{display:none!important;content:none!important}
 html[data-ui=new] nav .xbl-i .ni,html[data-ui=new] nav .xbl-i svg{display:none!important}
+
+/* =================== comfort layer: roomier, clearer, like the original layout =================== */
+html[data-ui=new]{--x-bg:#EEF1F0;--x-side:#FFFFFF;--x-line:#DCE2E0;--x-line2:#C9D1CF;--x-hover:#F1F4F3;--x-press:#E6EBEA;
+  --x-shadow:0 1px 2px rgba(16,32,30,.06),0 6px 18px rgba(16,32,30,.06);--x-r:10px;--x-r-sm:9px;--x-r-lg:14px}
+html[data-ui=new][data-theme=dark]{--x-bg:#0C0D0F;--x-side:#121315;--x-panel:#17181B;--x-line:#2A2C31;--x-line2:#383B41;--x-hover:#1F2024;--x-shadow:0 1px 0 rgba(255,255,255,.03)}
+html[data-ui=new] body{font-size:15px!important;line-height:1.55!important}
+html[data-ui=new] h1{font-size:26px!important}
+html[data-ui=new] h2{font-size:19px!important}
+html[data-ui=new] h3{font-size:16px!important;margin:32px 0 12px!important}
+html[data-ui=new] .s,html[data-ui=new] .cs,html[data-ui=new] .mu{font-size:13.5px!important}
+/* sections are clear cards with space between them */
+html[data-ui=new] .cb,html[data-ui=new] .card,html[data-ui=new] .task{padding:20px 22px!important;margin:18px 0!important;border:1px solid var(--x-line)!important;box-shadow:var(--x-shadow)!important}
+html[data-ui=new] .card{margin:12px 0!important}
+html[data-ui=new] .row{gap:10px!important;margin:16px 0!important}
+html[data-ui=new] .pc{margin-top:16px!important;padding-top:16px!important}
+/* buttons: bigger, clear borders, easy to hit */
+html[data-ui=new] button,html[data-ui=new] .btn{min-height:38px;padding:0 16px!important;font-size:14px!important;font-weight:600!important;border-width:1.5px!important;border-radius:var(--x-r-sm)!important}
+html[data-ui=new] button.sm{min-height:32px!important;padding:0 12px!important;font-size:13px!important}
+html[data-ui=new] .tb:not(.p),html[data-ui=new] .mnb{border:1.5px solid var(--x-line2)!important;background:var(--x-panel)!important;color:var(--x-tx)!important;box-shadow:var(--x-shadow)!important}
+html[data-ui=new] .tb:not(.p):hover,html[data-ui=new] .mnb:hover{background:var(--x-hover)!important}
+html[data-ui=new] .tb.on:not(.p),html[data-ui=new] .mnb.on{background:var(--x-tx)!important;color:var(--x-panel)!important;border-color:var(--x-tx)!important}
+html[data-ui=new] input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),html[data-ui=new] select,html[data-ui=new] textarea{min-height:40px!important;font-size:15px!important;border-width:1.5px!important;padding:8px 12px!important;border-radius:var(--x-r-sm)!important}
+html[data-ui=new] .chip,html[data-ui=new] .chip2{font-size:12.5px!important;padding:2px 9px!important;border-radius:99px!important;font-weight:600!important}
+/* number tiles: separate cards again */
+html[data-ui=new] .kpi{gap:14px!important;border:0!important;background:transparent!important;overflow:visible!important;grid-template-columns:repeat(auto-fit,minmax(140px,1fr))!important;margin:20px 0!important}
+html[data-ui=new] .kpi>div{background:var(--x-panel)!important;border:1px solid var(--x-line)!important;border-radius:var(--x-r-lg)!important;box-shadow:var(--x-shadow)!important;padding:18px!important;font-size:13.5px!important}
+html[data-ui=new] .kpi>div:last-child{border-right:1px solid var(--x-line)!important}
+html[data-ui=new] .kpi b,html[data-ui=new] .kpi>div[class^=k-] b,html[data-ui=new] .kpi>div[class*=" k-"] b{font-size:32px!important;font-weight:700!important}
+html[data-ui=new] .kpi>div.kf.on{background:var(--x-panel)!important;box-shadow:0 0 0 2px var(--x-tx)!important}
+/* page header: more air */
+html[data-ui=new] .xph{padding:20px 40px 18px!important;margin:-36px -40px 22px!important}
+html[data-ui=new] .xph2{margin-top:10px!important}
+html[data-ui=new] .xtitle h1{font-size:26px!important}
+html[data-ui=new] .xcrumbs{font-size:14px!important}
+html[data-ui=new] .xseg{padding:3px!important;border-radius:10px!important;border:1px solid var(--x-line)}
+html[data-ui=new] .xseg button{min-height:32px!important;padding:0 14px!important;font-size:14px!important}
+html[data-ui=new] .xsearch{height:40px!important;min-width:280px!important;border-width:1.5px!important;border-radius:var(--x-r-sm)!important}
+html[data-ui=new] .xfilters{gap:10px!important;margin:0 0 18px!important;padding:12px 14px;background:var(--x-panel);border:1px solid var(--x-line);border-radius:var(--x-r-lg);box-shadow:var(--x-shadow)}
+html[data-ui=new] .xfp,html[data-ui=new] .xsel{min-height:34px!important;height:34px!important;font-size:13.5px!important}
+html[data-ui=new] .xsel select{height:32px!important;min-height:0!important;font-size:13.5px!important;border:0!important}
+/* table: taller rows, clear lines */
+html[data-ui=new] .xtable{font-size:14.5px!important}
+html[data-ui=new] .xtable th{height:44px!important;background:var(--x-hover)!important;border-bottom:1px solid var(--x-line)!important}
+html[data-ui=new] .xth{font-size:13px!important;font-weight:600!important}
+html[data-ui=new] .xtable td{height:56px!important;padding:0 14px!important;border-bottom:1px solid var(--x-line)!important}
+html[data-ui=new] .xtable th{padding:0 14px!important}
+html[data-ui=new] .xgrp td{height:42px!important;background:var(--x-hover)!important;font-size:13.5px!important}
+html[data-ui=new] .xmono{width:28px;height:28px;border-radius:8px;font-size:11.5px;line-height:28px}
+html[data-ui=new] .xbar{width:90px;height:8px;border-radius:4px}
+/* boards and grid */
+html[data-ui=new] .xboard{gap:16px!important}
+html[data-ui=new] .xcol{padding:12px!important;gap:10px!important;background:var(--x-hover)!important}
+html[data-ui=new] .xcol .xch{font-size:14.5px!important;padding:4px 6px 8px!important}
+html[data-ui=new] .xcard{padding:14px 16px!important;gap:8px!important;background:var(--x-panel)!important}
+html[data-ui=new] .xcard .xtx{font-size:14px!important}
+html[data-ui=new] .xgrid{gap:16px!important;grid-template-columns:repeat(auto-fill,minmax(250px,1fr))!important}
+/* top bar */
+html[data-ui=new] header{height:60px!important;padding:0 20px!important}
+html[data-ui=new] header .logo{font-size:16px!important}
+html[data-ui=new] header button{height:38px!important;min-height:38px!important}
+html[data-ui=new] header #rfr,html[data-ui=new] header #bell,html[data-ui=new] header #thm,html[data-ui=new] #xme{width:38px!important}
+html[data-ui=new] #xk{height:40px!important;min-width:300px}
+/* side menu: roomier, white, clear edge; brand list folds open under Brands */
+@media(min-width:1000px){
+  html[data-ui=new] body.shell header{height:60px!important}
+  html[data-ui=new] body.shell nav{top:60px!important;width:248px!important;padding:16px 12px 24px!important;gap:3px!important;background:var(--x-side)!important;border-right:1px solid var(--x-line)!important;transition:transform .2s ease!important}
+  html[data-ui=new] body.shell nav button{height:40px!important;min-height:40px!important;padding:0 12px!important;font-size:14.5px!important;gap:12px!important;border-width:0!important}
+  html[data-ui=new] body.shell nav .ni{width:18px!important;height:18px!important}
+  html[data-ui=new] body.shell main{margin-top:60px!important;margin-left:max(248px,calc(248px + (100vw - 248px - 1240px)/2))!important;max-width:1240px!important;padding:36px 40px 120px!important}
+  /* the menu button hides the side menu completely */
+  html[data-ui=new] body.shell.sbmin nav{transform:translateX(-100%)!important;width:248px!important}
+  html[data-ui=new] body.shell.sbmin main{margin-left:auto!important;margin-right:auto!important}
+}
+html[data-ui=new] nav button.on,html[data-ui=new] nav button.on:hover{background:var(--x-acc-bg)!important;color:var(--x-acc)!important;box-shadow:none!important}
+html[data-ui=new] .xws{padding:6px 10px 14px!important;margin-bottom:10px!important}
+html[data-ui=new] .xbl{margin:2px 0 8px 18px!important;padding-left:10px!important}
+html[data-ui=new] nav .xbl-i{height:34px!important;min-height:34px!important;font-size:14px!important}
+html[data-ui=new] .xbtg{margin-left:auto;transition:transform .15s;color:var(--x-mu);font-size:11px}
+html[data-ui=new] .xbtg.open{transform:rotate(90deg)}
+@media(min-width:1000px){html[data-ui=new] .xph{top:60px!important}}
