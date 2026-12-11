@@ -1,0 +1,32 @@
+name: Desktop app (Windows)
+on:
+  push:
+    tags: ['desktop-v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with: { workspaces: 'desktop/src-tauri -> target' }
+      - run: npm install
+      - run: npx tauri icon ../icons/icon-512.png
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: desktop
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'desktop-latest' }}
+          releaseName: 'Reddit Monitor for Windows ${{ github.ref_type == ''tag'' && github.ref_name || '''' }}'
+          releaseBody: 'Download the file ending in -setup.exe, double-click it, and Reddit Monitor opens in its own window. It does not need Brave or any other browser.'
+          releaseDraft: false
+          prerelease: false
