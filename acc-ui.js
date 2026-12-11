@@ -68,9 +68,13 @@
   function kindOf(b, t) {
     const D = U.data || {}, n = {}; let ready = []
     try { ready = A.units({ brandId: b.id, tasks: D.tasks || [], pieces: D.pieces || [], drafts: D.drafts || [], tm: {} }) } catch (e) {}
-    ready.forEach((u) => { n[u.type] = (n[u.type] || 0) + 1 })
+    let pc = 0; ready.forEach((u) => { n[u.type] = (n[u.type] || 0) + 1; if (u.type === 'post') pc += (u.coms || []).length })
     const tt = t && t.on !== false ? (A.targetText ? A.targetText(t) : '') : ''
-    const rd = ALLT.filter((k) => n[k]).map((k) => n[k] + ' ' + TL[k].toLowerCase()).join(', ')
+    const pl = (x, a, b) => x + ' ' + (x === 1 ? a : b)
+    const rd = [n.post ? pl(n.post, 'post', 'posts') + (pc ? ' (with ' + pl(pc, 'comment', 'comments') + ' under ' + (n.post === 1 ? 'it' : 'them') + ')' : '') : '',
+      n.post_comment ? pl(n.post_comment, 'comment', 'comments') + ' still to add under our live posts' : '',
+      n.comment ? pl(n.comment, 'comment', 'comments') + ' on other threads' : '',
+      n.reply ? pl(n.reply, 'reply', 'replies') + ' to comments' : ''].filter(Boolean).join(', ')
     return (tt ? 'Target: ' + tt + '. ' : '') + (rd ? 'Ready: ' + rd + '.' : 'No work ready to plan.')
   }
   function choicesHtml() {
@@ -498,7 +502,8 @@
     const lines = c.brands ? Object.keys(c.brands).filter((id) => names[id]).map((id) => { const x = c.brands[id]; return '<li><b>' + h(names[id]) + '</b>: ' + h(T(x.types || c.types)) + (x.max ? ', max ' + x.max + ' a day' : '') + (x.min ? ', at least ' + x.min : '') + '</li>' }) : []
     return '<div class="cb acc-setcard"><div class="row" style="margin:0;align-items:center"><b>Daily plan settings</b><span class="s">which brands, which types and how many go into each day\'s plan</span><span style="flex:1"></span>' + (admin() ? '<button class="p" onclick="ACU.chooser(\'set\')">Change settings</button>' : '') + '</div>'
       + '<p class="s" style="margin:6px 0 0">' + (c.brands ? 'Only the brands below.' : 'All live brands.') + ' Types: ' + h(T(c.types)) + '.' + (c.max_brand ? ' Max ' + c.max_brand + ' per brand.' : '') + (c.min_brand ? ' At least ' + c.min_brand + ' per brand.' : '') + (c.max_total ? ' Max ' + c.max_total + ' in total.' : '') + '</p>'
-      + (lines.length ? '<ul class="acc-setlist" style="margin:6px 0 0 18px;padding:0">' + lines.join('') + '</ul>' : '') + '</div>' + (U.chOpen && U.chSet ? choicesHtml() : '')
+      + (lines.length ? '<ul class="acc-setlist" style="margin:6px 0 0 18px;padding:0">' + lines.join('') + '</ul>' : '')
+      + '<details style="margin-top:8px"' + (U.kOpen ? ' open' : '') + ' ontoggle="ACU.kOpen=this.open"><summary class="s"><b>What each brand has</b> (targets and drafts ready)</summary><ul style="margin:6px 0 0 18px;padding:0">' + planBrands().map((b) => '<li><b>' + h(b.name) + '</b>: ' + h(kindOf(b, tmap()[b.id])) + '</li>').join('') + '</ul></details></div>' + (U.chOpen && U.chSet ? choicesHtml() : '')
   }
   function planHtml(p, r) {
     const byId = piecesById(), s = set()
