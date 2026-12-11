@@ -223,3 +223,168 @@ test('samples: mixed brands, duplicates, WhatsApp, loose sentences', () => {
   assert.ok(w[0].pieces[0].body.startsWith('We have 1920s oak under the carpet. 🪵\nNot sure'))
   assert.deepEqual(shape(read('11-labels-loose.txt')), ['post:1', 'comment:1', 'post:1'])
 })
+
+// ---------- new layouts: order columns, two sheets, numbered plans, WhatsApp, Word labels ----------
+const csv = (txt) => { const rows = []; let row = [], cur = '', q = false; for (let i = 0; i < txt.length; i++) { const c = txt[i]; if (q) { if (c === '"' && txt[i + 1] === '"') { cur += '"'; i++ } else if (c === '"') q = false; else cur += c } else if (c === '"') q = true; else if (c === ',') { row.push(cur); cur = '' } else if (c === '\n') { row.push(cur); rows.push(row); row = []; cur = '' } else if (c !== '\r') cur += c } if (cur || row.length) { row.push(cur); rows.push(row) } const h = rows[0]; return rows.slice(1).map((r) => Object.fromEntries(h.map((k, i) => [k, r[i]]))) }
+const autoMap = (rows) => { const m = {}; Object.keys(rows[0]).forEach((h) => { m[h] = X.colGuess(h, rows.map((r) => r[h])).f }); return m }
+const RCOM = 'https://www.reddit.com/r/pestcontrol/comments/q1w2e3/wasps_nest/k1a2b3c'
+
+test('layout 1: Order ID / Type / Target / Comment to post gives one task per row', () => {
+  const rows = csv(fs.readFileSync(path.join(SAMPLES, '12-order-columns.csv'), 'utf8'))
+  const map = autoMap(rows)
+  assert.equal(map['Order ID'], 'task'); assert.equal(map.Type, 'type'); assert.equal(map.Target, 'thread'); assert.equal(map['Comment to post'], 'comment')
+  const ts = X.vet(X.rowsToTasks(rows, map))
+  assert.equal(ts.length, 3)
+  assert.deepEqual(ts.map((t) => t.code), ['ORD-1001', 'ORD-1002', 'ORD-1003'])
+  assert.equal(ts[0].label, 'ORD-1001')
+  assert.equal(X.kindOf(ts[0]), 'post'); assert.equal(ts[0].sub, 'pestcontrol'); assert.equal(ts[0].thread, '')
+  assert.equal(ts[0].pieces[0].ptitle, 'Anyone dealt with ants in a kitchen?'); assert.equal(ts[0].pieces[0].body, 'Tried vinegar, no luck.')
+  assert.equal(X.kindOf(ts[1]), 'comment'); assert.equal(ts[1].thread, TH.replace(/\/$/, '')); assert.equal(ts[1].sub, 'tools'); assert.equal(ts[1].pieces[0].body, 'Brushless is worth the extra money.')
+  assert.equal(X.kindOf(ts[2]), 'reply'); assert.equal(ts[2].thread, REPLY.replace(/\/$/, ''))
+})
+
+test('layout 2: Posts + Comments sheets; reply keeps the parent comment link; seeding note is a note, not body', () => {
+  const sheets = JSON.parse(fs.readFileSync(path.join(SAMPLES, '16-two-sheets.json'), 'utf8'))
+  const ts = X.vet(X.sheetsToTasks(sheets))
+  assert.equal(ts.length, 2)
+  const [p, c] = ts
+  assert.equal(X.kindOf(p), 'post'); assert.equal(p.sub, 'pestcontrol')
+  assert.equal(p.pieces[0].ptitle, 'Wasps nest under the deck')
+  assert.equal(p.pieces[0].body, 'Found a nest this morning. Should I spray it or call someone?')
+  assert.match(p.note, /warm up the account first/i)
+  assert.equal(X.kindOf(c), 'reply'); assert.equal(c.thread, RCOM); assert.equal(c.sub, 'pestcontrol')
+  assert.equal(c.pieces[0].body, 'Call a pro, a nest that size is not a DIY job.')
+  assert.equal(c.note, 'seed this after 2 hours')
+  assert.ok(!/seed|Responding|Actual/i.test(c.pieces[0].body))
+})
+
+test('layout 3: numbered plan, STEP 2 comment goes under the post of item 1, instructions dropped', () => {
+  const src = fs.readFileSync(path.join(SAMPLES, '13-plan-steps.txt'), 'utf8')
+  const ts = X.vet(X.parseText(src))
+  assert.equal(ts.length, 1)
+  const t = ts[0]
+  assert.equal(X.kindOf(t), 'post+'); assert.equal(t.code, 'Post17'); assert.equal(t.brandCode, 'AMPM'); assert.equal(t.sub, 'pestcontrol')
+  assert.equal(t.pieces[0].ptitle, 'Ants keep coming back to my kitchen, what actually works?')
+  assert.equal(t.pieces[0].body, 'We cleaned everything and they still return every week.\nAny advice that really worked for you?')
+  assert.equal(t.pieces.length, 2)
+  assert.equal(t.pieces[1].kind, 'comment'); assert.equal(t.pieces[1].code, 'C45'); assert.equal(t.pieces[1].brandCode, 'AMPM')
+  assert.match(t.pieces[1].body, /^Bait stations worked for us\./)
+  assert.ok(!/CAPTURE|URL/i.test(JSON.stringify(t.pieces)))
+  assert.equal(X.confident(ts, src), true)
+})
+
+test('layout 3b: a plan comment can also point at a link, and brand codes from the page are known', () => {
+  const src = `1. ZZ Post1 — STEP 1: NEW POST r/diy\nT: Hello\nB: A body that is long enough.\n2. ZZ Cm2 — STEP 2: COMMENT on ${TH}\nA comment elsewhere.`
+  const ts = X.vet(X.parseText(src, { brands: [{ code: 'ZZ', name: 'Zed Co' }] }))
+  assert.equal(ts.length, 2)
+  assert.equal(ts[0].brandCode, 'ZZ'); assert.equal(ts[0].brandName, 'Zed Co'); assert.equal(ts[0].code, 'Post1')
+  assert.equal(ts[1].thread, TH.replace(/\/$/, ''))
+})
+
+test('layout 4: WhatsApp prefixes are stripped, codes and notes read', () => {
+  const ts = X.vet(X.parseText(fs.readFileSync(path.join(SAMPLES, '14-whatsapp-plan.txt'), 'utf8')))
+  assert.equal(ts.length, 1)
+  const t = ts[0]
+  assert.equal(t.code, 'Post20'); assert.equal(t.brandCode, 'AMPM'); assert.equal(t.sub, 'pestcontrol')
+  assert.equal(t.pieces[0].ptitle, 'Wasps nest under the deck')
+  assert.equal(t.pieces[0].body, 'Found a nest this morning. Should I spray it or call someone?')
+  assert.equal(t.note, 'warm up the account first')
+  assert.ok(!/\[12\/10|Dana/.test(JSON.stringify(t)))
+})
+
+test('layout 5: Word-style labels (Post Title, Post Body, Responding to comment, Actual Comment) are removed', () => {
+  const ts = X.vet(X.parseText(fs.readFileSync(path.join(SAMPLES, '15-word-labels.txt'), 'utf8')))
+  assert.equal(ts.length, 2)
+  const [r, p] = ts
+  assert.equal(X.kindOf(r), 'reply'); assert.equal(r.thread, REPLY.replace(/\/$/, '')); assert.equal(r.code, 'Reply5'); assert.equal(r.brandCode, 'LS'); assert.equal(r.sub, 'tools')
+  assert.equal(r.pieces[0].body, 'Great point, the battery platform decides everything.')
+  assert.equal(r.note, 'Seed this after 2 hours.')
+  assert.equal(X.kindOf(p), 'post'); assert.equal(p.brandCode, 'CC'); assert.equal(p.sub, 'paintinghelp')
+  assert.equal(p.pieces[0].ptitle, 'Which paint finish for a kitchen?'); assert.equal(p.pieces[0].body, 'Matte or satin, what did you pick?')
+})
+
+test('label words are removed: T:, B:, Text:, Comment:, Actual Comment: (text and spreadsheet cells)', () => {
+  const ts = X.vet(X.parseText(`Subreddit: r/diy\nT: A title here\nB: A body here\nThread: ${TH2}\nText: just a comment`))
+  assert.equal(ts[0].pieces[0].ptitle, 'A title here'); assert.equal(ts[0].pieces[0].body, 'A body here')
+  const c = X.vet(X.parseText(`Thread: ${TH2}\nText: just a comment`))
+  assert.equal(c[0].pieces[0].body, 'just a comment')
+  assert.equal(X.stripLead('Actual Comment: Comment: hello'), 'hello')
+  const rows = [{ Type: 'comment', Target: TH2, Text: 'Comment: stripped cell text.' }]
+  assert.equal(X.rowsToTasks(rows, { Type: 'type', Target: 'thread', Text: 'text' })[0].pieces[0].body, 'stripped cell text.')
+})
+
+test('notes: seeding and warm-up sentences go to note, normal text stays', () => {
+  const r = X.pullNotes('Great tip, thanks for sharing. Seed this after 2 hours. I will try it.')
+  assert.equal(r.text, 'Great tip, thanks for sharing. I will try it.'); assert.equal(r.note, 'Seed this after 2 hours.')
+  assert.equal(X.pullNotes('I seed my lawn every autumn.').note, '')
+  const ts = X.parseText(`Thread: ${TH}\nComment: Nice drill.\nWarm up the account first`)
+  assert.equal(ts[0].pieces[0].body, 'Nice drill.'); assert.equal(ts[0].note, 'Warm up the account first')
+})
+
+test('codes: brand codes AMPM LS CC CA AS VL GT and codes from the page', () => {
+  for (const b of ['AMPM', 'LS', 'CC', 'CA', 'AS', 'VL', 'GT']) { const t = X.applyCode(X.newTask(), b + ' Post9'); assert.equal(t.brandCode, b); assert.equal(t.code, 'Post9') }
+  const t = X.applyCode(X.newTask(), 'QQ-7', { brands: [{ code: 'qq', name: 'Quill' }] })
+  assert.equal(t.brandCode, 'QQ'); assert.equal(t.code, '7'); assert.equal(t.brandName, 'Quill')
+  assert.equal(X.applyCode(X.newTask(), 'ASAP thing').brandCode, undefined)
+})
+
+// ---------- learning ----------
+test('learnFix: re-mapped column, brand alias, label word to strip, kind change', () => {
+  const before = X.newTask({ brandName: 'BD', colmap: { Words: 'ignore' }, pieces: [{ kind: 'post', ptitle: 'Hello', body: 'Msg: this is the real text', links: [] }, { kind: 'post', ptitle: '', body: 'Great tip, thanks a lot', links: [] }] })
+  const after = X.newTask({ brandName: 'Brightdesk', bid: 'b2', colmap: { Words: 'text' }, pieces: [{ kind: 'post', ptitle: 'Hello', body: 'this is the real text', links: [] }, { kind: 'comment', body: 'Great tip, thanks a lot', links: [] }] })
+  const r = X.learnFix(before, after)
+  assert.deepEqual(r.find((x) => x.kind === 'col'), { kind: 'col', key: 'words', rule: { f: 'text' } })
+  assert.deepEqual(r.find((x) => x.kind === 'brandalias'), { kind: 'brandalias', key: 'bd', rule: { b: 'b2', name: 'BD' } })
+  assert.deepEqual(r.find((x) => x.kind === 'label'), { kind: 'label', key: 'msg', rule: { f: 'strip' } })
+  assert.deepEqual(r.find((x) => x.kind === 'aiex').rule, { s: 'Great tip, thanks a lot', k: 'comment' })
+  assert.deepEqual(X.learnFix(before, before), [])
+  // built-in labels are never turned into 'strip' rules
+  assert.equal(X.learnFix(X.newTask({ pieces: [{ kind: 'post', body: 'Title: abc def ghi', links: [] }] }), X.newTask({ pieces: [{ kind: 'post', body: 'abc def ghi', links: [] }] })).length, 0)
+})
+test('learned label rule "strip" is used by the text and the sheet reader', () => {
+  const learned = (k) => (k === 'msg' ? 'strip' : '')
+  const ts = X.parseText(`Thread: ${TH}\nComment: first line\nMsg: second line`, { label: learned })
+  assert.equal(ts[0].pieces.length, 1); assert.equal(ts[0].pieces[0].body, 'first line\nsecond line')
+  const t2 = X.parseText(`Thread: ${TH}\nMsg: only this`, { label: learned })
+  assert.equal(t2[0].pieces[0].body, 'only this')
+  const rows = [{ Type: 'comment', Target: TH2, Words: 'Msg: cell text' }]
+  assert.equal(X.rowsToTasks(rows, { Type: 'type', Target: 'thread', Words: 'text' }, { label: learned })[0].pieces[0].body, 'cell text')
+})
+test('learned rules from learnFix flow into the AI examples', () => {
+  const ex = X.examples(X.learnFix(X.newTask({ pieces: [{ kind: 'post', body: 'Great tip, thanks', links: [] }] }), X.newTask({ pieces: [{ kind: 'comment', body: 'Great tip, thanks', links: [] }] })))
+  assert.equal(ex.length, 1); assert.match(ex[0], /Great tip, thanks/)
+})
+
+// ---------- examples for the AI, and confidence ----------
+test('pastExamples: one per kind, short, under 1200 characters', () => {
+  const long = 'word '.repeat(400)
+  const tasks = [
+    X.newTask({ sub: 'tools', code: 'P1', pieces: [{ kind: 'post', ptitle: 'Best drill?', body: long, links: [] }] }),
+    X.newTask({ sub: 'diy', pieces: [{ kind: 'post', ptitle: 'Which saw?', body: 'Short body about saws and blades.', links: [] }] }),
+    X.newTask({ sub: 'x', thread: TH, pieces: [{ kind: 'comment', body: 'Brushless is worth it.', links: [] }] }),
+    X.newTask({ sub: 'x', thread: REPLY, reply: true, pieces: [{ kind: 'comment', body: 'Agreed on the battery.', links: [] }] }),
+    X.newTask({ sub: 'HomeImprovement', pieces: [{ kind: 'post', ptitle: 'Floors', body: long, links: [] }, { kind: 'comment', body: 'Test sand a corner first.', links: [] }] }),
+  ]
+  const out = X.pastExamples(tasks, 4)
+  const lines = out.split('\n')
+  assert.equal(lines.length, 4); assert.ok(out.length <= 1200)
+  assert.match(lines[0], /new post\)/); assert.match(lines[0], /Short body about saws/)
+  assert.match(lines[1], /comment on a thread/); assert.match(lines[2], /reply to a comment/); assert.match(lines[3], /with comments/)
+  assert.match(lines[3], /Test sand a corner first/)
+  assert.equal(X.pastExamples(tasks, 2).split('\n').length, 2)
+  assert.equal(X.pastExamples([], 4), '')
+  // flat rows (kind, sub, thread, title, body, code) work too
+  assert.match(X.pastExamples([{ kind: 'reply', thread: REPLY, body: 'Thanks!', code: 'R9' }], 3), /reply to a comment.*R9/)
+})
+test('confident: good reading needs no AI; guesses, gaps and leftovers do', () => {
+  const good = 'Thread: ' + TH + '\nComment: A real comment here.'
+  assert.equal(X.confident(X.vet(X.parseText(good)), good), true)
+  const loose = fs.readFileSync(path.join(SAMPLES, '11-labels-loose.txt'), 'utf8')
+  assert.equal(X.confident(X.vet(X.parseText(loose)), loose), false, 'unlabeled paragraphs are only guesses')
+  const nolink = 'Comment: lonely comment with no thread'
+  assert.equal(X.confident(X.vet(X.parseText(nolink)), nolink), false)
+  const extra = 'Title: A\nBody: short body here\n\nPlease also remember the client wants weekly reports sent every Monday morning.'
+  assert.equal(X.confident(X.vet(X.fromAI([{ k: 'post', title: 'A', body: 'short body here' }])), extra), false, 'text nobody used')
+  assert.equal(X.confident([], ''), false)
+  assert.equal(X.confident([X.newTask({ pieces: [{ kind: 'post', ptitle: '', body: '', links: [] }] })]), false)
+})

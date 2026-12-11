@@ -1,0 +1,10 @@
+Task: LS Reply5
+Subreddit: r/tools
+Responding to comment: https://www.reddit.com/r/tools/comments/abc123/best_cordless_drill/kx9z2p1/
+Actual Comment: Great point, the battery platform decides everything.
+Seed this after 2 hours.
+
+Task: CC Post6
+Post Title: Which paint finish for a kitchen?
+Post Body: Matte or satin, what did you pick?
+Subreddit: paintinghelp

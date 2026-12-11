@@ -437,3 +437,39 @@ test('Reddit-aware steps: post type, Title and Body text boxes, images, videos, 
   const r = A.build(world()), p = r.items.find((x) => x.type === 'post')
   assert.ok(p && p.media && typeof p.media === 'object')
 })
+
+test('plan choices: types, picked brands with their own types, max and min per brand, max in total, and what was left out', () => {
+  const w = world()
+  // only comments on existing threads
+  const r1 = A.build(Object.assign(world(), { choices: { types: ['comment'] } }))
+  assert.ok(r1.items.length && r1.items.every((x) => x.type === 'comment'))
+  // Linguaschools only posts (with their comments), Dripify only comments, AMPM not picked
+  const r2 = A.build(Object.assign(world(), { choices: { brands: { bL: { types: ['post', 'post_comment'] }, bD: { types: ['comment'] } } } }))
+  assert.ok(!r2.items.some((x) => x.brand_id === 'bA'))
+  assert.ok(r2.items.filter((x) => x.brand_id === 'bL').every((x) => x.type === 'post' || x.type === 'post_comment'))
+  assert.ok(r2.items.filter((x) => x.brand_id === 'bD').every((x) => x.type === 'comment'))
+  assert.ok(r2.leftText.some((t) => /AMPM.*not picked/.test(t)))
+  // max 2 per brand: every brand at most 2, and the plan says what waits for tomorrow
+  const r3 = A.build(Object.assign(world(), { choices: { max_brand: 2 } }))
+  ;['bA', 'bL', 'bD'].forEach((b) => assert.ok(r3.items.filter((x) => x.brand_id === b).length <= 2))
+  assert.ok(r3.leftText.some((t) => /Linguaschools: \d+ of \d+ left for tomorrow because of the max 2 per brand/.test(t)), r3.leftText.join('|'))
+  // a brand's own max beats the default
+  const r4 = A.build(Object.assign(world(), { choices: { max_brand: 2, brands: { bA: { max: 4 }, bL: {}, bD: {} } } }))
+  assert.ok(r4.items.filter((x) => x.brand_id === 'bA').length > 2)
+  // max in total
+  const r5 = A.build(Object.assign(world(), { choices: { max_total: 5 } }))
+  assert.equal(r5.items.length, 5)
+  assert.ok(r5.leftText.some((t) => /max 5 in total/.test(t)))
+  // at least 12 per brand: more ready work is added beyond today's share
+  const base = A.build(world()).items.filter((x) => x.brand_id === 'bA').length
+  const r6 = A.build(Object.assign(world(), { choices: { min_brand: base + 3 } }))
+  assert.ok(r6.items.filter((x) => x.brand_id === 'bA').length >= base + 3)
+  // a saved default is used when no choices are given
+  const r7 = A.build(Object.assign(world(), { set: { team_cap: 200, plan_choices: { types: ['comment'] } } }))
+  assert.ok(r7.items.every((x) => x.type === 'comment'))
+  // plain words for the assistant
+  const c = A.parseChoices('only comments, max 3 per brand, 20 in total', w.brands)
+  assert.deepEqual(c.types, ['comment']); assert.equal(c.max_brand, 3); assert.equal(c.max_total, 20)
+  const c2 = A.parseChoices('Linguaschools only posts; Dripify only comments; everything for AMPM', w.brands)
+  assert.deepEqual(c2.brands.bL.types, ['post']); assert.deepEqual(c2.brands.bD.types, ['comment']); assert.equal(c2.brands.bA.types, null)
+})

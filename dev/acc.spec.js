@@ -335,7 +335,7 @@ test('planner settings: clear sections, problems shown next to the field, saves'
     await setup(page)
     page.on('dialog', (d) => d.accept().catch(() => {}))
     await page.evaluate(() => { ST.tab = 'acc'; ACU.setOpen = true; draw() })
-    await expect(page.locator('#acc_set .acc-sec')).toHaveCount(4, { timeout: 10000 })
+    await expect(page.locator('#acc_set .acc-sec')).toHaveCount(5, { timeout: 10000 })
     if (process.env.SHOTS) await page.locator('#acc_set').screenshot({ path: path.join(process.env.SHOTS, 'settings-' + theme + '-' + w + '.png') })
     if (theme === 'light' && w === 1280) {
       await page.fill('#accs_gap_min', '25'); await page.fill('#accs_gap_max', '20')
@@ -397,5 +397,58 @@ test('Find duplicates in drafts: two different comments aimed at the same Reddit
   await expect.poll(() => msg).toContain('aimed at the same Reddit post')
   await expect.poll(() => page.evaluate(() => MOCK_LOG.filter((x) => x.table === 'tasks' && x.op === 'update' && x.payload && x.payload.trashed_at).length)).toBeGreaterThan(0)
   expect(await page.evaluate(() => window.__trashed)).toEqual(['dA', 't2'])
+  expect(errors).toEqual([])
+})
+
+test('make today\'s plan with choices; the Today box; remove and undo (light, dark, phone)', async ({ browser }) => {
+  for (const [theme, w] of [['light', 1280], ['dark', 1280], ['light', 390]]) {
+    const ctx = await browser.newContext({ viewport: { width: w, height: 900 } }), page = await ctx.newPage()
+    const errors = await open(page, theme)
+    await setup(page)
+    page.on('dialog', (d) => d.accept().catch(() => {}))
+    // the Today box on the overview
+    await page.evaluate(() => { ST.tab = 'overview'; ST.bid = null; draw() })
+    await expect(page.locator('.acc-today')).toContainText('What needs you today', { timeout: 10000 })
+    // the chooser: only comments on existing threads, max 2 per brand
+    await page.evaluate(() => { ST.tab = 'acc'; draw() })
+    await page.locator('#acc_plan button:has-text("Make today\'s plan")').first().click()
+    await expect(page.locator('#acc_ch')).toBeVisible({ timeout: 10000 })
+    if (process.env.SHOTS) await page.locator('#acc_ch').screenshot({ path: path.join(process.env.SHOTS, 'choices-' + theme + '-' + w + '.png') })
+    for (const k of ['post', 'post_comment', 'reply']) await page.locator('#acc_ch input[name="acc_cht"][value="' + k + '"] + span').click()
+    await page.fill('#acc_ch_maxb', '2')
+    await page.click('#acc_ch_go')
+    await expect.poll(() => page.evaluate(() => ACU.items.length), { timeout: 10000 }).toBeGreaterThan(0)
+    const types = await page.evaluate(() => [...new Set(ACU.items.map((x) => x.type))])
+    expect(types).toEqual(['comment'])
+    expect(await page.evaluate(() => Math.max(...Object.values(ACU.items.reduce((a, x) => { a[x.brand_id] = (a[x.brand_id] || 0) + 1; return a }, {}))))).toBeLessThanOrEqual(2)
+    await expect(page.locator('#acc_plan .acc-left')).toContainText('Made with your choices')
+    // remove an item, then undo
+    const n = await page.evaluate(() => ACU.items.length), id = await page.evaluate(() => ACU.items[0].id)
+    await page.locator('#acc_plan .acc-it[data-id="' + id + '"] button:has-text("Remove")').click()
+    await expect.poll(() => page.evaluate(() => ACU.items.length)).toBe(n - 1)
+    await page.click('#acc_undo button:has-text("Undo")')
+    await expect.poll(() => page.evaluate(() => ACU.items.length)).toBe(n)
+    // paste-a-link box on each open item, and part hand-off
+    await expect(page.locator('#acc_plan .acc-link input').first()).toBeVisible()
+    await expect(page.locator('#acc_plan .acc-partb select').first()).toBeVisible()
+    if (process.env.SHOTS) await page.locator('#acc_plan').screenshot({ path: path.join(process.env.SHOTS, 'plan-' + theme + '-' + w + '.png') })
+    expect(errors).toEqual([])
+    await ctx.close()
+  }
+})
+
+test('Open Reddit links: tick, select all, clear, and the task/PDF bar', async ({ page }) => {
+  const errors = await open(page)
+  await page.evaluate(() => { ST.tab = 'rsearch'; const r = RS(); r.mode = 'links'; const L = LK(); L.res = [
+    { url: 'https://www.reddit.com/r/a/comments/abc/t/', full: 'https://www.reddit.com/r/a/comments/abc/t/', kind: 'post', s: 'live', post: { title: 'One', subreddit: 'a', score: 3, num_comments: 1 } },
+    { url: 'https://www.reddit.com/r/b/comments/def/u/kx1/', full: 'https://www.reddit.com/r/b/comments/def/comment/kx1/', kind: 'comment', s: 'live', post: { title: 'Two', subreddit: 'b' }, comment: { body: 'hi' } }]; draw() })
+  const bar = page.locator('.srbar')
+  if (!(await bar.count())) test.skip(true, 'links tab not shown in this mode')
+  await expect(bar).toContainText('0 of 2 ticked')
+  await bar.locator('button:has-text("Select all")').click()
+  await expect(page.locator('.srbar')).toContainText('2 of 2 ticked')
+  await page.locator('.srbar button:has-text("Clear")').click()
+  await expect(page.locator('.srbar')).toContainText('0 of 2 ticked')
+  expect(await page.evaluate(() => fullLink('https://old.reddit.com/r/b/comments/def/u/kx1/?utm_source=x'))).toBe('https://www.reddit.com/r/b/comments/def/comment/kx1/')
   expect(errors).toEqual([])
 })

@@ -11,7 +11,7 @@ const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SE
 const bellOkSent = new Set<string>();
 async function bell(key: string, title: string, detail: string, level = "problem") { try { await sb.rpc("rm_alert", { p_key: key, p_level: level, p_title: title, p_detail: detail.slice(0, 1400) }); } catch (_e) { /* no bell */ } }
 function bellOk(key: string) { if (bellOkSent.has(key)) return; bellOkSent.add(key); sb.rpc("rm_alert_ok", { p_key: key }).then(() => {}, () => {}); }
-const OFFSETS_MIN = [1, 30, 60, 480];
+const OFFSETS_MIN = [2, 60, 360]; // 11 Dec 2026: one check fewer per new link (2 min catches the spam filter, 1 h and 6 h catch moderators)
 const GONE = ["[removed]", "[deleted]"];
 
 
@@ -128,7 +128,7 @@ function truthOf(hist: any, publishedAt: any, now: any) {
 function lastProven(h: any[], publishedAt?: string | null): string { return truthOf(h, publishedAt, Date.now()).s; }
 const errWait = (p: any) => { let n = 0; const h = p.hist ?? []; for (let i = h.length - 1; i >= 0 && (h[i].s === "error" || h[i].s === "checking" || /^no proof/.test(String(h[i].m || ""))); i--) n++; return [10, 60, 360][n] !== undefined ? [10, 60, 360][n] * 60000 : EVERY(p); };
 // how often a link is checked again (to save API credit): first week daily, then every 2 days, after a month every 4 days, after 3 months weekly
-const EVERY = (p: any) => { const age = p.published_at ? Date.now() - new Date(p.published_at).getTime() : 0; return age > 90 * 864e5 ? 7 * 864e5 : age > 30 * 864e5 ? 4 * 864e5 : age > 7 * 864e5 ? 2 * 864e5 : 864e5; };
+const EVERY = (p: any) => { const age = p.published_at ? Date.now() - new Date(p.published_at).getTime() : 0; return age > 90 * 864e5 ? 14 * 864e5 : age > 30 * 864e5 ? 7 * 864e5 : age > 7 * 864e5 ? 3 * 864e5 : 864e5; }; // 11 Dec 2026: old work is checked less often (removals happen early)
 const DAILY_CAP_DEFAULT = 300; // at most this many scheduled checks a day (change it in the table checker_budget)
 const gonePast = (p: any) => { let n = 0; const h = p.hist ?? []; for (let i = h.length - 1; i >= 0 && h[i].s === "removed"; i--) n++; return n; };
 
