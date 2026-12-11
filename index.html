@@ -991,7 +991,13 @@ function thmToggle(){const d=!thmIs();if(d)document.documentElement.setAttribute
 thmPaint();
 const SB_URL='https://fkrgiaeglingmogcsyik.supabase.co',SB_KEY='sb_publishable_A-f9c-pdyCSPwE8wdpzPlg_M6k6ttjf';
 const $=id=>document.getElementById(id),DAY=864e5;
-const hrefOk=u=>{const v=String(u==null?'':u).trim();return esc(/^[a-z][a-z0-9+.-]*:/i.test(v)&&!/^(https?:|mailto:|blob:|data:(image\/|application\/|text\/(csv|plain)))/i.test(v)?'#':v)};
+/* always the full Reddit link (same rule as rl_full in the database): comment = /r/<sub>/comments/<post>/comment/<id>/, post = /r/<sub>/comments/<post>/<slug>/; share links are opened by the Reddit API when saved */
+const fullLink=u=>{let x=String(u==null?'':u).trim();if(!x)return x;if(/^(www\.|old\.|new\.|np\.|m\.)?(reddit\.com|redd\.it)\//i.test(x))x='https://'+x;if(!/^https?:\/\/([a-z0-9-]+\.)?reddit\.com\//i.test(x))return x;
+ x=x.replace(/[?#].*$/,'').replace(/^https?:\/\/([a-z0-9-]+\.)?reddit\.com/i,'https://www.reddit.com');if(/^https:\/\/www\.reddit\.com\/(r|u|user)\/[^/]+\/s\/[a-z0-9]+/i.test(x))return x;
+ const m=x.match(/^https:\/\/www\.reddit\.com\/r\/([^/]+)\/comments\/([a-z0-9]+)(?:\/([^/]*))?(?:\/([a-z0-9]+))?/i);if(!m)return x;const b='https://www.reddit.com/r/'+m[1]+'/comments/'+m[2].toLowerCase()+'/';
+ if(m[4])return b+'comment/'+m[4].toLowerCase()+'/';return m[3]&&m[3].toLowerCase()!=='comment'?b+m[3]+'/':b};
+window.fullLink=fullLink;
+const hrefOk=u=>{const v=fullLink(u);return esc(/^[a-z][a-z0-9+.-]*:/i.test(v)&&!/^(https?:|mailto:|blob:|data:(image\/|application\/|text\/(csv|plain)))/i.test(v)?'#':v)};
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const D=t=>t?new Date(t).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}):'-';
 const ST={tab:'overview',bid:null,brands:[],tasks:[],pieces:[],profiles:[],clients:[],sugg:[],sessions:[],sessErr:0,panel:'',tf:'all',q:'',lim:30,bq:'',bf:'all',bg:1,gc:{},asUser:null,attCache:{},attBrands:{},hold:0,edit:null,tok:'',obrand:null};
@@ -1030,7 +1036,7 @@ async function load(){
  let allB=b.data||[];const allT=t.data||[];
  ST.v6=allB.length?('archived_at' in allB[0]):true;
  const trB=new Set(allB.filter(x=>x.trashed_at).map(x=>x.id));
- ST.v21=allB.length?('rw_state' in allB[0]):true;ST.rbrands=allB.filter(x=>!x.trashed_at&&x.rw_state==='only');const allB0=allB;allB=allB0.filter(x=>x.rw_state!=='only');ST.allB=allB;ST.allT=allT;ST.allP=pd;ST.trashB=allB.filter(x=>x.trashed_at);ST.brands=allB.filter(x=>!x.trashed_at);
+ ST.v21=allB.length?('rw_state' in allB[0]):true;ST.rbrands=allB.filter(x=>!x.trashed_at&&!x.paused_at&&x.rw_state==='only');const allB0=allB;allB=allB0.filter(x=>x.rw_state!=='only');ST.allB=allB;ST.allT=allT;ST.allP=pd;ST.trashB=allB.filter(x=>x.trashed_at);ST.brands=allB.filter(x=>!x.trashed_at);
  /* paused brands (and the brands of paused clients) leave the normal pages, numbers and checks; they are on the Paused page */
  ST.v32=allB.length?('paused_at' in allB[0]):true;ST.pausedB=ST.brands.filter(x=>x.paused_at);ST.brands=ST.brands.filter(x=>!x.paused_at);const pzB=new Set(ST.pausedB.map(x=>x.id));
  ST.trashT=allT.filter(x=>x.trashed_at&&!trB.has(x.brand_id));ST.tasks=allT.filter(x=>!x.trashed_at&&!trB.has(x.brand_id)&&!pzB.has(x.brand_id));
@@ -1085,11 +1091,11 @@ async function linkOk(p,v){const want=p.kind==='comment'?'comment':'post',k=lkKi
  if(k==='bad'){alert('That is not the link of a Reddit '+want+'. Paste the link of the '+want+' you published.');return ''}
  if(k!=='short'){if(k!==want){alert(LKM[want]);return ''}return v}
  let d=null;toast('Checking the short link with the Reddit API...');try{d=await apiCall({op:'linkkind',pid:p.id,url:v})}catch(e){return v}
- if(d.kind===want)return d.full||v;
+ if(d.kind===want)return fullLink(d.full||v);
  if(d.kind==='comment'||d.kind==='post'){alert(LKM[want]);return ''}
  alert('This short link could not be confirmed as your '+want+'.\n\nIf you published it just now, wait one minute and press Done again.\n\nOr paste the full link instead: open your '+want+' on Reddit in a browser'+(want==='comment'?', click the time next to your name (for example "2 min. ago")':'')+', then copy the address from the top of the browser.');return ''}
 async function done(id){
- let v=norm($('l_'+id).value);if(!/reddit\.com\/|redd\.it\//i.test(v))return alert('Paste the Reddit link of what you published');
+ let v=norm($('l_'+id).value);if(!/reddit\.com\/|redd\.it\//i.test(v))return alert('Paste the Reddit link of what you published');v=fullLink(v);
  const p0=pieceOf(id);if(p0){v=await linkOk(p0,v);if(!v)return}
  const{error}=ST.tok?await sb.rpc('open_submit',{tok:ST.tok,pid:id,u:v}):await sb.rpc('submit_link',{pid:id,u:v});
  if(error)return alert(error.message);await refresh();
@@ -2855,7 +2861,7 @@ function recHtml(D){const f=D.f,pt=perTxt(f),row=(l,v,c,x)=>'<div class="rr'+(c?
  const a=D.tf?'<div class="s">Payments are not split by type, so the balance is hidden while a Type filter is on.</div>':row('Total earnings',fm(D.eAll))+row('Paid',fm(-D.rAll),'','money in')+(D.wAll>0.004?row('Written off',fm(-D.wAll),'','client will not pay'):'')+row(D.owed<-0.004?'Credit (paid in advance)':'Outstanding',fm(Math.abs(D.owed)),'sum');
  const b=row('Value of all items in '+pt,fm(all),'','what the work is worth at your prices')+(D.xv>0.004||D.nx?row('Left out',fm(-D.xv),'',D.nx+' item'+(D.nx==1?'':'s')+(D.xr.deleted.n?': '+D.xr.deleted.n+' deleted on Reddit ('+fm(D.xr.deleted.v)+')':'')+(D.xr.waiting.n?(D.xr.deleted.n?', ':': ')+D.xr.waiting.n+' waiting ('+fm(D.xr.waiting.v)+')':'')):'')+row('Earnings, '+pt,fm(D.earned),'sum',D.n+' item'+(D.n==1?'':'s'))+(D.unpriced?row('Included, no price',D.unpriced+' item'+(D.unpriced>1?'s':''),'warn','they add 0 until you set a price'):'')+(D.tf?'':row('Paid, '+pt,fm(D.recv))+(D.woP>0.004?row('Written off in '+pt,fm(D.woP)):''));
  return '<div class="cb rec"><div class="rcol"><div class="ct">Everything to date</div>'+a+'</div><div class="rcol"><div class="ct">In the period: '+esc(pt)+'</div>'+b+'</div></div>'}
-const copts=(sel,none)=>(none?'<option value="">'+none+'</option>':'')+ST.clients.slice().sort((a,b)=>a.name.localeCompare(b.name)).map(c=>'<option value="'+c.id+'"'+(c.id===sel?' selected':'')+'>'+esc(c.name)+'</option>').join('');
+const copts=(sel,none)=>(none?'<option value="">'+none+'</option>':'')+ST.clients.filter(c=>!c.paused_at||c.id===sel).sort((a,b)=>a.name.localeCompare(b.name)).map(c=>'<option value="'+c.id+'"'+(c.id===sel?' selected':'')+'>'+esc(c.name)+'</option>').join('');
 const bopts=(sel,none,cid)=>(none?'<option value="">'+none+'</option>':'')+ST.allB.filter(b=>!cid||b.client_id===cid).slice().sort((a,b)=>a.name.localeCompare(b.name)).map(b=>'<option value="'+b.id+'"'+(b.id===sel?' selected':'')+'>'+esc(b.name)+(b.trashed_at?' (in Trash)':b.archived_at?' (archived)':'')+'</option>').join('');
 const needV7=()=>{if(ST.v7===false){alert('Run supabase_update_7.sql in Supabase first (SQL Editor), then reload this page.');return true}return false};
 const V7W='<div class="warn"><b>One more database update is needed for this part.</b> Open Supabase, go to SQL Editor, paste <b>supabase_update_7.sql</b> and press Run. Then reload this page. Everything else keeps working meanwhile.</div>';
@@ -3061,7 +3067,7 @@ function repView(){const rp=ST.rp||(ST.rp=RP0()),R=repData(rp),d=R.dc,pt=perTxt(
  const same=fit(sumE(R.dc),d.earned)&&fit(sumE(R.db),d.earned)&&fit(sumP(R.dc),d.recv)&&fit(sumP(R.db),d.recv)&&fit(sumO(R.dc),d.owed)&&fit(sumO(R.db),d.owed);
  return '<div class="repgrid"><div class="cb"><h3 style="margin-top:0">What to count</h3>'
  +'<div class="row" style="margin-top:0">'+scope.map(s=>'<button class="tb'+(rp.scope===s[0]?' on':'')+'" onclick="rpSet(\'scope\',\''+s[0]+'\')">'+s[1]+'</button>').join('')+'</div>'
- +(rp.scope==='clients'?chk(cl,'cs',c=>esc(c.name)):rp.scope==='brands'?chk(bl,'bs',b=>esc(b.name)+' <small class="s">'+esc(cn(b.client_id))+'</small>'):'<div class="s">Every client and every brand.</div>')
+ +(rp.scope==='clients'?chk(cl,'cs',c=>esc(c.name)+(c.paused_at?' (paused)':'')):rp.scope==='brands'?chk(bl,'bs',b=>esc(b.name)+(b.paused_at?' (paused)':'')+' <small class="s">'+esc(cn(b.client_id))+'</small>'):'<div class="s">Every client and every brand.</div>')
  +'<div class="s" style="margin-top:16px"><b>Period</b></div><div class="row" style="margin-top:6px">'+PERIODS.map(p=>'<button class="tb'+(rp.period===p[0]?' on':'')+'" onclick="rpSet(\'period\',\''+p[0]+'\')">'+p[1]+'</button>').join('')+'</div>'
  +(rp.period==='custom'?'<div class="row"><label><span class="s">From</span><input type="date" value="'+esc(rp.from)+'" onchange="rpSet(\'from\',this.value)"></label><label><span class="s">To</span><input type="date" value="'+esc(rp.to)+'" onchange="rpSet(\'to\',this.value)"></label></div>':'')
  +'<div class="s" style="margin-top:16px"><b>What to include</b></div><div class="row" style="margin-top:6px"><select onchange="rpSet(\'cnt\',this.value)" aria-label="What to include"><option value="">As each brand is set (its own rule)</option>'+Object.keys(CRL).map(k=>'<option value="'+k+'"'+(rp.cnt===k?' selected':'')+'>For every brand: '+CRL[k].toLowerCase()+'</option>').join('')+'</select></div>'
@@ -4842,7 +4848,7 @@ function rwHeadHtml(b){const on=rwOn(),only=on&&b.rw_state==='only';
   +(on&&!only?gwSetupHtml(b):'')+(!on?gwSetupHtml(b):'')+'</div>'}
 async function gwSetClient(v){const q=FQ();if(!q.bid)return;const{error}=await sb.from('brands').update({client_id:v||null}).eq('id',q.bid);if(error)return alert(error.message);await load();fqDraw()}
 function gwSetupHtml(b){const q=FQ(),cl=ST.clients.find(c=>c.id===b.client_id),pl=typeof planned==='function'?planned(b.id):null;
- return '<div class="row" style="margin:12px 0 0;align-items:center;gap:10px"><label style="flex-direction:row;align-items:center;gap:6px;font-weight:400"><span class="s">Client</span><select '+(can('brand_edit')?'':'disabled')+' onchange="gwSetClient(this.value)"><option value="">No client yet</option>'+ST.clients.map(c=>'<option value="'+c.id+'"'+(b.client_id===c.id?' selected':'')+'>'+esc(c.name)+'</option>').join('')+'</select></label>'
+ return '<div class="row" style="margin:12px 0 0;align-items:center;gap:10px"><label style="flex-direction:row;align-items:center;gap:6px;font-weight:400"><span class="s">Client</span><select '+(can('brand_edit')?'':'disabled')+' onchange="gwSetClient(this.value)"><option value="">No client yet</option>'+ST.clients.filter(c=>!c.paused_at||c.id===b.client_id).map(c=>'<option value="'+c.id+'"'+(b.client_id===c.id?' selected':'')+'>'+esc(c.name)+'</option>').join('')+'</select></label>'
   +'<span class="s">Work for: <b>'+(b.access==='member'?esc(pname(b.assignee)||'a team member'):b.access==='open'?'anyone with the link':'not decided yet')+'</b></span>'+(can('brand_assign')?'<button class="sm" onclick="gwOpenBrand()">'+(b.status==='live'?'Change assignment':'Assign &amp; go live')+'</button>':'')
   +'<span class="chip '+(b.status==='live'?'ok':'mut')+'">'+(b.status==='live'?'Live':'Draft: saved, not live yet')+'</span>'
   +(isAdminU()?(pl?'<span class="chip ok">Pricing set</span><button class="sm" onclick="bpOpen(\''+b.id+'\')">Pricing</button>':'<button class="sm" onclick="bpOpen(\''+b.id+'\')">Set pricing</button>'):'')+'</div>'}

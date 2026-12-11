@@ -282,6 +282,51 @@
     if (taken) taken.add(k)
     return k
   }
+  /* ---------- the owner's choices for one plan: which types, which brands, limits ---------- */
+  // c: {types:[..]|null, brands:{id:{types,max,min}}|null, max_brand, max_total, min_brand}
+  function choicesOf(c) {
+    c = c || {}; const ok = (a) => (Array.isArray(a) ? a.filter((k) => TYPES.includes(k)) : null), num = (v) => (v === '' || v == null || !isFinite(+v) || +v <= 0 ? 0 : Math.round(+v))
+    const o = { types: ok(c.types), brands: null, max_brand: num(c.max_brand), max_total: num(c.max_total), min_brand: num(c.min_brand) }
+    if (o.types && !o.types.length) o.types = null
+    if (c.brands && typeof c.brands === 'object' && Object.keys(c.brands).length) { o.brands = {}; Object.keys(c.brands).forEach((id) => { const b = c.brands[id] || {}; const t = ok(b.types); o.brands[id] = { types: t && t.length ? t : null, max: num(b.max), min: num(b.min) } }) }
+    return o
+  }
+  const unitN = (u) => 1 + (u.type === 'post' ? (u.plannedComs || []).length : 0)
+  function trimTo(list, mx) { // drops work from the end until the count fits; returns how many items went
+    let n = list.reduce((a, u) => a + unitN(u), 0), cut = 0
+    while (n > mx && list.length) {
+      const u = list[list.length - 1], pc = (u.type === 'post' && u.plannedComs) || []
+      if (pc.length && n - mx <= pc.length) { const k = n - mx; u.plannedComs = pc.slice(0, pc.length - k); n -= k; cut += k } else { list.pop(); const k = unitN(u); n -= k; cut += k }
+    }
+    return cut
+  }
+  function choicesText(c) {
+    c = choicesOf(c); const T = (a) => a.map((k) => TNAME[k]).join(', '), out = []
+    if (c.types) out.push('only ' + T(c.types))
+    if (c.brands) out.push(Object.keys(c.brands).length + ' brand' + (Object.keys(c.brands).length === 1 ? '' : 's') + ' picked')
+    if (c.max_brand) out.push('max ' + c.max_brand + ' per brand')
+    if (c.min_brand) out.push('at least ' + c.min_brand + ' per brand')
+    if (c.max_total) out.push('max ' + c.max_total + ' in total')
+    return out.join(', ')
+  }
+  // "only comments, max 3 per brand, 20 in total, Linguaschools only posts"
+  function parseChoices(text, brands) {
+    const t = String(text || '').toLowerCase(), o = {}; let m
+    const typesIn = (s) => { const a = []; if (/\b(new )?posts?\b(?! comments?)/.test(s) && !/comments? under (our )?posts?/.test(s)) a.push('post'); if (/comments? under (our )?posts?|post comments?/.test(s)) a.push('post_comment'); if (/\bcomments?\b(?! under)/.test(s.replace(/comments? under (our )?posts?|post comments?/g, ''))) a.push('comment'); if (/\brepl(y|ies)\b/.test(s)) a.push('reply'); return a }
+    const parts = t.split(/[,;\n]|\band\b(?=\s+(?:max|min|at|only|no more))/)
+    parts.forEach((p) => {
+      const b = findBrandIn(p, brands)
+      if ((m = p.match(/\b(?:max(?:imum)?|at most|no more than|up to)\s+(\d{1,3})\s*(?:items?\s*)?(?:per|a|each|for each)\s+brand/))) { if (b) { o.brands = o.brands || {}; (o.brands[b.id] = o.brands[b.id] || {}).max = +m[1] } else o.max_brand = +m[1]; return }
+      if ((m = p.match(/\b(?:min(?:imum)?|at least)\s+(\d{1,3})\s*(?:items?\s*)?(?:per|a|each|for each)\s+brand/))) { o.min_brand = +m[1]; return }
+      if ((m = p.match(/\b(?:max(?:imum)?\s+)?(\d{1,3})\s*(?:items?\s*)?(?:in )?total\b/)) || (m = p.match(/\btotal\s+(?:of\s+)?(\d{1,3})/))) { o.max_total = +m[1]; return }
+      if (b && /\b(only|just)\b/.test(p)) { const ty = typesIn(p.replace(String(b.name).toLowerCase(), '')); o.brands = o.brands || {}; o.brands[b.id] = Object.assign(o.brands[b.id] || {}, { types: ty.length ? ty : null }); return }
+      if (b && /\b(everything|all types?|all work)\b/.test(p)) { o.brands = o.brands || {}; o.brands[b.id] = Object.assign(o.brands[b.id] || {}, { types: null }); return }
+      if (/\bonly\b/.test(p) && !b) { const ty = typesIn(p); if (ty.length) o.types = ty }
+    })
+    if (o.brands) Object.keys(o.brands).forEach((id) => { if ((o.brands[id].max || 0) && o.brands[id].types === undefined) o.brands[id].types = null })
+    return o
+  }
+
   function build(o) {
     /* o: {today, now, brands, targets:{brand_id:row}, tasks, pieces, drafts, profiles, set, startAt?}
        returns {day, brands:[week rows], items:[...], short:[...], capacity, plannedTotal, trimmed, learned} */
@@ -289,7 +334,8 @@
     const RU = applyRules(set0, o.set && o.set.rules, today), set = RU.set, tm = taskMap(o.tasks, o.pieces)
     const L = learn(o.pieces, tm, now, 60), taken = new Set()
     const live = (o.brands || []).filter((b) => b.status === 'live' && !b.paused_at && !b.trashed_at && !b.archived_at)
-    const rows = [], groups = [], short = []
+    const rows = [], groups = [], short = [], left = []
+    const CH = choicesOf(o.choices || set0.plan_choices), why = (b, n, of, w) => left.push({ brand_id: b.id, name: b.name, n, of, why: w })
     const recentSubs = {}; (o.pieces || []).forEach((p) => { if (p.url && p.published_at && now - Date.parse(p.published_at) < DAY && tm[p.task_id]) (recentSubs[p.brand_id] = recentSubs[p.brand_id] || new Set()).add(String(tm[p.task_id].sub || '').toLowerCase()) })
     live.slice().sort((a, b) => String(a.name).localeCompare(String(b.name))).forEach((b) => {
       const tg = (o.targets || {})[b.id]; const code = (tg && tg.code) || brandCode(b.name, taken); if (tg && tg.code) taken.add(tg.code)
@@ -297,23 +343,35 @@
       const w = brandWeek({ brand: b, target: tg, pieces: o.pieces, tm, today, set, learned: L.brand[b.id] })
       w.code = code; rows.push(w)
       if (RU.x.skip.has(b.id)) { w.skipped = true; w.status = w.status === 'none' ? 'none' : w.status; return }
+      if (CH.brands && !CH.brands[b.id]) { w.skipped = true; w.notChosen = true; return }
+      const BC = (CH.brands && CH.brands[b.id]) || {}, T = BC.types || CH.types || TYPES
       if (w.ended || (tg.start_on && tg.start_on > today)) return
-      const avoid = new Set(Object.values(L.sub).filter((s) => s.brand_id === b.id && s.avoid).map((s) => s.sub).concat(RU.x.avoid.filter((r) => !r.brand_id || r.brand_id === b.id).map((r) => r.sub))), us = order(units({ brandId: b.id, tasks: o.tasks, pieces: o.pieces, drafts: o.drafts, tm }), { avoid, recent: recentSubs[b.id] })
-      const need = {}, weekLeft = {}; TYPES.forEach((k) => { need[k] = w.q[k].today; weekLeft[k] = w.q[k].left })
+      const avoid = new Set(Object.values(L.sub).filter((s) => s.brand_id === b.id && s.avoid).map((s) => s.sub).concat(RU.x.avoid.filter((r) => !r.brand_id || r.brand_id === b.id).map((r) => r.sub))), us = order(units({ brandId: b.id, tasks: o.tasks, pieces: o.pieces, drafts: o.drafts, tm }), { avoid, recent: recentSubs[b.id] }).filter((u) => T.includes(u.type)).map((u) => (u.type === 'post' && !T.includes('post_comment') ? Object.assign({}, u, { coms: [] }) : u))
+      const need = {}, weekLeft = {}; TYPES.forEach((k) => { need[k] = T.includes(k) ? w.q[k].today : 0; weekLeft[k] = T.includes(k) ? w.q[k].left : 0 })
       const p = pick({ need, units: us, tg, weekLeft })
+      if (T.length < TYPES.length) w.types = T
       w.short = p.short; w.weekShort = p.week; w.avoid = [...avoid]
       if (Object.keys(p.short).length || Object.keys(p.week).length) short.push({ brand_id: b.id, name: b.name, code, today: p.short, week: p.week, waiting: ((o.waiting || {})[b.id]) || 0 })
       const chosen = order([].concat(p.take.post, p.take.post_comment, p.take.comment, p.take.reply), { avoid, recent: recentSubs[b.id] })
+      const mn = BC.min || CH.min_brand, mx = BC.max || CH.max_brand
+      if (mn) { // at least this many: add more ready work, even beyond today's share of the target
+        const cmax = Math.max(+(tg && tg.cpp_min) || 0, +(tg && tg.cpp_max) || 0), inn = new Set(chosen)
+        for (const u of us) { if (chosen.reduce((a, x) => a + unitN(x), 0) >= mn) break; if (inn.has(u)) continue; if (u.type === 'post') u.plannedComs = T.includes('post_comment') ? u.coms.slice(0, cmax || u.coms.length) : []; chosen.push(u); inn.add(u) }
+        const got = chosen.reduce((a, x) => a + unitN(x), 0); if (got < mn) w.minShort = mn - got
+      }
+      if (mx) { const of = chosen.reduce((a, x) => a + unitN(x), 0), cut = trimTo(chosen, mx); if (cut) why(b, cut, of, 'the max ' + mx + ' per brand') }
       groups.push({ brand_id: b.id, code, units: spreadSubs(chosen) })
     })
     // never plan more than the team can publish
     const cap = capacity(o.pieces, o.profiles, now, set)
     let total = groups.reduce((a, g) => a + g.units.reduce((x, u) => x + 1 + (u.type === 'post' ? (u.plannedComs || []).length : 0), 0), 0), trimmed = 0
-    const wanted = total
-    while (total > cap.total) { // take one unit off the brand with the most work, from the end
+    const wanted = total, limit = CH.max_total ? Math.min(cap.total, CH.max_total) : cap.total, byCap = {}, of0 = {}
+    groups.forEach((g) => { of0[g.brand_id] = g.units.reduce((a, u) => a + unitN(u), 0) })
+    while (total > limit) { // take one unit off the brand with the most work, from the end
       const g = groups.slice().sort((a, b) => b.units.length - a.units.length)[0]; if (!g || !g.units.length) break
-      const u = g.units.pop(); const n = 1 + (u.type === 'post' ? (u.plannedComs || []).length : 0); total -= n; trimmed += n
+      const u = g.units.pop(); const n = unitN(u); total -= n; trimmed += n; byCap[g.brand_id] = (byCap[g.brand_id] || 0) + n
     }
+    Object.keys(byCap).forEach((id) => { const b = live.find((x) => x.id === id); if (b) why(b, byCap[id], of0[id], CH.max_total && CH.max_total < cap.total ? 'the max ' + CH.max_total + ' in total' : 'the team publishes about ' + cap.total + ' a day') })
     let start = o.startAt || atTime(today, set.start, set.tz_min)
     if (!o.startAt && now > start) start = Math.ceil((now + 10 * MIN) / (5 * MIN)) * 5 * MIN
     const seq = sequence({ groups, start, set, first: RU.x.first })
@@ -323,8 +381,10 @@
     let items = seq.map((it) => Object.assign(toItem(it, codes[it.brand_id], authors), { brand_name: names[it.brand_id] || '' }))
     if (RU.x.order && RU.x.order !== 'mix') items = arrange(items, RU.x.order, set)
     items.forEach((it) => { const pr = problems(it); if (pr.length) it.notes = (it.notes ? it.notes + ' ' : '') + 'MISSING: ' + pr.join(', ') + '.' })
-    return { day: today, brands: rows, items, short, capacity: cap, wanted, plannedTotal: items.length, trimmed, learned: L, set, rules: RU.rules, notes: RU.x.notes.map((r) => (r.brand ? r.brand + ': ' : '') + r.text) }
+    rows.filter((r) => r.notChosen).forEach((r) => left.push({ brand_id: r.brand.id, name: r.brand.name, n: 0, of: 0, why: 'not picked for this plan' }))
+    return { day: today, brands: rows, items, short, capacity: cap, wanted, plannedTotal: items.length, trimmed, left, leftText: left.map(leftLine), choices: CH, choicesText: choicesText(CH), learned: L, set, rules: RU.rules, notes: RU.x.notes.map((r) => (r.brand ? r.brand + ': ' : '') + r.text) }
   }
+  function leftLine(l) { return l.n ? l.name + ': ' + l.n + ' of ' + l.of + ' left for tomorrow because of ' + l.why : l.name + ': ' + l.why }
   function spreadSubs(list) { // avoid the same subreddit twice in a row inside one brand
     const out = [], rest = list.slice()
     while (rest.length) { const lastSub = out.length ? out[out.length - 1].sub : null; const i = rest.findIndex((u) => u.sub !== lastSub); out.push(rest.splice(i < 0 ? 0 : i, 1)[0]) }
@@ -698,10 +758,10 @@
   function summary(res) {
     const qq = (q) => { if (!q) return null; const o = {}; TYPES.forEach((k) => { const v = q[k]; o[k] = { target: v.target, bt: v.bt, live: v.live, pending: v.pending, deleted: v.deleted, left: v.left, today: v.today, extra: v.extra, behind: v.behind, daysLeft: v.daysLeft, base: v.base } }); return o }
     return { brands: res.brands.map((b) => ({ id: b.brand.id, name: b.brand.name, code: b.code, status: b.status, reason: b.reason, none: !!b.none, buffer: b.buffer, short: b.short || {}, weekShort: b.weekShort || {}, avoid: b.avoid || [], week: b.week || null, q: qq(b.q) })),
-      short: res.short, capacity: { total: res.capacity.total, learned: res.capacity.learned, manual: res.capacity.manual, rows: res.capacity.rows }, wanted: res.wanted, trimmed: res.trimmed, notes: res.notes || [], rules: (res.rules || []).map(ruleText) }
+      short: res.short, capacity: { total: res.capacity.total, learned: res.capacity.learned, manual: res.capacity.manual, rows: res.capacity.rows }, wanted: res.wanted, trimmed: res.trimmed, left: res.left || [], leftText: res.leftText || [], choices: res.choicesText || '', notes: res.notes || [], rules: (res.rules || []).map(ruleText) }
   }
 
-  const ACC = { parseTarget, dayFromWords, targetText, ARRANGE, arrange, periodOf, targetShare, PNAME, MONTHS, weekReport, reportText, metBrands, problems, progress, actNow, countRange, past7, weeksBack, parseRule, activeRules, ruleText, applyRules, findBrandIn, summary, TYPES, TNAME, TONE, DEF, MIN_GAP, settings, dayOf, dayMs, addDays, dow, atTime, hhmm, weekOf, workDays, isReplyLink, typeOf, stateOf, taskMap, weekCount, targetsOf, quota, brandWeek, bufferFor, statusOf,
+  const ACC = { parseTarget, dayFromWords, targetText, ARRANGE, arrange, periodOf, targetShare, PNAME, MONTHS, weekReport, reportText, metBrands, problems, progress, actNow, countRange, past7, weeksBack, parseRule, activeRules, ruleText, applyRules, findBrandIn, summary, choicesOf, choicesText, parseChoices, trimTo, leftLine, TYPES, TNAME, TONE, DEF, MIN_GAP, settings, dayOf, dayMs, addDays, dow, atTime, hhmm, weekOf, workDays, isReplyLink, typeOf, stateOf, taskMap, weekCount, targetsOf, quota, brandWeek, bufferFor, statusOf,
     learn, capacity, units, mediaOf, anchors, order, pick, sequence, brandCode, build, spreadSubs, toItem, taskLabel, head, itemText, planText, renumber, check, itemState, needsPopup, snoozeUntil, alerts, evening, comsOf }
   root.ACC = ACC
   if (typeof module !== 'undefined' && module.exports) module.exports = ACC

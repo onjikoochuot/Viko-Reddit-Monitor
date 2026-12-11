@@ -28,8 +28,8 @@ Deno.serve(async (req) => {
       let day = ACC.addDays(today, 1); const tg0: any = Object.values(targets)[0] || {}
       if (body.day === today) { day = today; if (body.all_brands) for (const k of Object.keys(targets)) { const t: any = Object.assign({}, targets[k]); const ds = (t.days || ACC.DEF.days).map(Number); if (!ds.includes(ACC.dow(day))) t.days = ds.concat(ACC.dow(day)); targets[k] = t } } // all_brands: every brand works today, this plan only
       else for (let i = 0; i < 7 && !(tg0.days || ACC.DEF.days).map(Number).includes(ACC.dow(day)); i++) day = ACC.addDays(day, 1)
-      const res = ACC.build({ today: day, now: day === today ? now : ACC.atTime(day, '06:00', set.tz_min), brands: D.brands, targets, tasks: D.tasks, pieces: D.pieces, drafts: D.drafts, waiting: D.waiting, profiles: D.profiles, set })
-      const text = ACC.planText(res.items, Object.assign({}, res.set, { notes: res.notes }), 'Preview of ' + day + ' (' + res.items.length + ' items)')
+      const res = ACC.build({ today: day, now: day === today ? now : ACC.atTime(day, '06:00', set.tz_min), brands: D.brands, targets, tasks: D.tasks, pieces: D.pieces, drafts: D.drafts, waiting: D.waiting, profiles: D.profiles, set, choices: body.choices && typeof body.choices === 'object' ? body.choices : null })
+      const text = ACC.planText(res.items, Object.assign({}, res.set, { notes: res.notes.concat(res.leftText && res.leftText.length ? ['Left out: ' + res.leftText.join('; ')] : []) }), 'Preview of ' + day + ' (' + res.items.length + ' items)')
       await sb.from('acc_settings').upsert({ k: 'preview', v: { day, made: new Date().toISOString(), n: res.items.length, text, summary: ACC.summary(res), alerts: ACC.alerts(res, {}), check: ACC.check(res.items, res.set), items: res.items.map((x: Record<string, unknown>) => Object.assign({}, x, { at: new Date(x.at as number).toISOString() })) }, updated_at: new Date().toISOString() })
       return out({ ok: true, preview: day, items: res.items.length })
     }

@@ -10,6 +10,8 @@
   const U = (window.ACU = { data: null, plan: null, items: [], hist: [], res: null, loading: null, err: '', open: {}, tg: null, setOpen: false, msg: '', lastPlanCheck: 0 })
   const staff = () => typeof me !== 'undefined' && me && typeof isStaffU === 'function' && isStaffU()
   const admin = () => typeof isAdminU === 'function' && isAdminU()
+  // planner alerts (pop-up, "(!)", loud alerts): admins only; managers only when the owner turns it on in Planner settings
+  const alertsOk = () => admin() || (staff() && !!(U.data && U.data.settings && U.data.settings.alerts_managers === true))
   const h = (s) => (typeof esc === 'function' ? esc(s) : String(s == null ? '' : s).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';'))
   const set = () => A.settings(Object.assign({}, (U.data && U.data.settings) || {}))
   const today = () => A.dayOf(Date.now(), set().tz_min)
@@ -44,11 +46,60 @@
   const toRow = (it) => { const o = Object.assign({}, it, { at: it.at ? new Date(it.at).toISOString() : null }); delete o._tmp; delete o.updated_at; delete o.brand_name; return o } // brand_name is for the text only, not a column
   function input() {
     const D = U.data, s = Object.assign({}, D.settings || {})
-    return { today: today(), now: Date.now(), brands: D.brands, targets: tmap(), tasks: D.tasks, pieces: D.pieces, drafts: D.drafts, waiting: D.waiting || {}, profiles: D.profiles, set: s }
+    return { today: today(), now: Date.now(), brands: D.brands, targets: tmap(), tasks: D.tasks, pieces: D.pieces, drafts: D.drafts, waiting: D.waiting || {}, profiles: D.profiles, set: s, choices: U.choices || null }
   }
   function compute() { if (!U.data) return; try { U.res = A.build(input()) } catch (e) { U.res = null; U.err = 'Could not work out the plan: ' + e.message } }
   const piecesById = () => { const m = {}; ((U.data && U.data.pieces) || []).forEach((p) => { m[p.id] = p }); (ST.pieces || []).forEach((p) => { m[p.id] = Object.assign({}, m[p.id] || {}, p) }); return m }
 
+
+  /* ---------- choices before a plan is made: types, brands, limits ---------- */
+  const ALLT = ['post', 'post_comment', 'comment', 'reply']
+  function planBrands() { // live brands that can be planned: not paused, client not paused, not in the Trash
+    const cl = {}; ((typeof ST !== 'undefined' && ST.clients) || []).forEach((c) => { cl[c.id] = c })
+    return ((U.data && U.data.brands) || []).filter((b) => b.status === 'live' && !b.paused_at && !b.trashed_at && !b.archived_at && !(b.client_id && cl[b.client_id] && cl[b.client_id].paused_at)).sort((a, b) => String(a.name).localeCompare(String(b.name)))
+  }
+  function chooser(pv) {
+    if (!U.data) return loadAll().then(() => chooser(pv))
+    U.chPv = !!pv; U.chOpen = !U.chOpen || U.chPv !== !!pv
+    U.chDraft = A.choicesOf(U.choices || ((U.data.settings || {}).plan_choices) || {})
+    redraw(); setTimeout(() => { const e = document.getElementById('acc_ch'); if (e) { e.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); const f = e.querySelector('input'); if (f) f.focus({ preventScroll: true }) } }, 30)
+  }
+  function choicesHtml() {
+    const c = U.chDraft || A.choicesOf({}), tg = tmap(), BS = planBrands(), allB = !c.brands
+    const tchips = (name, on, dis) => '<div class="acc-chips" role="group">' + ALLT.map((k) => '<label class="acc-chip"><input type="checkbox" name="' + name + '" value="' + k + '"' + (on.includes(k) ? ' checked' : '') + (dis ? ' disabled' : '') + '><span>' + TL[k] + '</span></label>').join('') + '</div>'
+    const num = (id, v, ph, lbl) => '<input id="' + id + '" type="number" min="0" inputmode="numeric" placeholder="' + ph + '" value="' + (v || '') + '" aria-label="' + h(lbl) + '">'
+    const brow = (b) => { const x = (c.brands && c.brands[b.id]) || null, on = allB || !!x, t = (x && x.types) || c.types || ALLT
+      return '<div class="acc-chb' + (on ? ' on' : '') + '" data-b="' + b.id + '"><label class="acc-on acc-switch"><input type="checkbox" class="acc-chb-on"' + (on ? ' checked' : '') + ' onchange="this.closest(\'.acc-chb\').classList.toggle(\'on\',this.checked)"><span class="acc-knob" aria-hidden="true"></span><span><b>' + h(b.name) + '</b>' + (tg[b.id] && tg[b.id].on !== false ? '' : ' <span class="s">(no targets yet)</span>') + '</span></label>'
+        + '<div class="acc-chb-more">' + tchips('acc_cht_' + b.id, t) + '<div class="acc-chb-lim"><label><span class="s">max today</span>' + num('acc_chmax_' + b.id, x && x.max, 'default', 'Maximum items today for ' + b.name) + '</label><label><span class="s">at least</span>' + num('acc_chmin_' + b.id, x && x.min, 'default', 'Minimum items today for ' + b.name) + '</label></div></div></div>' }
+    return '<div class="cb acc-edit" id="acc_ch" role="region" aria-labelledby="acc_ch_t"><div class="acc-ehead"><div><div class="acc-eyebrow">' + (U.chPv ? 'Preview of the next working day' : "Make today's plan") + '</div><h3 id="acc_ch_t">What goes into the plan?</h3></div><button class="sm" onclick="ACU.chOpen=false;draw()">Close</button></div>'
+      + '<section class="acc-sec"><h4><span class="acc-step">1</span>Which types</h4><p class="s">Untick what you do not want today. All ticked = all types.</p>' + tchips('acc_cht', c.types || ALLT) + '</section>'
+      + '<section class="acc-sec"><h4><span class="acc-step">2</span>Which brands</h4><label class="acc-on acc-switch"><input type="checkbox" id="acc_ch_all"' + (allB ? ' checked' : '') + ' onchange="ACU.chAll(this.checked)"><span class="acc-knob" aria-hidden="true"></span><span><b>All brands, all their types</b><span class="s">Switch off to pick brands and choose types and limits for each one.</span></span></label>'
+      + '<div class="acc-chbs' + (allB ? ' all' : '') + '" id="acc_chbs">' + (BS.length ? BS.map(brow).join('') : '<p class="s">No live brands to plan. Paused brands are on the Paused page.</p>') + '</div></section>'
+      + '<section class="acc-sec"><h4><span class="acc-step">3</span>Limits for today</h4><div class="acc-tiles"><label class="acc-num"><span class="acc-lb">Max items per brand</span>' + num('acc_ch_maxb', c.max_brand, 'no limit', 'Max items per brand') + '<span class="s">A brand\'s own max above wins.</span></label><label class="acc-num"><span class="acc-lb">Max items in total</span>' + num('acc_ch_maxt', c.max_total, 'team limit', 'Max items in total') + '<span class="s">Never more than the team can publish.</span></label><label class="acc-num"><span class="acc-lb">At least per brand</span>' + num('acc_ch_minb', c.min_brand, 'none', 'At least per brand') + '<span class="s">Adds ready work beyond today\'s share.</span></label></div><p class="acc-err" id="acc_ch_err" role="alert" hidden></p></section>'
+      + '<div class="acc-efoot">' + (admin() ? '<label class="acc-on acc-switch"><input type="checkbox" id="acc_ch_def"><span class="acc-knob" aria-hidden="true"></span><span><b>Save as my default</b><span class="s">Tomorrow\'s automatic plan uses the same choices.</span></span></label>' : '<span></span>')
+      + '<div class="row" style="margin:0"><button onclick="ACU.chReset()">Reset to all</button><button class="p" id="acc_ch_go" onclick="ACU.chGo()">' + (U.chPv ? 'Make the preview' : "Make today's plan") + '</button></div></div></div>'
+  }
+  function chRead() {
+    const box = document.getElementById('acc_ch'); if (!box) return U.chDraft || {}
+    const ticks = (name) => [...box.querySelectorAll('input[name="' + name + '"]:checked')].map((x) => x.value)
+    const v = (id) => (document.getElementById(id) || {}).value, c = {}
+    const t = ticks('acc_cht'); if (t.length && t.length < ALLT.length) c.types = t
+    c.max_brand = +v('acc_ch_maxb') || 0; c.max_total = +v('acc_ch_maxt') || 0; c.min_brand = +v('acc_ch_minb') || 0
+    if (!(document.getElementById('acc_ch_all') || {}).checked) {
+      c.brands = {}; box.querySelectorAll('.acc-chb').forEach((row) => { if (!row.querySelector('.acc-chb-on').checked) return; const id = row.dataset.b, bt = ticks('acc_cht_' + id); c.brands[id] = { types: bt.length && bt.length < ALLT.length ? bt : null, max: +v('acc_chmax_' + id) || 0, min: +v('acc_chmin_' + id) || 0 } })
+    }
+    return c
+  }
+  async function chGo() {
+    const c = chRead(), e = document.getElementById('acc_ch_err'), say = (m) => { if (e) { e.textContent = m; e.hidden = !m } return !!m }
+    if (say(!(document.getElementById('acc_ch_all') || {}).checked && !Object.keys(c.brands || {}).length ? 'Pick at least one brand, or switch on "All brands".' : (c.min_brand && c.max_brand && c.min_brand > c.max_brand) ? '"At least per brand" cannot be more than "Max items per brand".' : (c.max_brand && c.max_total && c.max_total < c.max_brand) ? '"Max in total" is lower than "Max per brand": check the numbers.' : '')) return
+    if (c.brands && Object.keys(c.brands).some((id) => c.brands[id].min && c.brands[id].max && c.brands[id].min > c.brands[id].max)) return say('A brand\'s "at least" cannot be more than its "max today".')
+    const btn = document.getElementById('acc_ch_go'); if (btn) { btn.disabled = true; btn.textContent = 'Working…' }
+    if ((document.getElementById('acc_ch_def') || {}).checked) { const r = await sb.from('acc_settings').upsert({ k: 'plan_choices', v: c, updated_at: new Date().toISOString() }); if (r.error) { if (btn) btn.disabled = false; return alert('Could not save your default: ' + r.error.message) } toast('Saved as your default for the automatic plan') }
+    U.choices = c; U.chDraft = A.choicesOf(c); U.chOpen = false
+    if (U.chPv) return ACU.preview(c)
+    await makePlan(false)
+  }
   /* ---------- making, changing and pushing the plan ---------- */
   async function makePlan(silent) {
     if (!U.data) await loadAll()
@@ -181,13 +232,14 @@
   async function saveSettings() {
     const g = (k) => (document.getElementById('accs_' + k) || {}).value
     const ct = !!(document.getElementById('accs_client_targets') || {}).checked
-    const vals = { client_targets: ct, gap_min: +g('gap_min'), gap_max: +g('gap_max'), warm_min: +g('warm_min'), warm_max: +g('warm_max'), buffer: +g('buffer'), part: +g('part'), start: g('start'), cap_per_person: +g('cap_per_person'), team_cap: +g('team_cap') || 0, owner: g('owner') || 'Elvis' }
+    const am = !!(document.getElementById('accs_alerts_managers') || {}).checked
+    const vals = { client_targets: ct, alerts_managers: am, gap_min: +g('gap_min'), gap_max: +g('gap_max'), warm_min: +g('warm_min'), warm_max: +g('warm_max'), buffer: +g('buffer'), part: +g('part'), start: g('start'), cap_per_person: +g('cap_per_person'), team_cap: +g('team_cap') || 0, owner: g('owner') || 'Elvis' }
     // problems are shown next to their field; nothing typed is lost
     const err = (id, msg) => { const e = document.getElementById(id); if (e) { e.textContent = msg || ''; e.hidden = !msg } return !!msg }
     const bad = [err('accs_gap_err', +g('gap_max') < +g('gap_min') ? '"At most" cannot be lower than "at least".' : ''), err('accs_warm_err', +g('warm_max') < +g('warm_min') ? '"At most" cannot be lower than "at least".' : '')]
     if (bad.some(Boolean)) { const f = document.querySelector('#acc_set .acc-err:not([hidden])'); if (f) f.scrollIntoView({ block: 'center', behavior: 'smooth' }); return }
     const btn = document.getElementById('accs_save'); if (btn) { btn.disabled = true; btn.textContent = 'Saving…' }
-    const s = A.settings(vals); Object.keys(vals).forEach((k) => { if (k !== 'client_targets') vals[k] = s[k] })
+    const s = A.settings(vals); Object.keys(vals).forEach((k) => { if (k !== 'client_targets' && k !== 'alerts_managers') vals[k] = s[k] })
     const r = await sb.from('acc_settings').upsert(Object.keys(vals).map((k) => ({ k, v: vals[k], updated_at: new Date().toISOString() }))); if (r.error) { if (btn) { btn.disabled = false; btn.textContent = 'Save settings' } return alert('Could not save the settings: ' + r.error.message) }
     U.setOpen = false; await loadAll(true); toast('Settings saved' + (s.gap_min !== +g('gap_min') ? ' (gaps are never under 10 minutes)' : '')); redraw()
   }
@@ -264,7 +316,7 @@
     if (U.tg) o += targetHtml(U.tg)
     o += gauges(rows) + weekTable(rows) + '</div>'
     // loud alerts
-    const al = A.alerts(r, { plan: p }).filter((a) => a.key !== 'acc_push')
+    const al = alertsOk() ? A.alerts(r, { plan: p }).filter((a) => a.key !== 'acc_push') : []
     if (al.length) o += '<div class="cb"><b>Needs your attention</b>' + al.map((a) => '<div class="acc-al acc-al-' + a.level + '"><b>' + h(a.title) + '</b><div>' + h(a.detail) + '</div>' + (/^acc_short_/.test(a.key) ? '<button class="sm" onclick="ST.tab=\'find\';draw()">Open Reddit work</button>' : '') + '</div>').join('') + '</div>'
     // tell the planner
     o += rulesHtml()
@@ -333,12 +385,13 @@
     const f = (k, l, hint, type) => '<label class="acc-num"><span class="acc-lb">' + l + '</span>' + inp(k, type) + (hint ? '<span class="s">' + hint + '</span>' : '') + '</label>'
     const pair = (a, b, l, hint, eid) => '<div class="acc-num acc-pair"><span class="acc-lb">' + l + '</span><div class="acc-pairin"><label><span class="s">at least</span>' + inp(a) + '</label><span class="acc-dash">to</span><label><span class="s">at most</span>' + inp(b) + '</label></div>' + (hint ? '<span class="s">' + hint + '</span>' : '') + '<p class="acc-err" id="' + eid + '" role="alert" hidden></p></div>'
     const sec = (n, title, body) => '<section class="acc-sec"><h4><span class="acc-step">' + n + '</span>' + title + '</h4>' + body + '</section>'
-    const ct = ((U.data.settings || {}).client_targets) !== false
+    const ct = ((U.data.settings || {}).client_targets) !== false, am = ((U.data.settings || {}).alerts_managers) === true
     return '<div class="cb acc-edit" id="acc_set"><div class="acc-ehead"><div><div class="acc-eyebrow">Accountability partner</div><h3>Planner settings</h3></div><button class="sm" onclick="ACU.setOpen=false;draw()">Close</button></div>'
       + sec(1, 'Timing of the day', '<div class="acc-tiles">' + pair('gap_min', 'gap_max', 'Minutes between publications', 'Never under 10 minutes.', 'accs_gap_err') + pair('warm_min', 'warm_max', 'Warm-up before comments under a post, minutes', 'How long a new post waits before its first comment.', 'accs_warm_err') + f('start', 'Day starts at', 'Nairobi time', 'time') + f('part', 'Items per part', 'The plan is handed out in parts of this size.') + '</div>')
       + sec(2, 'Team capacity', '<div class="acc-tiles">' + f('cap_per_person', 'Items one person can publish a day', 'Used until the planner learns the real number.') + f('team_cap', 'Team limit a day', '0 = learn it from the work done.') + '</div>')
       + sec(3, 'Buffer and alerts', '<div class="acc-tiles">' + f('buffer', 'Default buffer %', 'Extra work planned to cover removals. A brand can set its own.') + f('owner', 'Owner name in alerts', 'Shown as "Notes from …" at the top of the plan.', 'text') + '</div>')
-      + sec(4, 'Client pages', '<label class="acc-on acc-switch"><input id="accs_client_targets" type="checkbox"' + (ct ? ' checked' : '') + '><span class="acc-knob" aria-hidden="true"></span><span><b>Show targets in the weekly report on client pages</b><span class="s">Off = clients see only the work done, not the targets.</span></span></label>')
+      + sec(4, 'Who gets planner alerts', '<label class="acc-on acc-switch"><input id="accs_alerts_managers" type="checkbox"' + (am ? ' checked' : '') + '><span class="acc-knob" aria-hidden="true"></span><span><b>Managers also get planner alerts</b><span class="s">Off = only admins see "Today\'s work is ready", "We\'re behind" and "Add more tasks". Team members never see them; they only see their own items.</span></span></label>')
+      + sec(5, 'Client pages', '<label class="acc-on acc-switch"><input id="accs_client_targets" type="checkbox"' + (ct ? ' checked' : '') + '><span class="acc-knob" aria-hidden="true"></span><span><b>Show targets in the weekly report on client pages</b><span class="s">Off = clients see only the work done, not the targets.</span></span></label>')
       + '<div class="acc-efoot"><p class="s">The daily plan is made at 07:00 Nairobi; the evening summary comes at 19:00.</p><button class="p" id="accs_save" onclick="ACU.saveSet()">Save settings</button></div></div>'
   }
   function rulesHtml() {
@@ -350,11 +403,12 @@
   function planHtml(p, r) {
     const byId = piecesById(), s = set()
     let o = '<div class="cb" id="acc_plan"><div class="row" style="margin:0;align-items:center"><b>Today\'s plan</b><span class="s">' + (p ? (p.status === 'pushed' ? 'pushed ' + new Date(p.pushed_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : p.status === 'closed' ? 'closed for today' : 'not pushed yet') + ' · made by ' + h(p.built_by || '') + '</span>' : '') + '<span style="flex:1"></span>'
-    if (!p || p.status === 'ready') o += '<button class="' + (p ? '' : 'p') + '" onclick="ACU.make()">' + (p ? 'Make today\'s plan again' : 'Make today\'s plan') + '</button>'
+    if (!p || p.status === 'ready') o += '<button class="' + (p ? '' : 'p') + '" onclick="ACU.chooser()">' + (p ? 'Make today\'s plan again' : 'Make today\'s plan') + '</button>'
     if (p) o += mnuAcc('Plan options', [p.status === 'ready' ? '<button onclick="ACU.dismiss()">Dismiss today\'s plan</button>' : '', '<button onclick="ACU.trashPlan()">Trash this plan and make a new one</button>', '<button onclick="ACU.trashPlan(1)">Trash this plan (no plan today)</button>'])
-    o += '<button onclick="ACU.preview()" title="See the plan for the next working day (nothing is saved or pushed)">Preview next day</button>'
+    o += '<button onclick="ACU.chooser(1)" title="See the plan for the next working day (nothing is saved or pushed)">Preview next day</button>'
     if (U.items.length) o += '<button onclick="ACU.copy()">Copy all</button>' + '<button onclick="ACU.dl(\'txt\')">Text</button><button onclick="ACU.dl(\'doc\')">Word</button><button onclick="ACU.dl(\'pdf\')">PDF</button>'
     o += '</div>'
+    if (U.chOpen) o += choicesHtml()
     if (U.pv) o += '<div class="acc-pv"><div class="row" style="margin:0"><b>Preview of ' + h(fmtD(U.pv.day)) + ': ' + U.pv.n + ' items</b><span class="s">nothing saved or pushed</span><span style="flex:1"></span><button class="sm" onclick="ACU.cpPv()">Copy</button><button class="sm" onclick="ACU.pv=null;draw()">Close</button></div><pre>' + h(U.pv.text) + '</pre></div>'
     if (!p) return o + '<p class="s">No plan yet for today. It is made by itself at 07:00 Nairobi once a brand has targets, or press <b>Make today\'s plan</b>.</p></div>'
     const sm = p.summary || {}
@@ -362,6 +416,7 @@
     if (U.items.length > 1) o += '<div class="row" style="margin:8px 0 0;align-items:center"><label><span class="s">Arrange the plan </span><select id="acc_arr" onchange="ACU.arrange(this.value)"><option value="">Choose…</option>' + Object.keys(A.ARRANGE).map((k) => '<option value="' + k + '">' + A.ARRANGE[k] + '</option>').join('') + '</select></label><span class="s">A post always keeps its comments after it. For a lasting order, tell the planner (e.g. <i>posts first</i>).</span></div>'
     if (p.status === 'closed' && sm.dismissed) o += '<div class="acc-msg">You dismissed today\'s plan' + (sm.dismissed_by ? ' (' + h(sm.dismissed_by) + ')' : '') + '. No reminders today. <button class="sm" onclick="ACU.trashPlan()">Make a new plan</button></div>'
     o += '<p class="s">' + U.items.length + ' items, ' + s.gap_min + '-' + s.gap_max + ' minutes apart, in parts of ' + s.part + '. ' + (extra.length ? '<b>Catch-up added (behind this week):</b> ' + h(extra.join(', ')) + '. ' : '') + (sm.trimmed ? '<b>' + sm.trimmed + ' items left for later</b>: the team publishes about ' + (sm.capacity || {}).total + ' a day. ' : '') + 'Drag an item to move it, or use the arrows.</p>'
+    if (sm.choices || (sm.leftText || []).length) o += '<div class="acc-notes acc-left">' + (sm.choices ? '<b>Made with your choices:</b> ' + h(sm.choices) + '. ' : '') + ((sm.leftText || []).length ? '<b>Left out:</b><ul>' + sm.leftText.map((t) => '<li>' + h(t) + '</li>').join('') + '</ul>' : '') + '</div>'
     if ((sm.notes || []).length) o += '<div class="acc-notes"><b>Notes for the team:</b> ' + sm.notes.map(h).join(' · ') + '</div>'
     const ev = p.evening; if (ev) o += '<div class="acc-msg"><b>Evening summary:</b> ' + h(ev.text) + '</div>'
     let part = 0
@@ -521,7 +576,7 @@
   /* ---------- the big reminder ---------- */
   function popup() {
     let el = document.getElementById('acc_pop')
-    const show = staff() && U.plan && A.needsPopup(U.plan, Date.now()) && !(ST.tab === 'acc' && document.getElementById('acc_plan'))
+    const show = alertsOk() && U.plan && A.needsPopup(U.plan, Date.now()) && !(ST.tab === 'acc' && document.getElementById('acc_plan'))
     if (!show) { if (el) el.remove(); return }
     const nB = new Set(U.items.map((x) => x.brand_id)).size
     const html = '<div class="acc-pop-in" role="alertdialog" aria-modal="true" aria-labelledby="acc_pop_t"><div class="acc-pop-ic" aria-hidden="true">!</div><h2 id="acc_pop_t">Today\'s work is ready: ' + U.plan.n_items + ' item' + (U.plan.n_items === 1 ? '' : 's') + ' across ' + nB + ' brand' + (nB === 1 ? '' : 's') + '.</h2><p>Push it to the team. This comes back on every page and every hour until you do.</p><div class="row" style="justify-content:center"><button class="p" onclick="ST.tab=\'acc\';ST.bid=null;document.getElementById(\'acc_pop\').remove();draw()">Open the plan</button><button onclick="ACU.push()">I\'ve pushed today\'s work</button><button onclick="ACU.snooze()">Snooze 1 hour</button></div></div>'
@@ -538,7 +593,7 @@
   /* ---------- hooking into the app ---------- */
   if (typeof window.navTabs === 'function') {
     const n0 = window.navTabs
-    window.navTabs = function () { const t = n0.apply(this, arguments); if (staff()) { const i = t.findIndex((x) => x[0] === 'brands'); const lbl = 'Accountability partner' + (U.plan && U.plan.status === 'ready' && U.plan.n_items ? ' (!)' : ''); t.splice(i + 1, 0, ['acc', lbl]) } return t }
+    window.navTabs = function () { const t = n0.apply(this, arguments); if (staff()) { const i = t.findIndex((x) => x[0] === 'brands'); const lbl = 'Accountability partner' + (alertsOk() && U.plan && U.plan.status === 'ready' && U.plan.n_items ? ' (!)' : ''); t.splice(i + 1, 0, ['acc', lbl]) } return t }
   }
   if (typeof window.tabOk === 'function') { const t0 = window.tabOk; window.tabOk = function () { if (ST.tab === 'acc') return staff(); return t0.apply(this, arguments) } }
   if (typeof window.brandPage === 'function') {
@@ -553,7 +608,7 @@
     const left = async () => { await loadAll(true); const rs = (U.res.brands || []).filter((b) => !b.none); if (!rs.length) return { done: 'No brand has weekly targets yet. Open Accountability partner and press Set targets.' }
       return { done: 'This week:\n' + rs.map((b) => '- ' + (b.status === 'green' ? '🟢' : b.status === 'yellow' ? '🟡' : '🔴') + ' **' + b.brand.name + '**: ' + A.TYPES.filter((k) => b.q[k].target).map((k) => b.q[k].leftTarget + ' ' + A.TNAME[k] + ' left (' + b.q[k].live + '/' + b.q[k].target + ' done)').join(', ')).join('\n') } }
     VIKO.tool('acc_left', "What is left this week for each brand's weekly targets (Accountability partner).", {}, [], { run: left })
-    VIKO.tool('acc_make_plan', "Make today's work plan across all live brands (Accountability partner). Replaces a plan that is not pushed yet.", {}, [], { run: async () => { await makePlan(true); return { done: U.msg + ' Open Accountability partner to check it.' } } })
+    VIKO.tool('acc_make_plan', "Make today's work plan (Accountability partner). Replaces a plan that is not pushed yet. Optional choices in plain words, e.g. \"only comments, max 3 per brand, 20 in total\", \"Linguaschools only posts, cryptic-air only comments, everything for Close Collins\", \"at least 2 per brand\". Empty = the saved default.", { choices: { type: 'string', description: "The owner's choices in plain words, or empty" } }, [], { run: async (a) => { if (!U.data) await loadAll(); if (a && a.choices) U.choices = A.parseChoices(a.choices, planBrands()); await makePlan(true); const sm = (U.plan && U.plan.summary) || {}; return { done: U.msg + (sm.choices ? ' Choices used: ' + sm.choices + '.' : '') + ((sm.leftText || []).length ? ' Left out: ' + sm.leftText.join('; ') + '.' : '') + ' Open Accountability partner to check it.' } } })
     VIKO.tool('acc_push', "Mark today's planned work as pushed to the team (approved drafts in the plan become brand tasks).", {}, [], { write: true, about: () => "push today's work to the team (" + ((U.plan && U.plan.n_items) || 0) + ' items)', run: async () => { await loadAll(true); if (!U.plan) return { error: "There is no plan for today yet. Say \"make today's plan\" first." }; if (U.plan.status === 'pushed') return { done: 'Already pushed today.' }; const r = await sb.rpc('acc_push', { p_plan: U.plan.id }); if (r.error) return { error: r.error.message }; await loadAll(true); popup(); return { done: "Pushed today's work: " + U.items.length + ' items.' } } })
     VIKO.tool('acc_tell', 'Give the Accountability planner an instruction in plain words, e.g. "skip Dripify today", "Linguaschools first", "max 15 items a day", "start at 10:00", "avoid r/marketing".', { request: { type: 'string', description: 'The instruction' } }, ['request'], { write: true, admin: true, about: (a) => 'tell the planner: "' + String(a.request || '').slice(0, 120) + '"', run: async (a) => { const r = await addRule(a.request); return r ? { done: U.msg } : { error: 'Could not save it.' } } })
     VIKO.tool('acc_week_report', 'Open the weekly report (target vs live, every link) in the Accountability partner, ready to download as PDF, Word, Excel or Text.', { brand: { type: 'string', description: 'Brand name, or empty for all brands' }, last_week: { type: 'boolean', description: 'true for last week, false for this week' } }, [], { run: async (a) => { await loadAll(); const b = a.brand ? (U.data.brands || []).find((x) => x.name.toLowerCase().includes(String(a.brand).toLowerCase())) : null; U.rb = b ? b.id : ''; U.rw = a.last_week ? A.addDays(A.weekOf(today(), 1).start, -7) : ''; ST.tab = 'acc'; ST.bid = null; redraw(); setTimeout(() => { const e = document.getElementById('acc_rep'); if (e) e.scrollIntoView({ block: 'start', behavior: 'smooth' }) }, 300); const r = repData(); return { done: 'The weekly report is open (' + (b ? b.name : 'all brands') + ', week of ' + r.week.start + '): ' + r.live + ' live of ' + r.target + ' target. Press PDF, Word, Excel or Text to download it.' } } })
@@ -663,16 +718,17 @@
     'html[data-theme=dark] .acc-al-problem{background:#3b1820;color:#f6c9d0;border-color:#6d2a36}html[data-theme=dark] .acc-al-warning,html[data-theme=dark] .acc-notes{background:#3a2f16;color:#f2dab3;border-color:#715e35}html[data-theme=dark] .acc-msg,html[data-theme=dark] .acc-al-info{background:#16383D;color:#d5ecee}',
     'html[data-theme=dark] .acc-part{color:#ff9a6a}html[data-theme=dark] .acc-light{border-color:#3d4543}',
     '@media (max-width:640px){.acc-lights{grid-template-columns:1fr}.acc-ty-post_comment{margin-left:8px}.acc-push{font-size:14px}}',
+    '.acc-chbs{display:grid;gap:10px;margin-top:12px}.acc-chbs.all .acc-chb{display:none}.acc-chb{border:1px solid var(--ln,#d7e2e1);border-radius:12px;padding:12px 14px}.acc-chb.on{border-color:var(--bl)}.acc-chb-more{display:none;margin-top:6px}.acc-chb.on .acc-chb-more{display:block}.acc-chb-lim{display:flex;flex-wrap:wrap;gap:12px;margin-top:10px}.acc-chb-lim label{display:flex;flex-direction:column;gap:4px}.acc-chb-lim input{width:110px;min-height:44px}.acc-left ul{margin:6px 0 0 18px;padding:0}.acc-left li{margin:2px 0}#acc_ch .acc-efoot{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}@media (max-width:640px){.acc-chb-lim input{width:96px}#acc_ch .acc-efoot .row{width:100%}#acc_ch .acc-efoot .row button{flex:1}}html[data-theme=dark] .acc-chb{border-color:#2a3b3e}',
   ].join('')
   document.head.appendChild(css)
 
   /* ---------- buttons ---------- */
   let dragId = null
   Object.assign(U, {
-    view, brandBox, reload: async () => { U.data = null; U.err = ''; await loadAll(true); redraw() }, make: () => makePlan(false), push: pushToday, snooze, mv: move, rm: removeItem, swap: swapItem, dl,
+    view, brandBox, reload: async () => { U.data = null; U.err = ''; await loadAll(true); redraw() }, make: () => makePlan(false), chooser, chGo, chAll: (on) => { const e = document.getElementById('acc_chbs'); if (e) { e.classList.toggle('all', on); if (!on) e.querySelectorAll('.acc-chb-on').forEach((x) => { x.checked = true; x.closest('.acc-chb').classList.add('on') }) } }, chReset: () => { U.chDraft = A.choicesOf({}); U.choices = null; redraw() }, push: pushToday, snooze, mv: move, rm: removeItem, swap: swapItem, dl,
     copy: () => copy(text(), 'Today\'s plan copied'), cp1: (id) => { const it = itemsLabelled().find((x) => x.id === id); if (it) copy(A.itemText(it, set().tz_min), 'Item ' + it.pos + ' copied') },
     editT: (bid, onBrand) => { U.tg = U.tg === bid ? null : bid; redraw(); setTimeout(() => { const e = document.getElementById('acc_tg'); if (e) e.scrollIntoView({ block: 'center', behavior: 'smooth' }) }, 60) },
-    preview: async () => { U.msg = 'Making the preview…'; redraw(); try { await sb.functions.invoke('acc-plan', { body: { mode: 'preview' } }) } catch (e) {} const r = await sb.from('acc_settings').select('v').eq('k', 'preview').maybeSingle(); U.pv = r.data && r.data.v; U.msg = U.pv ? '' : 'Could not make the preview. Try again.'; redraw() },
+    preview: async (ch) => { U.msg = 'Making the preview…'; redraw(); try { await sb.functions.invoke('acc-plan', { body: { mode: 'preview', choices: ch || U.choices || null } }) } catch (e) {} const r = await sb.from('acc_settings').select('v').eq('k', 'preview').maybeSingle(); U.pv = r.data && r.data.v; U.msg = U.pv ? '' : 'Could not make the preview. Try again.'; redraw() },
     rep, rw: '', rb: '', rdel: false, dismiss, trashPlan, arrange: arrangePlan, saveEd: saveEdit, ed: null,
     edit: (id) => { U.ed = U.ed === id ? null : id; redraw() },
     perChange: (v) => { // keep what was typed, switch the period, draw the form again
