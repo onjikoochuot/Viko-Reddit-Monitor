@@ -40,7 +40,7 @@
     try { await sb.rpc('acc_tick') } catch (e) {} // tick planned items off from the link checker's live/deleted results
     const d = today(), p = await sb.from('acc_plans').select('*').eq('day', d).maybeSingle()
     U.plan = p.data || null; U.lastPlanCheck = Date.now()
-    if (U.plan) { const it = await sb.from('acc_items').select('*').eq('plan_id', U.plan.id).order('pos'); U.items = (it.data || []).map(fromRow) } else U.items = []
+    if (U.plan) { const it = await sb.from('acc_items').select('*').eq('plan_id', U.plan.id).order('pos'); U.items = (it.data || []).map(fromRow); try { A.assignParts(U.items, set()) } catch (e) {} } else U.items = [] // parts: max 10 items and max 5,900 characters each
   }
   const fromRow = (r) => Object.assign({}, r, { at: r.at ? Date.parse(r.at) : null })
   const toRow = (it) => { const o = Object.assign({}, it, { at: it.at ? new Date(it.at).toISOString() : null }); delete o._tmp; delete o.updated_at; delete o.brand_name; return o } // brand_name is for the text only, not a column

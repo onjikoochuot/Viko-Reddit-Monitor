@@ -381,6 +381,7 @@
     let items = seq.map((it) => Object.assign(toItem(it, codes[it.brand_id], authors), { brand_name: names[it.brand_id] || '' }))
     if (RU.x.order && RU.x.order !== 'mix') items = arrange(items, RU.x.order, set)
     items.forEach((it) => { const pr = problems(it); if (pr.length) it.notes = (it.notes ? it.notes + ' ' : '') + 'MISSING: ' + pr.join(', ') + '.' })
+    assignParts(items, set)
     rows.filter((r) => r.notChosen).forEach((r) => left.push({ brand_id: r.brand.id, name: r.brand.name, n: 0, of: 0, why: 'not picked for this plan' }))
     const lm = {}; left.forEach((l) => { const m = lm[l.brand_id]; if (!m) lm[l.brand_id] = Object.assign({}, l); else if (l.n) { m.n += l.n; m.why = m.why + ' and ' + l.why } })
     left.length = 0; Object.values(lm).forEach((l) => left.push(l))
@@ -471,6 +472,18 @@
     if (it.type === 'post') add('When the post is live, copy its link and save it here.')
     return L.join('\n')
   }
+  /* parts: at most set.part items AND at most PART_CHARS characters of text each (a long post moves to the next part) */
+  const PART_CHARS = 5900
+  function assignParts(items, set) {
+    set = settings(set)
+    let part = 1, n = 0, len = 120 + (set.notes && set.notes.length ? set.notes.join(" ").length + 60 : 0) + 200 // the PART line, the title and the notes on the first part
+    items.forEach((it) => {
+      let l = 0; try { l = itemText(it, set.tz_min).length + 2 } catch (e) { l = 600 }
+      if (n && (n >= set.part || len + l > PART_CHARS)) { part++; n = 0; len = 120 }
+      it.part = part; n++; len += l
+    })
+    return items
+  }
   function planText(items, set, title) {
     set = settings(set)
     const parts = {}; items.forEach((it) => { (parts[it.part] = parts[it.part] || []).push(it) })
@@ -488,11 +501,12 @@
     const old = {}; items.forEach((it, i) => { old[it.pos] = it; it._new = i + 1 })
     let t = start != null ? start : items.length ? Math.min(...items.map((x) => x.at || Infinity)) : 0
     if (!isFinite(t)) t = 0
-    items.forEach((it, i) => { it.pos = i + 1; it.part = Math.floor(i / set.part) + 1; if (t) { it.at = t; t += (set.gap_min + (i % (set.gap_max - set.gap_min + 1))) * MIN } })
+    items.forEach((it, i) => { it.pos = i + 1; if (t) { it.at = t; t += (set.gap_min + (i % (set.gap_max - set.gap_min + 1))) * MIN } })
     items.forEach((it) => {
       if (it.parent_pos) { const par = old[it.parent_pos]; if (par && items.includes(par)) { it.parent_pos = par.pos; const sib = items.filter((x) => x !== it && x.parent_pos === par.pos && x.pos < it.pos).map((x) => x.pos); it.account = 'use a different account from item ' + par.pos + (sib.length ? ' and item' + (sib.length > 1 ? 's ' : ' ') + sib.join(', ') : '') } else { it.parent_pos = null; it.account = '' } }
       delete it._new
     })
+    assignParts(items, set)
     return items
   }
   /* checks a plan keeps the rules: gaps, comments after their post, different accounts */
@@ -763,7 +777,7 @@
       short: res.short, capacity: { total: res.capacity.total, learned: res.capacity.learned, manual: res.capacity.manual, rows: res.capacity.rows }, wanted: res.wanted, trimmed: res.trimmed, left: res.left || [], leftText: res.leftText || [], choices: res.choicesText || '', notes: res.notes || [], rules: (res.rules || []).map(ruleText) }
   }
 
-  const ACC = { parseTarget, dayFromWords, targetText, ARRANGE, arrange, periodOf, targetShare, PNAME, MONTHS, weekReport, reportText, metBrands, problems, progress, actNow, countRange, past7, weeksBack, parseRule, activeRules, ruleText, applyRules, findBrandIn, summary, choicesOf, choicesText, parseChoices, trimTo, leftLine, TYPES, TNAME, TONE, DEF, MIN_GAP, settings, dayOf, dayMs, addDays, dow, atTime, hhmm, weekOf, workDays, isReplyLink, typeOf, stateOf, taskMap, weekCount, targetsOf, quota, brandWeek, bufferFor, statusOf,
+  const ACC = { parseTarget, dayFromWords, targetText, ARRANGE, arrange, periodOf, targetShare, PNAME, MONTHS, weekReport, reportText, metBrands, problems, progress, actNow, countRange, past7, weeksBack, parseRule, activeRules, ruleText, applyRules, findBrandIn, summary, choicesOf, choicesText, parseChoices, trimTo, leftLine, TYPES, TNAME, TONE, DEF, MIN_GAP, assignParts, PART_CHARS, settings, dayOf, dayMs, addDays, dow, atTime, hhmm, weekOf, workDays, isReplyLink, typeOf, stateOf, taskMap, weekCount, targetsOf, quota, brandWeek, bufferFor, statusOf,
     learn, capacity, units, mediaOf, anchors, order, pick, sequence, brandCode, build, spreadSubs, toItem, taskLabel, head, itemText, planText, renumber, check, itemState, needsPopup, snoozeUntil, alerts, evening, comsOf }
   root.ACC = ACC
   if (typeof module !== 'undefined' && module.exports) module.exports = ACC
