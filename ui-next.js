@@ -15,7 +15,7 @@
     root.setAttribute('data-ui', 'new')
     const f = document.createElement('link'); f.rel = 'stylesheet'; f.href = 'https://cdn.jsdelivr.net/npm/@fontsource-variable/inter@5/index.css'; document.head.appendChild(f)
   }
-  const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'ui-next.css?v=1'; document.head.appendChild(l)
+  const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'ui-next.css?v=2'; document.head.appendChild(l)
   const last = () => document.head.appendChild(l) // keep the new design's rules after every other style block
   document.addEventListener('DOMContentLoaded', last); window.addEventListener('load', last)
   function setUi(v) { try { if (v) localStorage.setItem(KEY, 'new'); else localStorage.removeItem(KEY) } catch (e) {} location.replace(location.pathname + location.hash) }
