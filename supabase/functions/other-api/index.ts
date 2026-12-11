@@ -83,7 +83,17 @@ async function infoOf(sku: string, key: string): Promise<Info> {
 }
 // Supabase stops a function after 150 seconds, and the browser then only sees "could not reach". Every AI call here
 // has its own time limit, so the function always answers in time with a clear message instead.
-async function run(sku: string, input: Record<string, unknown>, key: string, ms = 0) {
+// every paid AnyAPI call is added to the spend log (api_spend: day, function, API, calls, dollars), so the owner sees the real cost per day
+// deno-lint-ignore no-explicit-any
+async function run(sku: string, input: Record<string, unknown>, key: string, ms = 0): Promise<any> {
+  const r: any = await run0(sku, input, key, ms)
+  try {
+    const j = (r && r.json) || {}, usd = Number(j.costUsd ?? j.cost ?? (j.output && j.output.costUsd)) || 0
+    if (r && r.status >= 200 && r.status < 300) createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!).rpc('spend_add', { p_fn: 'other-api', p_sku: sku, p_usd: usd }).then(() => {}, () => {})
+  } catch { /* the log never stops the work */ }
+  return r
+}
+async function run0(sku: string, input: Record<string, unknown>, key: string, ms = 0) {
   const info = await infoOf(sku, key)
   const sent: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(input)) if (v != null && v !== '' && (!info || k in info.props)) sent[k] = v

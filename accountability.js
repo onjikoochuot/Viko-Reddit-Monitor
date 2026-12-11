@@ -382,6 +382,8 @@
     if (RU.x.order && RU.x.order !== 'mix') items = arrange(items, RU.x.order, set)
     items.forEach((it) => { const pr = problems(it); if (pr.length) it.notes = (it.notes ? it.notes + ' ' : '') + 'MISSING: ' + pr.join(', ') + '.' })
     rows.filter((r) => r.notChosen).forEach((r) => left.push({ brand_id: r.brand.id, name: r.brand.name, n: 0, of: 0, why: 'not picked for this plan' }))
+    const lm = {}; left.forEach((l) => { const m = lm[l.brand_id]; if (!m) lm[l.brand_id] = Object.assign({}, l); else if (l.n) { m.n += l.n; m.why = m.why + ' and ' + l.why } })
+    left.length = 0; Object.values(lm).forEach((l) => left.push(l))
     return { day: today, brands: rows, items, short, capacity: cap, wanted, plannedTotal: items.length, trimmed, left, leftText: left.map(leftLine), choices: CH, choicesText: choicesText(CH), learned: L, set, rules: RU.rules, notes: RU.x.notes.map((r) => (r.brand ? r.brand + ': ' : '') + r.text) }
   }
   function leftLine(l) { return l.n ? l.name + ': ' + l.n + ' of ' + l.of + ' left for tomorrow because of ' + l.why : l.name + ': ' + l.why }

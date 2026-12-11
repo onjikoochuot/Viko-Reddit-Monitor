@@ -227,12 +227,66 @@
     })
   }
 
+  // ---------- codes, label words and writer notes (used by the text reader and the spreadsheet reader) ----------
+  const BRAND_CODES = ['AMPM', 'LS', 'CC', 'CA', 'AS', 'VL', 'GT']
+  const extraBrands = (opt) => (opt && Array.isArray(opt.brands) ? opt.brands : []).filter((b) => b && b.code)
+  function brandByCode(v, opt) {
+    const c = S(v).trim().toUpperCase(), x = extraBrands(opt).find((b) => S(b.code).toUpperCase() === c)
+    return x ? { code: c, name: S(x.name) } : BRAND_CODES.includes(c) ? { code: c, name: '' } : null
+  }
+  // "AMPM Post17" -> brand code AMPM + task code Post17; "ORD-1001" -> task code only
+  function applyCode(t, str, opt) {
+    const v = S(str).trim()
+    if (!v) return t
+    const m = v.match(/^([A-Za-z]{2,6})(?![A-Za-z0-9])[\s\-_#:./]*(.*)$/), b = m && brandByCode(m[1], opt)
+    if (b) {
+      t.brandCode = b.code
+      if (b.name && !t.brandName) t.brandName = b.name
+      const rest = m[2].trim()
+      if (rest) { t.code = rest; t.label = rest }
+    } else { t.code = v; if (!t.label && isNaN(v)) t.label = v }
+    return t
+  }
+  // label words at the start of a text are taken off ("Actual Comment:", "T:", ...), plus the ones the owner taught (rule 'strip')
+  const LBLSTRIP = /^\s*\**\s*(?:actual\s+comment|responding\s+to(?:\s+the)?(?:\s+comment)?|post\s*title|post\s*body|comment\s*text|comment|title|body|text|t|b)\s*\**\s*:\s*/i
+  function stripLead(x, learned) {
+    x = S(x)
+    for (let n = 0; n < 4; n++) {
+      let hit = (x.match(LBLSTRIP) || [''])[0].length
+      if (!hit && learned) { const l = x.match(/^\s*([A-Za-z][A-Za-z0-9 ]{0,24}?)\s*:\s*/); if (l && learned(l[1].toLowerCase().replace(/\s+/g, ' ').trim()) === 'strip') hit = l[0].length }
+      if (!hit) break
+      x = x.slice(hit)
+    }
+    return x
+  }
+  const INSTR = /^\s*[-*•(\[]*\s*(?:capture|save|copy|record|grab|note down|keep)\b[^\n]{0,50}\b(?:url|link)\b[^\n]{0,30}?\s*[)\]]*\s*$/i
+  // notes for the writer about seeding / warming up the account are not part of the text
+  const isNoteSentence = (x) => { x = S(x); return (/\bseed(?:ing)?\b/i.test(x) && /\b(?:after|before)\s+\d+|\b\d+\s*(?:h|hrs?|hours?|days?|mins?|minutes?)\b|\baccount\b|\b(?:this|the)\s+(?:post|comment|reply|thread)\b|\bseed(?:ing)?\s+(?:this|it)\b|\bfirst\b|\blater\b/i.test(x)) || (/\bwarm(?:ing)?[\s-]?up\b/i.test(x) && /\b(?:account|acc|first|profile)\b/i.test(x)) || /\b(?:account|acc)\s+warm/i.test(x) }
+  function pullNotes(text) {
+    const notes = []
+    const s1 = S(text).replace(/[(\[]([^()\[\]]{3,200})[)\]]/g, (all, inner) => { if (isNoteSentence(inner)) { notes.push(inner.trim()); return '' } return all })
+    const out = s1.split('\n').map((ln) => {
+      if (!isNoteSentence(ln)) return ln
+      const parts = ln.split(/(?<=[.!?])\s+/)
+      parts.filter(isNoteSentence).forEach((p) => notes.push(p.trim()))
+      return parts.filter((p) => !isNoteSentence(p)).join(' ')
+    })
+    return { text: out.join('\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/^\s+|\s+$/g, ''), note: notes.join('\n') }
+  }
+  // one cell "Responding to comment: <link> Actual Comment: <text>" -> the parent link and the text
+  function unwrapCell(c) {
+    const x = S(c), m = x.match(/responding\s+to(?:\s+the)?(?:\s+comment)?\s*:\s*(\S+)/i)
+    if (!m) return { link: '', text: x }
+    const before = x.slice(0, m.index).trim(), after = stripLead(x.slice(m.index + m[0].length).trim())
+    return { link: threadIn(m[1]) ? trimUrl(m[1]) : '', text: [before, after].filter(Boolean).join('\n') }
+  }
+
   // ---------- the free reading (no AI): labels such as "Title:" or "Comment 2:" ----------
   const LBL = {
     task: /^(task|post \d+ title|item|job)$/, tasknum: /^(task number|task no\.?|number|ref|reference)$/, sub: /^((suggested|preferred|target|recommended|best|possible|chosen|proposed|ideal|main|top)\s+)?(subreddits?|subreddit\s*\(s\)|communit(y|ies)|subs?|sub\s*\(s\))$|^(where|where to post|post (in|on|to)|posting (in|to))$/,
-    thread: /^(thread|post to comment under|comment under|goes under|thread link|post link|post url|reddit link|parent post|link to post|original post|parent comment|comment link|parent|(reply|replies|comment|comments|answer|post|goes) (to|on|under|for)( (this|the|that|which|a))?( (comment|post|thread|link|one))?)$/,
-    link: /^(link|url)$/, title: /^(post title|title|headline|subject|question)$/, body: /^(post body|body|post text|description|post)$/,
-    comment: /^((comment|reply|answer|response) text|text of (the )?(comment|reply)|comment|comment \d+|first comment|reply|reply \d+|response|answer|comment reply|comment \d+ of \d+( under (the )?(post|task) ?\d*)?)$/,
+    thread: /^(thread|responding to( the)?( comment| post| thread)?|post to comment under|comment under|goes under|thread link|post link|post url|reddit link|parent post|link to post|original post|parent comment|comment link|parent|(reply|replies|comment|comments|answer|post|goes) (to|on|under|for)( (this|the|that|which|a))?( (comment|post|thread|link|one))?)$/,
+    link: /^(link|url)$/, text: /^text$/, title: /^(post title|title|t|headline|subject|question)$/, body: /^(post body|body|b|post text|description|post)$/,
+    comment: /^(actual comment|(comment|reply|answer|response) text|text of (the )?(comment|reply)|comment|comment \d+|first comment|reply|reply \d+|response|answer|comment reply|comment \d+ of \d+( under (the )?(post|task) ?\d*)?)$/,
     links: /^(links|links to include|links to use|website|landing page|must use|use link|use links)$/, brand: /^(brand|client|company|for brand)$/,
     due: /^(due|deadline|due date|by|when|post by|publish by)$/, note: /^(notes?|note for (the )?writer|notes for (the )?writer|instructions?|tip|tips|writer notes?)$/,
     media: /^(image|images|picture|photo|media|video|attachment|attachments)$/, ignore: /^(category|step|what to do|status|published link|assigned to|account|date|type|kind)$/,
@@ -248,13 +302,31 @@
   function parseText(s, opt) {
     opt = opt || {}
     const learned = opt.label
-    const tasks = [], byKey = {}
+    const tasks = [], byKey = {}, byItem = {}
     let t = null, cur = null, last = null
+    const val = (x) => { const r = pullNotes(x); if (r.note && t) t.note = (t.note ? t.note + '\n' : '') + r.note; return r.text }
     const nt = (lbl) => { t = newTask({ label: lbl || '' }); tasks.push(t); cur = null; last = null; const k = lbl ? keyOf(lbl) : ''; if (k) byKey[k] = t; return t }
     const post = () => { let p = t.pieces.find((x) => x.kind === 'post'); if (!p) { p = { kind: 'post', ptitle: '', body: '', links: [] }; t.pieces.unshift(p) } return p }
-    S(s).replace(/\r/g, '').replace(/\*\*|__/g, '').split('\n').forEach((raw) => {
+    S(s).replace(/\r/g, '').replace(/\*\*|__/g, '').replace(/(responding\s+to(?:\s+the)?(?:\s+comment)?\s*:\s*\S+)[ \t]+(?=(?:actual\s+comment|comment|text)\s*:)/gi, '$1\n').split('\n').forEach((raw) => {
       const isMsg = WA.test(raw), line = raw.replace(WA, '').replace(/^\s*#+\s*/, '')
       if (/^\s*(={3,}|-{3,}|_{3,})\s*$/.test(line)) { t = null; cur = null; last = null; return }
+      if (INSTR.test(line)) return
+      // numbered plan: "1. AMPM Post17 — STEP 1: NEW POST r/sub" / "2. AMPM C45 — STEP 2: COMMENT on the post from item 1"
+      const pl = line.match(/^\s*(\d+)\s*[.)]\s+(.*?)\s*$/), si = pl ? pl[2].search(/\bSTEP\s*\d+/i) : -1
+      if (si >= 0) {
+        const codePart = pl[2].slice(0, si).replace(/[\s\-–—|:]+$/, '').trim(), act = pl[2].slice(si).replace(/^STEP\s*\d+\s*[:.\-–—]?\s*/i, '').trim(), n = +pl[1]
+        const isCom = /^(?:comment|reply)\b/i.test(act), ref = act.match(/\bitem\s*#?\s*(\d+)/i), th = threadIn(act)
+        const tmp = applyCode(newTask(), codePart, opt)
+        let o = null
+        if (isCom && !th) o = ref ? byItem[+ref[1]] : (t && t.pieces.some((p) => p.kind === 'post') ? t : null)
+        if (o) t = o
+        else { t = newTask(); tasks.push(t); applyCode(t, codePart, opt) }
+        byItem[n] = t; cur = null; last = null
+        const sm = act.match(/(?:^|\s)\/?r\/([A-Za-z0-9_]{2,21})/); if (sm && !t.sub) t.sub = sm[1]
+        if (isCom) { if (th && !o) { t.thread = th; if (isReplyLink(th)) t.reply = true } const p = { kind: 'comment', body: '', links: [], code: tmp.code || '' }; if (tmp.brandCode) p.brandCode = tmp.brandCode; t.pieces.push(p); last = p; cur = { o: p, f: 'body' } }
+        else { const p = post(); p.code = tmp.code || ''; if (tmp.brandCode) p.brandCode = tmp.brandCode; last = p; cur = { o: p, f: 'body' } }
+        return
+      }
       // "Comment 1 of 3 under post 2:" goes under that post
       const under = line.match(/^\s*(?:comment|reply)\s*#?\s*\d*\s*(?:of\s*\d+\s*)?(?:under|for|on)\s+(?:the\s+)?(?:post|task)\s*#?\s*(\d+)\s*[:.)\-–—]?\s*(.*)$/i)
       if (under) { const n = +under[1], posts = tasks.filter((x) => x.pieces.some((p) => p.kind === 'post')), o = byKey['n' + n] || posts[n - 1] || (posts.length === 1 && n === 1 ? posts[0] : null); if (o) t = o; else nt('Post ' + n); const p = { kind: 'comment', body: under[2] || '', links: [] }; t.pieces.push(p); last = p; cur = { o: p, f: 'body' }; return }
@@ -273,7 +345,7 @@
       if (m && /^https?$/i.test(m[1].trim())) { /* a link, not a label */ } else if (m && fx && fx !== 'ignore') {
         const f = fx
         const v = m[2]
-        if (f === 'task') { nt(v.trim()); return }
+        if (f === 'task') { nt(v.trim()); applyCode(t, v.trim(), opt); return }
         if (!t) nt()
         if (f === 'tasknum') { t.num = (v.match(/\d+/) || [''])[0]; if (t.num) byKey['n' + (+t.num)] = t; cur = null; return }
         if (f === 'sub') { t.sub = cleanSubs(v); cur = null }
@@ -284,10 +356,15 @@
           else if (last) last.links = last.links.concat(linksIn(v))
           cur = null
         } else if (f === 'title') { const p = post(); p.ptitle = v.trim(); last = p; cur = { o: p, f: 'ptitle' } }
-        else if (f === 'body') { const p = post(); p.body = v; last = p; cur = { o: p, f: 'body' } }
-        else if (f === 'comment') { const p = { kind: 'comment', body: v, links: [] }; t.pieces.push(p); last = p; cur = { o: p, f: 'body' } }
+        else if (f === 'body') { const p = post(); p.body = val(v); last = p; cur = { o: p, f: 'body' } }
+        else if (f === 'text' || f === 'strip') {
+          if (cur && cur.f === 'body' && !S(cur.o.body).trim()) cur.o.body = val(v)
+          else if (f === 'strip' && cur && cur.f === 'body') cur.o.body += '\n' + val(v)
+          else { const po = t.pieces.find((x) => x.kind === 'post'); if (po && !S(po.body).trim() && !t.pieces.some((x) => x.kind === 'comment')) { po.body = val(v); last = po; cur = { o: po, f: 'body' } } else { const p = { kind: 'comment', body: val(v), links: [] }; t.pieces.push(p); last = p; cur = { o: p, f: 'body' } } }
+        }
+        else if (f === 'comment') { const p = { kind: 'comment', body: val(v), links: [] }; t.pieces.push(p); last = p; cur = { o: p, f: 'body' } }
         else if (f === 'links') { (last || post()).links = (last || post()).links.concat(linksIn(v)); cur = null }
-        else if (f === 'brand') { t.brandName = v.trim(); cur = null }
+        else if (f === 'brand') { t.brandName = v.trim(); const bc = brandByCode(v, opt); if (bc) { t.brandCode = bc.code; if (bc.name) t.brandName = bc.name }; cur = null }
         else if (f === 'due') { t.dueText = v.trim(); t.due = parseDue(v, opt.today); cur = null }
         else if (f === 'note') { t.note = (t.note ? t.note + '\n' : '') + v.trim(); cur = { o: t, f: 'note' } }
         else if (f === 'media') { linksIn(v).forEach((u) => t.media.push(u)); cur = null }
@@ -301,7 +378,7 @@
       }
       if (isMsg && cur) cur = null
       if (!cur && t && /^\s*\/?r\/[A-Za-z0-9_]+\s*$/.test(line) && !t.sub) { t.sub = cleanSub(line); return }
-      if (cur) cur.o[cur.f] += '\n' + line
+      if (cur) { if (cur.f === 'body' && t) { const r = pullNotes(line); if (r.note) t.note = (t.note ? t.note + '\n' : '') + r.note; if (r.text || !r.note) cur.o[cur.f] += '\n' + r.text } else cur.o[cur.f] += '\n' + line }
     })
     tasks.forEach((x) => { x.pieces.forEach((p) => { p.body = S(p.body).replace(/^\n+|\s+$/g, ''); if (p.ptitle != null) p.ptitle = S(p.ptitle).trim() }); x.note = S(x.note).trim(); mediaOut(x) })
     const real = tasks.filter((x) => x.pieces.length || x.thread)
@@ -327,7 +404,8 @@
     if (/^notes?$|instruction|for (the )?writer|^tips?$/.test(k)) return by('note')
     if (/^(brand|client|company)$/.test(k)) return by('brand')
     if (/image|picture|photo|media|video|attachment/.test(k)) return by('media')
-    if (/^(task|task ?(no\.?|#|id|number)|group|no\.?|#|id|ref|reference|item)$/.test(k)) return by('task')
+    if (/^(task|task ?(no\.?|#|id|number)|order( ?(no\.?|#|id|number))?|group|no\.?|#|id|ref|reference|item)$/.test(k)) return by('task')
+    if (/^(target|destination|where to post)$/.test(k)) return by('thread')
     if (/^(type|kind|post or comment|post\/comment|what)$/.test(k) && share(/^\s*(new\s+)?(post|comment|reply)/i) >= 0.5) return by('type')
     if (/^(type|kind|post or comment|post\/comment)$/.test(k)) return by('type')
     if (/subreddit|^sub$|communit|\(sub\)|^where/.test(k)) return by('sub')
@@ -353,8 +431,19 @@
     let t = null
     const get = (r, f) => cols.filter((c) => map[c] === f).map((c) => S(r[c]).trim()).filter(Boolean)
     ;(rows || []).forEach((r) => {
-      const g = get(r, 'task')[0] || '', ty = (get(r, 'type')[0] || '').toLowerCase(), sub = cleanSubs(get(r, 'sub').join(', '))
-      const thAll = get(r, 'thread').join(' '), th = threadIn(thAll), ti = get(r, 'title').join(' '), bd = get(r, 'body').join('\n\n'), tx = get(r, 'text').join('\n\n'), cms = get(r, 'comment'), ln = get(r, 'links').join(' ')
+      const g = get(r, 'task')[0] || '', ty = (get(r, 'type')[0] || '').toLowerCase()
+      let sub = cleanSubs(get(r, 'sub').join(', '))
+      let thAll = get(r, 'thread').join(' '), th = threadIn(thAll)
+      const notes = []
+      // one text cell: "Responding to comment: <link> Actual Comment: <text>" gives the parent link; label words and seeding notes come off
+      const cell = (c) => { const u = unwrapCell(c); if (u.link && !th) th = normLink(u.link); const x = pullNotes(stripLead(u.text, opt.label)); if (x.note) notes.push(x.note); return x.text }
+      const ti = get(r, 'title').map((x) => stripLead(x, opt.label)).join(' '), bd = get(r, 'body').map(cell).filter(Boolean).join('\n\n'), tx = get(r, 'text').map(cell).filter(Boolean).join('\n\n'), cms = get(r, 'comment').map(cell).filter(Boolean), ln = get(r, 'links').join(' ')
+      // a "Target" column holds a subreddit or a link
+      if (thAll && !th) {
+        const sm = thAll.match(/^\s*\/?r\/([A-Za-z0-9_]{2,21})\s*\/?\s*$/)
+        if (sm) { if (!sub) sub = sm[1]; thAll = '' }
+        else if (/post/.test(ty) && !/comment|repl/.test(ty) && /^[A-Za-z0-9_]{2,21}$/.test(thAll.trim()) && !groups[keyOf(thAll)]) { if (!sub) sub = thAll.trim(); thAll = '' }
+      }
       const um = ty.match(/(?:under|for|on)\s+(?:the\s+)?(?:post|task|row|ref)?\s*#?\s*([a-z]{0,3}\d+)/i)
       const underKey = !th && thAll ? keyOf(thAll) : um ? keyOf(um[1]) : ''
       if (!ti && !bd && !tx && !cms.length && !th) return
@@ -363,20 +452,38 @@
       if (kind === 'comment' && underKey && groups[underKey]) tk = groups[underKey]
       else if (g && groups[keyOf(g)] && !(kind === 'post' && groups[keyOf(g)].pieces.some((p) => p.kind === 'post'))) tk = groups[keyOf(g)]
       else if (!g && kind === 'comment' && t && !ti && (!th ? !underKey : t.thread === th)) tk = t
-      else { tk = newTask({ label: g && isNaN(g) ? g : '', num: (g.match(/\d+/) || [''])[0], sub, thread: kind === 'comment' && th ? th : '' }); tasks.push(tk); if (g) groups[keyOf(g)] = tk }
+      else { tk = newTask({ label: g && isNaN(g) ? g : '', num: (g.match(/\d+/) || [''])[0], sub, thread: kind === 'comment' && th ? th : '' }); if (g) applyCode(tk, g, opt); tasks.push(tk); if (g) groups[keyOf(g)] = tk }
       if (!tk.sub) tk.sub = sub
-      if (kind === 'comment' && th && !tk.pieces.some((p) => p.kind === 'post')) { tk.thread = th; if (isReplyLink(th)) tk.reply = true }
-      if (kind === 'post') { const body = bd || tx; tk.pieces.push({ kind: 'post', ptitle: ti, body, links: linksIn(ln) }); if (bd && tx) tk.pieces.push({ kind: 'comment', body: tx, links: [] }) }
+      if (kind === 'comment' && th && !tk.pieces.some((p) => p.kind === 'post')) { tk.thread = th; if (isReplyLink(th) || /repl/.test(ty)) tk.reply = true }
+      const cm = cms.slice()
+      if (kind === 'post') {
+        let body = bd || tx
+        if (!body && /post/.test(ty) && cm.length) body = cm.shift()
+        tk.pieces.push({ kind: 'post', ptitle: ti, body, links: linksIn(ln) }); if (bd && tx) tk.pieces.push({ kind: 'comment', body: tx, links: [] })
+      }
       else if (tx || bd) tk.pieces.push({ kind: 'comment', body: tx || bd, links: linksIn(ln) })
-      cms.forEach((c) => tk.pieces.push({ kind: 'comment', body: c, links: [] }))
-      const br = get(r, 'brand')[0]; if (br && !tk.brandName) tk.brandName = br
+      cm.forEach((c) => tk.pieces.push({ kind: 'comment', body: c, links: [] }))
+      const br = get(r, 'brand')[0]; if (br && !tk.brandName) { const bc = brandByCode(br, opt); if (bc) { tk.brandCode = bc.code; tk.brandName = bc.name || br } else tk.brandName = br }
       const du = get(r, 'due')[0]; if (du && !tk.due) { tk.dueText = du; tk.due = /^\d{5}(\.\d+)?$/.test(du) ? ymd(new Date(Date.UTC(1899, 11, 30) + (+du) * 864e5 + 12 * 3600e3)) : parseDue(du, opt.today) }
-      const no = get(r, 'note').join('\n'); if (no && !tk.note.includes(no)) tk.note = (tk.note ? tk.note + '\n' : '') + no
+      const no = get(r, 'note').concat(notes).join('\n'); if (no && !tk.note.includes(no)) tk.note = (tk.note ? tk.note + '\n' : '') + no
       get(r, 'media').flatMap(linksIn).forEach((u) => tk.media.push(u))
       t = tk
     })
     tasks.forEach(mediaOut)
     return tasks
+  }
+  // several sheets ("Posts", "Comments", ...): [{name, rows}] -> the columns are guessed per sheet, the tasks are joined
+  function sheetsToTasks(sheets, opt) {
+    opt = opt || {}
+    const out = []
+    ;(sheets || []).forEach((sh) => {
+      const rows = (sh && sh.rows) || [], heads = []
+      rows.forEach((r) => Object.keys(r).forEach((h) => { if (!heads.includes(h)) heads.push(h) }))
+      const map = {}
+      heads.forEach((h) => { map[h] = colGuess(h, rows.map((r) => r[h]), opt.col).f })
+      rowsToTasks(rows, map, opt).forEach((x) => out.push(x))
+    })
+    return out
   }
   const rowsText = (rows, heads) => (rows || []).map((r, i) => 'Row ' + (i + 1) + ': ' + (heads || Object.keys(r)).filter((h) => S(r[h]).trim()).map((h) => h + ': ' + S(r[h]).trim()).join(' | ')).join('\n')
 
@@ -509,7 +616,87 @@
     return out.reverse().slice(0, 4)
   }
 
-  const IMPX = { cleanSubs, RTHREAD, RURL, RMEDIA, MAXP, normLink, linksIn, threadIn, isReplyLink, subOfLink, stream, findSpan, nz, clean, parseDue, blocks, split, taskAsk, doneAsk, parseJson, fromAI, parseText, textLabels, lblField, LBL, IF, colGuess, rowsToTasks, rowsText, verify, leftover, vet, place, dupes, blocking, needsLook, kindOf, summary, examples, newTask }
+  // ---------- learning from what the owner corrected in the preview ----------
+  // before = the task as the reader made it, after = the same task after the owner's fixes.
+  // For a column the owner re-mapped, put the maps on the tasks: before.colmap = {header: field}, after.colmap = {header: field}.
+  function learnFix(before, after) {
+    before = before || {}; after = after || {}
+    const out = [], seen = new Set()
+    const add = (kind, key, rule) => { key = S(key).toLowerCase().replace(/\s+/g, ' ').trim(); if (!key || seen.has(kind + '|' + key)) return; seen.add(kind + '|' + key); out.push({ kind, key, rule }) }
+    const bm = before.colmap || {}, am = after.colmap || {}
+    Object.keys(am).forEach((h) => { if (am[h] && bm[h] !== am[h]) add('col', h, { f: am[h] }) })
+    const bk = S(before.brandName).trim() || S(before.brandCode).trim(), an = S(after.brandName).trim()
+    if (bk && (after.bid ? after.bid !== before.bid : an && an.toLowerCase() !== bk.toLowerCase())) add('brandalias', bk, { b: after.bid || '', name: S(before.brandName).trim() || bk })
+    const bp = before.pieces || [], ap = after.pieces || []
+    bp.forEach((p, i) => {
+      const q = ap[i]
+      if (!q) return
+      const atxt = (S(q.ptitle) + '\n' + S(q.body)).toLowerCase()
+      ;(S(p.ptitle) + '\n' + S(p.body)).split('\n').forEach((l) => {
+        const m = l.match(/^\s*[-*•]?\s*([A-Za-z][A-Za-z ]{0,24}?)\s*:\s*(\S.*)$/)
+        if (!m) return
+        const k = m[1].toLowerCase().replace(/\s+/g, ' ').trim(), rest = m[2].trim().slice(0, 20).toLowerCase()
+        if (/^https?$/.test(k) || k.split(' ').length > 3 || lblField(k)) return
+        if (atxt.includes(rest) && !atxt.includes(k + ':')) add('label', k, { f: 'strip' })
+      })
+      if (q.kind && p.kind !== q.kind) { const sn = S(q.body || q.ptitle).replace(/\s+/g, ' ').trim(); add('aiex', sn.slice(0, 30), { s: sn.slice(0, 70), k: q.kind }) }
+    })
+    return out
+  }
+  // short, varied examples from work already imported, for the AI prompt (one per kind, at most n, about 1200 characters)
+  function pastExamples(tasks, n) {
+    const cut = (x, k) => { x = S(x).replace(/\s+/g, ' ').trim(); return x.length > k ? x.slice(0, k - 1).trimEnd() + '…' : x }
+    const items = []
+    ;(tasks || []).forEach((x) => {
+      if (!x) return
+      if (x.pieces) {
+        const po = x.pieces.find((p) => p.kind === 'post'), cs = x.pieces.filter((p) => p.kind === 'comment'), first = po || cs[0]
+        if (!first) return
+        items.push({ kind: po ? (cs.length ? 'post+' : 'post') : x.reply ? 'reply' : 'comment', sub: x.sub, thread: x.thread, title: po && po.ptitle, body: first.body, code: x.code || first.code || x.label, comments: cs.filter((c) => c !== first).map((c) => c.body) })
+      } else if (x.kind) items.push({ kind: x.kind === 'reply' || x.reply ? 'reply' : x.kind, sub: x.sub, thread: x.thread, title: x.title || x.ptitle, body: x.body, code: x.code, comments: x.comments || [] })
+    })
+    const ok = items.filter((x) => S(x.body || x.title).trim())
+    const want = ['post', 'comment', 'reply', 'post+'], parts = [], used = new Set()
+    for (const k of want) {
+      if (parts.length >= (n == null ? 4 : n)) break
+      const c = ok.filter((x) => x.kind === k).sort((a, b) => (S(a.body).length < 20 ? 999 : S(a.body).length) - (S(b.body).length < 20 ? 999 : S(b.body).length)).find((x) => !used.has(S(x.sub).toLowerCase()) || k !== 'post') || ok.find((x) => x.kind === k)
+      if (!c) continue
+      used.add(S(c.sub).toLowerCase())
+      const lab = { post: 'new post', comment: 'comment on a thread', reply: 'reply to a comment', 'post+': 'new post with comments under it' }[k]
+      const bits = []
+      if (c.code) bits.push('code ' + cut(c.code, 20))
+      if (c.sub) bits.push('r/' + cleanSub(c.sub))
+      if (c.thread && k !== 'post' && k !== 'post+') bits.push(cut(c.thread, 90))
+      if (c.title) bits.push('title "' + cut(c.title, 80) + '"')
+      bits.push((k === 'post' || k === 'post+' ? 'body "' : 'text "') + cut(c.body, 160) + '"')
+      if (k === 'post+') (c.comments || []).slice(0, 2).forEach((m, i) => bits.push('comment ' + (i + 1) + ' "' + cut(m, 100) + '"'))
+      parts.push('Example (' + lab + '): ' + bits.join(' | '))
+    }
+    let out = parts.join('\n')
+    while (out.length > 1200 && parts.length > 1) { parts.pop(); out = parts.join('\n') }
+    return out.length > 1200 ? out.slice(0, 1199) + '…' : out
+  }
+  // true when the free reading is good enough that the AI is not needed
+  function confident(tasks, src) {
+    if (!tasks || !tasks.length) return false
+    const BADFLAG = ['check', 'needlink', 'empty']
+    for (const t of tasks) {
+      if (!t.pieces || !t.pieces.length || t.guess) return false
+      if ((t.flags || []).some((f) => BADFLAG.includes(f.k))) return false
+      const po = t.pieces.find((p) => p.kind === 'post')
+      if (!po && !RTHREAD.test(t.thread || '')) return false
+      for (const p of t.pieces) {
+        if (p.kind !== 'post' && p.kind !== 'comment') return false
+        if (!S(p.body).trim() && !(p.kind === 'post' && S(p.ptitle).trim())) return false
+        if (LBLSTRIP.test(S(p.body)) || LBLSTRIP.test(S(p.ptitle))) return false
+        if (isNoteSentence(p.body)) return false
+      }
+    }
+    if (src != null && S(src).trim() && leftover(tasks, src).length) return false
+    return true
+  }
+
+  const IMPX = { cleanSubs, RTHREAD, RURL, RMEDIA, MAXP, normLink, linksIn, threadIn, isReplyLink, subOfLink, stream, findSpan, nz, clean, parseDue, blocks, split, taskAsk, doneAsk, parseJson, fromAI, parseText, textLabels, lblField, LBL, IF, colGuess, rowsToTasks, sheetsToTasks, rowsText, learnFix, pastExamples, confident, applyCode, pullNotes, stripLead, verify, leftover, vet, place, dupes, blocking, needsLook, kindOf, summary, examples, newTask }
   root.IMPX = IMPX
   if (typeof module !== 'undefined' && module.exports) module.exports = IMPX
 })(typeof window !== 'undefined' ? window : globalThis)

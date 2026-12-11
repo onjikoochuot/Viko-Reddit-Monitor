@@ -95,7 +95,17 @@ async function post(sku: string, input: Record<string, unknown>, key: string, ro
   }
   return last
 }
-async function run(sku: string, input: Record<string, unknown>, key: string) {
+// every paid AnyAPI call is added to the spend log (api_spend: day, function, API, calls, dollars), so the owner sees the real cost per day
+// deno-lint-ignore no-explicit-any
+async function run(sku: string, input: Record<string, unknown>, key: string): Promise<any> {
+  const r: any = await run0(sku, input, key)
+  try {
+    const j = (r && r.json) || {}, usd = Number(j.costUsd ?? j.cost ?? (j.output && j.output.costUsd)) || 0
+    if (r && r.status >= 200 && r.status < 300) createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!).rpc('spend_add', { p_fn: 'reddit-api', p_sku: sku, p_usd: usd }).then(() => {}, () => {})
+  } catch { /* the log never stops the work */ }
+  return r
+}
+async function run0(sku: string, input: Record<string, unknown>, key: string) {
   const route = isObj(input.__route) ? input.__route as Record<string, unknown> : null
   if (route) { input = { ...input }; delete input.__route }
   const info = await infoOf(sku, key)
