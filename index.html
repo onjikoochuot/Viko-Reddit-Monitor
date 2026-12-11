@@ -1471,7 +1471,7 @@ function assignHtml(b){
 }
 const pn=x=>{ST.panel=ST.panel===x?'':x;draw()};
 function panelHtml(b){const k=ST.panel;
- return k==='archive'?arcPanel(b):k==='trash'?trashPanel(b):k==='deadlines'?dlPanel(b):k==='close'?closeHtml(b):k==='round'?roundHtml(b):k==='add'?formHtml():k==='import'?importHtml():k==='download'?dlHtml(b):k==='workdone'?wdHtml(b):k==='assign'?assignHtml(b):k==='sugg'?'<div class="cb"><div class="row" style="margin:0"><b>Client suggestions</b><span style="flex:1"></span><button onclick="pn(\'\')">Close</button></div><p class="s">Suggestions from your client are kept here, separate from the drafts. Nothing changes until you apply it.</p><div id="sg">'+sugHtml(b)+'</div></div>':''}
+ return k==='archive'?arcPanel(b):k==='trash'?trashPanel(b):k==='deadlines'?dlPanel(b):k==='close'?closeHtml(b):k==='round'?roundHtml(b):k==='notes'?notesHtml(b):k==='add'?formHtml():k==='import'?importHtml():k==='download'?dlHtml(b):k==='workdone'?wdHtml(b):k==='assign'?assignHtml(b):k==='sugg'?'<div class="cb"><div class="row" style="margin:0"><b>Client suggestions</b><span style="flex:1"></span><button onclick="pn(\'\')">Close</button></div><p class="s">Suggestions from your client are kept here, separate from the drafts. Nothing changes until you apply it.</p><div id="sg">'+sugHtml(b)+'</div></div>':''}
 function brandPage(){
  const b=ST.brands.find(x=>x.id===ST.bid);if(!b){ST.bid=null;return brandsView()}
  const live=b.status==='live',cl=ST.clients.find(c=>c.id===b.client_id),cLink=base()+'#client='+b.client_token;
@@ -1483,10 +1483,10 @@ function brandPage(){
  +'<span style="flex:1"></span><button title="Live items only" onclick="copy(\''+cLink+'\',\'Report link copied\')">Copy single-brand report link</button></div>'
  +(b.archived_at?'<div class="warn"><b>This brand is archived.</b> Your team no longer sees it, clients still do. <button class="p" onclick="restoreBrand(\''+b.id+'\')">Restore brand</button></div>':'')
  +(live?'':'<div class="warn">This brand is a <b>draft</b>, so nobody can publish yet. Add the work, then press <b>Assign &amp; go live</b>.</div>')
- +'<div class="row">'+G('work_add','<button class="p tb'+(ST.panel==='add'?' on':'')+'" onclick="pn(\'add\')">+ Add work</button>')+tb('drafts','Drafts ('+nd+')')+(live?'':tb('assign','Assign &amp; go live'))+(nsg?tb('sugg','Client suggestions ('+nsg+')'):'')
+ +'<div class="row">'+G('work_add','<button class="p tb'+(ST.panel==='add'?' on':'')+'" onclick="pn(\'add\')">+ Add work</button>')+tb('drafts','Drafts ('+nd+')')+tb('notes','Notes and docs'+(BN[b.id]?' ('+bnCount(b.id)+')':''))+(live?'':tb('assign','Assign &amp; go live'))+(nsg?tb('sugg','Client suggestions ('+nsg+')'):'')
   +mnu('Import and export',[tb('import','Import or paste tasks'),tb('download','Download tasks'),tb('workdone','Upload work done')],['import','download','workdone'].includes(ST.panel)?'on':'')
   +mnu('Manage',[live?tb('assign','Assignment'):'',nsg?'':tb('sugg','Client suggestions'),tb('deadlines','Deadlines'+(b.due_on?' (brand: '+fd(b.due_on)+')':'')),tb('archive','Archive ('+narc+')'),tb('trash','Trash ('+ntr+')'),tb('round','Start counting again'),tb('close','Close out')],['deadlines','archive','trash','close'].concat(live?['assign']:[],nsg?[]:['sugg']).includes(ST.panel)?'on':'')+'</div>'
- +panelHtml(b)+'<div class="row"><input id="tq" placeholder="Search this brand: task number, subreddit, text or link" value="'+esc(ST.q)+'" style="flex:1;min-width:220px" oninput="ST.q=this.value;ST.lim=30;$(\'bl\').innerHTML=listHtml(ST.brands.find(x=>x.id===ST.bid))"></div><div id="bl">'+listHtml(b)+'</div>';
+ +bnPinned(b)+panelHtml(b)+'<div class="row"><input id="tq" placeholder="Search this brand: task number, subreddit, text or link" value="'+esc(ST.q)+'" style="flex:1;min-width:220px" oninput="ST.q=this.value;ST.lim=30;$(\'bl\').innerHTML=listHtml(ST.brands.find(x=>x.id===ST.bid))"></div><div id="bl">'+listHtml(b)+'</div>';
 }
 function matchQ(t,ps,m){const q=ST.q.trim().toLowerCase();if(!q)return true;return (tnum(t,m)+' '+tlabel(t)+' '+(t.sub||'')+' '+(t.thread||'')+' '+ps.map(p=>(p.ptitle||'')+' '+(p.body||'')+' '+(p.url||'')).join(' ')).toLowerCase().includes(q)}
 /* a post task with comments under it: the post first, then its comments in their order */
@@ -2740,6 +2740,47 @@ function roundSplit(bid,cut){const T=+cut,arc=[],trash=[];let keep=0;
   if(ps.every(p=>p.status==='removed'))trash.push(t.id);else arc.push(t.id)});return{arc,trash,keep}}
 const roundOf=bid=>{const r=lrGet('round',bid);return r&&r.rule||null};
 async function roundRepLoad(b){ST.roundRep={bid:b.id,at:null,busy:true};try{const{data}=await sb.from('report_jobs').select('created_at,title,range_label').eq('brand_name',b.name).order('created_at',{ascending:false}).limit(1);const x=(data||[])[0];ST.roundRep={bid:b.id,at:x?x.created_at:null,label:x?(x.title||'')+(x.range_label?' ('+x.range_label+')':''):''}}catch(e){ST.roundRep={bid:b.id,at:null}}if(ST.panel==='round')draw()}
+/* ===== Notes and documents per brand: client notes, links and files; mark important, pin to the top of the brand page ===== */
+const BN={};// brand id -> rows
+async function bnLoad(bid,force){if(BN[bid]&&!force)return BN[bid];const{data,error}=await sb.from('brand_notes').select('*').eq('brand_id',bid).order('created_at',{ascending:false});if(error){BN[bid]=[];BN[bid]._err=error.message}else BN[bid]=data||[];return BN[bid]}
+const bnSort=a=>a.slice().sort((x,y)=>(y.pinned-x.pinned)||(y.important-x.important)||String(y.created_at).localeCompare(String(x.created_at)));
+const bnUrl=u=>{u=String(u||'').trim();if(!u)return'';return /^https?:\/\//i.test(u)?u:'https://'+u};
+const bnLinks=txt=>String(txt||'').split(/\n+/).map(l=>l.trim()).filter(Boolean).map(l=>{const m=l.match(/^(.*?)\s*(https?:\/\/\S+|www\.\S+)\s*$/i);return m?{label:m[1].replace(/[-:–|]+$/,'').trim(),url:bnUrl(m[2])}:{label:'',url:bnUrl(l)}});
+function bnCount(bid){return (BN[bid]||[]).length}
+function bnNote(n,full){
+ const links=(n.links||[]).map(l=>'<a href="'+esc(l.url)+'" target="_blank" rel="noopener">'+esc(l.label||l.url)+'</a>').join('<br>');
+ const files=(n.files||[]).map((f,i)=>'<button class="sm" onclick="bnOpen(\''+n.id+'\','+i+')">'+esc(f.name)+(f.size?' <span class="s">('+Math.max(1,Math.round(f.size/1024))+' KB)</span>':'')+'</button>').join(' ');
+ return '<div class="cb" style="margin:6px 0;'+(n.pinned?'border-left:4px solid var(--acc,#f60);':'')+'">'
+  +'<div class="row" style="align-items:center"><b style="flex:1">'+(n.pinned?'Pinned: ':'')+esc(n.title||'Note')+'</b>'+(n.important?'<span class="chip todo">Important</span>':'')+'<span class="s">'+fd(ymd(n.created_at))+'</span></div>'
+  +(n.body?'<div style="white-space:pre-wrap;margin:4px 0">'+esc(n.body)+'</div>':'')
+  +(links?'<div style="margin:4px 0">'+links+'</div>':'')+(files?'<div class="row" style="margin:4px 0">'+files+'</div>':'')
+  +(full?'<div class="row"><button class="sm" onclick="bnFlag(\''+n.id+'\',\'pinned\')">'+(n.pinned?'Unpin':'Pin to top')+'</button><button class="sm" onclick="bnFlag(\''+n.id+'\',\'important\')">'+(n.important?'Not important':'Mark important')+'</button><button class="sm" onclick="ST.bnEdit=\''+n.id+'\';draw()">Edit</button><button class="sm" onclick="bnDel(\''+n.id+'\')">Delete</button></div>':'')+'</div>'}
+function bnPinned(b){if(!BN[b.id]){bnLoad(b.id).then(()=>{if(ST.bid===b.id)draw()});return''}const p=bnSort(BN[b.id]).filter(n=>n.pinned);return p.length?'<div>'+p.map(n=>bnNote(n,false)).join('')+'</div>':''}
+function bnForm(n){n=n||{};const lt=(n.links||[]).map(l=>(l.label?l.label+' ':'')+l.url).join('\n');
+ return '<div class="cb"><b>'+(n.id?'Edit note':'New note')+'</b><input id="bn_t" placeholder="Title, e.g. Call with client 11 Dec" value="'+esc(n.title||'')+'" style="width:100%;margin:4px 0"><textarea id="bn_b" rows="5" placeholder="Notes from the client, instructions, things to remember" style="width:100%">'+esc(n.body||'')+'</textarea>'
+  +'<textarea id="bn_l" rows="2" placeholder="Links, one per line. You can put a name before the link: Brand guide https://docs.google.com/..." style="width:100%;margin:4px 0">'+esc(lt)+'</textarea>'
+  +'<div class="row"><label>Attach files <input id="bn_f" type="file" multiple></label><label><input id="bn_i" type="checkbox"'+(n.important?' checked':'')+'> Important</label><label><input id="bn_p" type="checkbox"'+(n.pinned?' checked':'')+'> Pin to top of brand page</label></div>'
+  +(n.files&&n.files.length?'<div class="s">Files already attached: '+n.files.map((f,i)=>esc(f.name)+' <button class="sm" onclick="bnRmFile(\''+n.id+'\','+i+')">Remove</button>').join(' ')+'</div>':'')
+  +'<div class="row"><button class="p" id="bn_go" onclick="bnSave(\''+(n.id||'')+'\')">Save note</button>'+(n.id?'<button onclick="ST.bnEdit=null;draw()">Cancel</button>':'')+'</div></div>'}
+function notesHtml(b){if(!BN[b.id]){bnLoad(b.id).then(()=>{if(ST.panel==='notes')draw()});return '<div class="cb s">Loading notes…</div>'}
+ const all=bnSort(BN[b.id]),f=ST.bnF||'all',q=(ST.bnQ||'').toLowerCase();
+ const rows=all.filter(n=>(f==='all'||(f==='imp'?n.important:n.pinned))&&(!q||((n.title||'')+' '+(n.body||'')+' '+JSON.stringify(n.links||[])+' '+JSON.stringify(n.files||[])).toLowerCase().includes(q)));
+ const ed=ST.bnEdit&&all.find(n=>n.id===ST.bnEdit);
+ return '<div class="cb"><h3 style="margin:0 0 6px">Notes and documents</h3>'+(BN[b.id]._err?'<div class="warn">'+esc(BN[b.id]._err)+'</div>':'')+bnForm(ed)
+  +'<div class="row" style="margin-top:8px"><select onchange="ST.bnF=this.value;draw()"><option value="all"'+(f==='all'?' selected':'')+'>All notes ('+all.length+')</option><option value="imp"'+(f==='imp'?' selected':'')+'>Important ('+all.filter(n=>n.important).length+')</option><option value="pin"'+(f==='pin'?' selected':'')+'>Pinned ('+all.filter(n=>n.pinned).length+')</option></select><input placeholder="Search notes" value="'+esc(ST.bnQ||'')+'" onchange="ST.bnQ=this.value;draw()" style="flex:1"></div>'
+  +(rows.length?rows.map(n=>bnNote(n,true)).join(''):'<p class="s">No notes yet. Write the first one above: what the client asked for, their brand guide, logins they shared (no passwords), anything to remember.</p>')+'</div>'}
+async function bnSave(id){const bid=ST.bid,btn=$('bn_go');const title=$('bn_t').value.trim(),body=$('bn_b').value.trim(),links=bnLinks($('bn_l').value);
+ const fl=[...($('bn_f').files||[])];if(!title&&!body&&!links.length&&!fl.length)return alert('Write something, add a link or attach a file first.');
+ if(btn){btn.disabled=true;btn.textContent='Saving…'}
+ const old=id?(BN[bid]||[]).find(n=>n.id===id):null,files=old?(old.files||[]).slice():[];
+ for(const f of fl){if(f.size>25*1048576){alert(f.name+' is bigger than 25 MB, skipped.');continue}const path=bid+'/'+Date.now()+'-'+f.name.replace(/[^\w.\-]+/g,'_');const{error}=await sb.storage.from('brand-docs').upload(path,f,{contentType:f.type||undefined});if(error){alert('Could not upload '+f.name+': '+error.message);continue}files.push({name:f.name,path,size:f.size,type:f.type})}
+ const row={title,body,links,files,important:$('bn_i').checked,pinned:$('bn_p').checked,updated_at:new Date().toISOString()};
+ const r=id?await sb.from('brand_notes').update(row).eq('id',id):await sb.from('brand_notes').insert(Object.assign({brand_id:bid},row));
+ if(btn){btn.disabled=false;btn.textContent='Save note'}if(!noErr(r.error))return;ST.bnEdit=null;await bnLoad(bid,true);draw()}
+async function bnFlag(id,k){const n=(BN[ST.bid]||[]).find(x=>x.id===id);if(!n)return;const v=!n[k];const{error}=await sb.from('brand_notes').update({[k]:v}).eq('id',id);if(!noErr(error))return;n[k]=v;draw()}
+async function bnDel(id){const n=(BN[ST.bid]||[]).find(x=>x.id===id);if(!n||!confirm('Delete the note "'+(n.title||'Note')+'" and its files? This cannot be undone.'))return;const ps=(n.files||[]).map(f=>f.path);if(ps.length)await sb.storage.from('brand-docs').remove(ps);const{error}=await sb.from('brand_notes').delete().eq('id',id);if(!noErr(error))return;BN[ST.bid]=BN[ST.bid].filter(x=>x.id!==id);draw()}
+async function bnRmFile(id,i){const n=(BN[ST.bid]||[]).find(x=>x.id===id);if(!n)return;const f=n.files[i];if(!confirm('Remove '+f.name+'?'))return;await sb.storage.from('brand-docs').remove([f.path]);const files=n.files.filter((_,j)=>j!==i);const{error}=await sb.from('brand_notes').update({files}).eq('id',id);if(!noErr(error))return;n.files=files;draw()}
+async function bnOpen(id,i){const n=Object.values(BN).flat().find(x=>x.id===id),f=n&&n.files[i];if(!f)return;const{data,error}=await sb.storage.from('brand-docs').createSignedUrl(f.path,600);if(error)return alert(error.message);window.open(data.signedUrl,'_blank','noopener')}
 function roundHtml(b){if(!LR.rows)lrLoad().then(()=>{if(ST.panel==='round')draw()});if(!ST.roundRep||ST.roundRep.bid!==b.id)roundRepLoad(b);if(!ST.roundK)ST.roundK='lastrep';const k=ST.roundK,cut=roundCut(k),sp=roundSplit(b.id,cut),last=roundOf(b.id);
  return '<div class="cb"><div class="row" style="margin:0"><b>Start counting again</b><span style="flex:1"></span><button onclick="pn(\'\')">Close</button></div>'
  +'<p class="s">Use this after you delivered and sent the client their report. The numbers on this brand page start fresh. Nothing is lost: work with live links goes to the <b>Archive</b> (still tracked, still in the client\'s history, you can restore it any time); work where everything was deleted goes to the <b>Trash</b> (restore within '+trashDays()+' days). Drafts and unpublished work stay where they are.</p>'
