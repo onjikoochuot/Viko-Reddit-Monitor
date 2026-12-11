@@ -277,7 +277,7 @@ let CSKU_NO = 0 // when none worked (asked again after 6 hours)
 
 // A short shared cache for paid look-ups (searches 15 minutes, post reads 30 minutes): when two people open the same
 // search or post, AnyAPI is paid once. Stored in api_cache (only this server can read it); old rows are cleared as it goes.
-const CACHE_MIN: Record<string, number> = { search: 15, read: 30 }
+const CACHE_MIN: Record<string, number> = { search: 180, read: 120 } // 11 Dec 2026: kept longer (3 h / 2 h) so repeated searches and reads are paid once
 let cacheSb: any = null
 const cacheDb = () => cacheSb || (cacheSb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!))
 const cacheKey = (op: string, b: any) => op + '|' + JSON.stringify(op === 'search' ? [String(b.query || '').trim().toLowerCase(), b.sort || '', b.timeframe || '', b.cursor || ''] : [String(b.url || '').trim().toLowerCase().replace(/^http:/, 'https:').replace(/[?#].*$/, '').replace(/\/$/, ''), Number(b.pages) || 3, !!b.deep])

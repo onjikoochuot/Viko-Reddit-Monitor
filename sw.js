@@ -4,7 +4,7 @@
    - The app's own files and libraries are kept for speed and refreshed in the background.
    - Supabase (logins and all data) is never stored here: data is always fresh and the website and the app share
      the same login. */
-const VER = 'rm-2026-12-06-media1'
+const VER = 'rm-2026-12-11-big1'
 const SHELL = ['./offline.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/icon.svg']
 const STATIC_HOSTS = ['cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'fonts.googleapis.com', 'fonts.gstatic.com']
 
