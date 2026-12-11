@@ -40,7 +40,7 @@
     try { await sb.rpc('acc_tick') } catch (e) {} // tick planned items off from the link checker's live/deleted results
     const d = today(), p = await sb.from('acc_plans').select('*').eq('day', d).maybeSingle()
     U.plan = p.data || null; U.lastPlanCheck = Date.now()
-    if (U.plan) { const it = await sb.from('acc_items').select('*').eq('plan_id', U.plan.id).order('pos'); U.items = (it.data || []).map(fromRow); try { A.assignParts(U.items, set()) } catch (e) {} } else U.items = [] // parts: max 10 items and max 5,900 characters each
+    if (U.plan) { const it = await sb.from('acc_items').select('*').eq('plan_id', U.plan.id).order('pos'); U.items = (it.data || []).map(fromRow) } else U.items = []
   }
   const fromRow = (r) => Object.assign({}, r, { at: r.at ? Date.parse(r.at) : null })
   const toRow = (it) => { const o = Object.assign({}, it, { at: it.at ? new Date(it.at).toISOString() : null }); delete o._tmp; delete o.updated_at; delete o.brand_name; return o } // brand_name is for the text only, not a column
@@ -180,7 +180,7 @@
   }
   async function saveOrder() {
     A.renumber(U.items, set(), U.items.length ? Math.min(...U.items.map((x) => x.at || Infinity)) : null)
-    const rows = U.items.map(toRow), r = await sb.from('acc_items').upsert(rows)
+    fitParts(false); const rows = U.items.map(toRow), r = await sb.from('acc_items').upsert(rows)
     if (r.error) { alert('Could not save the change: ' + r.error.message); await loadPlan() }
     await sb.from('acc_plans').update({ n_items: U.items.length }).eq('id', U.plan.id); U.plan.n_items = U.items.length
     redraw()
@@ -356,6 +356,21 @@
   /* ---------- the text, Word and PDF ---------- */
   function planTitle() { return "Today's work — " + new Date(Date.parse(today() + 'T12:00:00Z')).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + ' (' + U.items.length + ' items)' }
   function itemsLabelled() { return U.items.map((x) => Object.assign({}, x, { code: x.code || A.brandCode(bName(x.brand_id)), brand_name: bName(x.brand_id) })) }
+  /* parts: at most set().part items, and the exact text Copy gives for a part (title, notes, PART line, items) at most PART_MAX characters */
+  const PART_MAX = 5900
+  function fitParts(save) {
+    if (!U.items || !U.items.length) return
+    const S = set(), L = itemsLabelled(), max = S.part || 10, old = U.items.map((x) => x.part)
+    let part = 1, cur = []
+    const len = (xs, p) => A.planText(xs, Object.assign({}, S, { notes: p === 1 ? notes() : [] }), planTitle() + ' — part ' + p).length
+    L.forEach((x, i) => {
+      x.part = part
+      if (cur.length && (cur.length >= max || len(cur.concat([x]), part) > PART_MAX)) { part++; cur = []; x.part = part }
+      cur.push(x); U.items[i].part = x.part
+    })
+    const ch = U.items.filter((x, i) => x.part !== old[i] && x.id)
+    if (save && ch.length && U.plan) Promise.all(ch.map((x) => sb.from('acc_items').update({ part: x.part }).eq('id', x.id))).catch(() => {})
+  }
   const notes = () => ((U.plan && U.plan.summary && U.plan.summary.notes) || (U.res && U.res.notes) || [])
   const text = () => A.planText(itemsLabelled(), Object.assign({}, set(), { notes: notes() }), planTitle())
   function dl(fmt) {
@@ -402,6 +417,7 @@
     if (prog) o += progHtml(prog)
     // daily plan settings: easy to find, saved for everyone
     o += planSetCard()
+    o += pastHtml()
     // status lights
     const rows = r.brands
     o += '<div class="cb"><div class="row" style="margin:0;align-items:center"><b>Targets now</b><span class="s">' + (rows[0] && rows[0].week ? 'week of ' + fmtD(A.weekOf(today(), 1).start) + ' · brands with monthly or total targets show their own period' : '') + '</span></div>'
@@ -495,6 +511,51 @@
       + '<div class="row" style="margin:0"><input id="acc_rule" placeholder="e.g. skip Dripify today" style="flex:1;min-width:200px" onkeydown="if(event.key===\'Enter\')ACU.rule()"><button class="p" onclick="ACU.rule()">Add</button></div>'
       + (rules.length ? '<div class="acc-rules">' + rules.map((r) => '<span class="chip ' + (r.kind === 'note' ? 'mut' : 'checking') + '">' + h(A.ruleText(r)) + ' <button class="acc-x" title="Remove this" aria-label="Remove ' + h(A.ruleText(r)) + '" onclick="ACU.dropRule(\'' + r.id + '\')">&times;</button></span>').join('') + '</div>' : '') + '</div>'
   }
+  /* ---------- past plans: see, copy and delete ---------- */
+  async function pastLoad() {
+    const r = await sb.from('acc_plans').select('id,day,status,n_items,created_at').order('day', { ascending: false }).limit(60)
+    U.past = (r.data || []).filter((p) => p.day !== today()); U.pastErr = r.error ? r.error.message : ''; redraw()
+  }
+  function pastHtml() {
+    if (!U.pastOpen) return '<div class="cb"><div class="row" style="margin:0;align-items:center"><b style="flex:1">Past plans</b><button onclick="ACU.pastToggle()">Show past plans</button></div></div>'
+    if (!U.past) { pastLoad(); return '<div class="cb s">Loading past plans…</div>' }
+    const S = set()
+    const rows = U.past.map((p) => {
+      const d = new Date(Date.parse(p.day + 'T12:00:00Z')).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
+      let x = '<div class="row" style="align-items:center;margin:4px 0"><b style="min-width:110px">' + esc(d) + '</b><span class="s" style="flex:1">' + (p.n_items || 0) + ' items' + (p.status ? ', ' + esc(p.status) : '') + '</span>'
+        + '<button class="sm" onclick="ACU.pastView(\'' + p.id + '\')">' + (U.pastId === p.id ? 'Hide' : 'View') + '</button>'
+        + (admin() ? '<button class="sm" onclick="ACU.pastDel(\'' + p.id + '\')">Delete</button>' : '') + '</div>'
+      if (U.pastId === p.id) {
+        const its = U.pastItems || []
+        if (!its.length) x += '<div class="s">' + (U.pastItems ? 'This plan has no items.' : 'Loading…') + '</div>'
+        else {
+          const parts = [...new Set(its.map((i) => i.part))].sort((a, b) => a - b)
+          x += '<div class="row">' + parts.map((n) => { const t = pastPart(p, n); return '<button class="sm" onclick="ACU.pastCopy(' + n + ')">Copy part ' + n + ' (' + t.length + ' characters)</button>' }).join('') + '</div>'
+          x += '<pre style="white-space:pre-wrap;max-height:320px;overflow:auto;font:inherit;font-size:13px">' + esc(parts.map((n) => pastPart(p, n)).join('\n')) + '</pre>'
+        }
+      }
+      return x
+    }).join('')
+    return '<div class="cb"><div class="row" style="margin:0;align-items:center"><b style="flex:1">Past plans (' + U.past.length + ')</b><button onclick="ACU.pastToggle()">Hide</button></div>'
+      + (U.pastErr ? '<div class="warn">' + esc(U.pastErr) + '</div>' : '') + (rows || '<p class="s">No past plans.</p>') + '</div>'
+  }
+  function pastPart(p, n) {
+    const xs = (U.pastItems || []).filter((i) => i.part === n).map((x) => Object.assign({}, x, { code: x.code || A.brandCode(bName(x.brand_id)), brand_name: bName(x.brand_id) }))
+    const d = new Date(Date.parse(p.day + 'T12:00:00Z')).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+    return A.planText(xs, Object.assign({}, set(), { notes: [] }), 'Work for ' + d + ' — part ' + n)
+  }
+  async function pastView(id) {
+    if (U.pastId === id) { U.pastId = null; return redraw() }
+    U.pastId = id; U.pastItems = null; redraw()
+    const r = await sb.from('acc_items').select('*').eq('plan_id', id).order('pos'); U.pastItems = (r.data || []).map(fromRow); redraw()
+  }
+  async function pastDel(id) {
+    const p = (U.past || []).find((x) => x.id === id); if (!p) return
+    if (!confirm('Delete the plan for ' + p.day + ' (' + (p.n_items || 0) + ' items)? The tasks themselves stay; only this day\'s plan is removed.')) return
+    let r = await sb.from('acc_items').delete().eq('plan_id', id); if (!r.error) r = await sb.from('acc_plans').delete().eq('id', id)
+    if (r.error) return alert('Could not delete the plan: ' + r.error.message)
+    U.past = U.past.filter((x) => x.id !== id); if (U.pastId === id) U.pastId = null; redraw()
+  }
   function planSetCard() {
     const c = A.choicesOf((U.data.settings || {}).plan_choices || {}), names = {}
     planBrands().forEach((b) => { names[b.id] = b.name })
@@ -506,6 +567,7 @@
       + '<details style="margin-top:8px"' + (U.kOpen ? ' open' : '') + ' ontoggle="ACU.kOpen=this.open"><summary class="s"><b>What each brand has</b> (targets and drafts ready)</summary><ul style="margin:6px 0 0 18px;padding:0">' + planBrands().map((b) => '<li><b>' + h(b.name) + '</b>: ' + h(kindOf(b, tmap()[b.id])) + '</li>').join('') + '</ul></details></div>' + (U.chOpen && U.chSet ? choicesHtml() : '')
   }
   function planHtml(p, r) {
+    try { fitParts(true) } catch (e) {}
     const byId = piecesById(), s = set()
     let o = '<div class="cb" id="acc_plan"><div class="row" style="margin:0;align-items:center"><b>Today\'s plan</b><span class="s">' + (p ? (p.status === 'pushed' ? 'pushed ' + new Date(p.pushed_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : p.status === 'closed' ? 'closed for today' : 'not pushed yet') + ' · made by ' + h(p.built_by || '') + '</span>' : '') + '<span style="flex:1"></span>'
     if (!p || p.status === 'ready') o += '<button class="' + (p ? '' : 'p') + '" onclick="ACU.chooser()">' + (p ? 'Make today\'s plan again' : 'Make today\'s plan') + '</button>'
@@ -931,6 +993,7 @@
   /* ---------- buttons ---------- */
   let dragId = null
   Object.assign(U, {
+    pastToggle: () => { U.pastOpen = !U.pastOpen; if (U.pastOpen) U.past = null; redraw() }, pastView, pastDel, pastCopy: (n) => { const p = (U.past || []).find((x) => x.id === U.pastId); if (p) copy(pastPart(p, n), 'Part ' + n + ' copied') },
     view, brandBox, reload: async () => { U.data = null; U.err = ''; await loadAll(true); redraw() }, make: () => makePlan(false), chooser, chGo, pasteLinks, matchLinks, linkIn, undoRm, undoBar, assign, startDay, todayBox, workLeft, cpPart: (n) => copy(partText(n), 'Part ' + n + ' copied'), waPart: (n) => { window.open('https://wa.me/?text=' + encodeURIComponent(partText(n)).slice(0, 7000), '_blank', 'noopener') }, addTasks, addItems, brandPlan, addBrandPlan, chAll: (on) => { const e = document.getElementById('acc_chbs'); if (e) { e.classList.toggle('all', on); if (!on) e.querySelectorAll('.acc-chb-on').forEach((x) => { x.checked = true; x.closest('.acc-chb').classList.add('on') }) } }, chReset: () => { U.chDraft = A.choicesOf({}); U.choices = null; redraw() }, push: pushToday, snooze, mv: move, rm: removeItem, swap: swapItem, dl,
     copy: () => copy(text(), 'Today\'s plan copied'), cp1: (id) => { const it = itemsLabelled().find((x) => x.id === id); if (it) copy(A.itemText(it, set().tz_min), 'Item ' + it.pos + ' copied') },
     editT: (bid, onBrand) => { U.tg = U.tg === bid ? null : bid; redraw(); setTimeout(() => { const e = document.getElementById('acc_tg'); if (e) e.scrollIntoView({ block: 'center', behavior: 'smooth' }) }, 60) },
