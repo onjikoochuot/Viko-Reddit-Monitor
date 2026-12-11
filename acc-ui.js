@@ -60,24 +60,33 @@
   }
   function chooser(pv) {
     if (!U.data) return loadAll().then(() => chooser(pv))
-    U.chAdd = false; U.chPv = !!pv; U.chOpen = !U.chOpen || U.chPv !== !!pv
+    U.chAdd = false; U.chSet = pv === 'set'; if (U.chSet) pv = false; U.chPv = !!pv; U.chOpen = U.chSet ? true : (!U.chOpen || U.chPv !== !!pv)
     U.chDraft = A.choicesOf(U.choices || ((U.data.settings || {}).plan_choices) || {})
     redraw(); setTimeout(() => { const e = document.getElementById('acc_ch'); if (e) { e.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); const f = e.querySelector('input'); if (f) f.focus({ preventScroll: true }) } }, 30)
+  }
+  /* what kind of brand this is: its target, and the work ready to plan, by type */
+  function kindOf(b, t) {
+    const D = U.data || {}, n = {}; let ready = []
+    try { ready = A.units({ brandId: b.id, tasks: D.tasks || [], pieces: D.pieces || [], drafts: D.drafts || [], tm: {} }) } catch (e) {}
+    ready.forEach((u) => { n[u.type] = (n[u.type] || 0) + 1 })
+    const tt = t && t.on !== false ? (A.targetText ? A.targetText(t) : '') : ''
+    const rd = ALLT.filter((k) => n[k]).map((k) => n[k] + ' ' + TL[k].toLowerCase()).join(', ')
+    return (tt ? 'Target: ' + tt + '. ' : '') + (rd ? 'Ready: ' + rd + '.' : 'No work ready to plan.')
   }
   function choicesHtml() {
     const c = U.chDraft || A.choicesOf({}), tg = tmap(), BS = planBrands(), allB = !c.brands
     const tchips = (name, on, dis) => '<div class="acc-chips" role="group">' + ALLT.map((k) => '<label class="acc-chip"><input type="checkbox" name="' + name + '" value="' + k + '"' + (on.includes(k) ? ' checked' : '') + (dis ? ' disabled' : '') + '><span>' + TL[k] + '</span></label>').join('') + '</div>'
     const num = (id, v, ph, lbl) => '<input id="' + id + '" type="number" min="0" inputmode="numeric" placeholder="' + ph + '" value="' + (v || '') + '" aria-label="' + h(lbl) + '">'
     const brow = (b) => { const x = (c.brands && c.brands[b.id]) || null, on = allB || !!x, t = (x && x.types) || c.types || ALLT
-      return '<div class="acc-chb' + (on ? ' on' : '') + '" data-b="' + b.id + '"><label class="acc-on acc-switch"><input type="checkbox" class="acc-chb-on"' + (on ? ' checked' : '') + ' onchange="this.closest(\'.acc-chb\').classList.toggle(\'on\',this.checked)"><span class="acc-knob" aria-hidden="true"></span><span><b>' + h(b.name) + '</b>' + (tg[b.id] && tg[b.id].on !== false ? '' : ' <span class="s">(no targets yet)</span>') + '</span></label>'
+      return '<div class="acc-chb' + (on ? ' on' : '') + '" data-b="' + b.id + '"><label class="acc-on acc-switch"><input type="checkbox" class="acc-chb-on"' + (on ? ' checked' : '') + ' onchange="this.closest(\'.acc-chb\').classList.toggle(\'on\',this.checked)"><span class="acc-knob" aria-hidden="true"></span><span><b>' + h(b.name) + '</b>' + (tg[b.id] && tg[b.id].on !== false ? '' : ' <span class="s">(no targets yet)</span>') + '<span class="s acc-kind" style="display:block;font-weight:400">' + h(kindOf(b, tg[b.id])) + '</span></span></label>'
         + '<div class="acc-chb-more">' + tchips('acc_cht_' + b.id, t) + '<div class="acc-chb-lim"><label><span class="s">max today</span>' + num('acc_chmax_' + b.id, x && x.max, 'default', 'Maximum items today for ' + b.name) + '</label><label><span class="s">at least</span>' + num('acc_chmin_' + b.id, x && x.min, 'default', 'Minimum items today for ' + b.name) + '</label></div></div></div>' }
-    return '<div class="cb acc-edit" id="acc_ch" role="region" aria-labelledby="acc_ch_t"><div class="acc-ehead"><div><div class="acc-eyebrow">' + (U.chPv ? 'Preview of the next working day' : U.chAdd ? "Add one brand's work to today's plan" : "Make today's plan") + '</div><h3 id="acc_ch_t">What goes into the plan?</h3></div><button class="sm" onclick="ACU.chOpen=false;draw()">Close</button></div>'
+    return '<div class="cb acc-edit" id="acc_ch" role="region" aria-labelledby="acc_ch_t"><div class="acc-ehead"><div><div class="acc-eyebrow">' + (U.chSet ? 'Daily plan settings (saved, used every day)' : U.chPv ? 'Preview of the next working day' : U.chAdd ? "Add one brand's work to today's plan" : "Make today's plan") + '</div><h3 id="acc_ch_t">What goes into the plan?</h3></div><button class="sm" onclick="ACU.chOpen=false;draw()">Close</button></div>'
       + '<section class="acc-sec"><h4><span class="acc-step">1</span>Which types</h4><p class="s">Untick what you do not want today. All ticked = all types.</p>' + tchips('acc_cht', c.types || ALLT) + '</section>'
       + '<section class="acc-sec"><h4><span class="acc-step">2</span>Which brands</h4><label class="acc-on acc-switch"><input type="checkbox" id="acc_ch_all"' + (allB ? ' checked' : '') + ' onchange="ACU.chAll(this.checked)"><span class="acc-knob" aria-hidden="true"></span><span><b>All brands, all their types</b><span class="s">Switch off to pick brands and choose types and limits for each one.</span></span></label>'
       + '<div class="acc-chbs' + (allB ? ' all' : '') + '" id="acc_chbs">' + (BS.length ? BS.map(brow).join('') : '<p class="s">No live brands to plan. Paused brands are on the Paused page.</p>') + '</div></section>'
       + '<section class="acc-sec"><h4><span class="acc-step">3</span>Limits for today</h4><div class="acc-tiles"><label class="acc-num"><span class="acc-lb">Max items per brand</span>' + num('acc_ch_maxb', c.max_brand, 'no limit', 'Max items per brand') + '<span class="s">A brand\'s own max above wins.</span></label><label class="acc-num"><span class="acc-lb">Max items in total</span>' + num('acc_ch_maxt', c.max_total, 'team limit', 'Max items in total') + '<span class="s">Never more than the team can publish.</span></label><label class="acc-num"><span class="acc-lb">At least per brand</span>' + num('acc_ch_minb', c.min_brand, 'none', 'At least per brand') + '<span class="s">Adds ready work beyond today\'s share.</span></label></div><p class="acc-err" id="acc_ch_err" role="alert" hidden></p></section>'
-      + '<div class="acc-efoot">' + (admin() ? '<label class="acc-on acc-switch"><input type="checkbox" id="acc_ch_def"><span class="acc-knob" aria-hidden="true"></span><span><b>Save as my default</b><span class="s">Tomorrow\'s automatic plan uses the same choices.</span></span></label>' : '<span></span>')
-      + '<div class="row" style="margin:0"><button onclick="ACU.chReset()">Reset to all</button><button class="p" id="acc_ch_go" onclick="ACU.chGo()">' + (U.chPv ? 'Make the preview' : U.chAdd ? "Add to today's plan" : "Make today's plan") + '</button></div></div></div>'
+      + '<div class="acc-efoot">' + (U.chSet ? '<span class="s">Saved for everyone. The automatic plan at 07:00 and "Make today\'s plan" both use these.</span>' : admin() ? '<label class="acc-on acc-switch"><input type="checkbox" id="acc_ch_def"><span class="acc-knob" aria-hidden="true"></span><span><b>Save as my default</b><span class="s">Tomorrow\'s automatic plan uses the same choices.</span></span></label>' : '<span></span>')
+      + '<div class="row" style="margin:0"><button onclick="ACU.chReset()">Reset to all</button>' + (U.chSet ? '<button onclick="ACU.chGo(1)">Save and make today\'s plan</button>' : '') + '<button class="p" id="acc_ch_go" onclick="ACU.chGo()">' + (U.chSet ? 'Save settings' : U.chPv ? 'Make the preview' : U.chAdd ? "Add to today's plan" : "Make today's plan") + '</button></div></div></div>'
   }
   function chRead() {
     const box = document.getElementById('acc_ch'); if (!box) return U.chDraft || {}
@@ -90,13 +99,14 @@
     }
     return c
   }
-  async function chGo() {
+  async function chGo(andMake) {
     const c = chRead(), e = document.getElementById('acc_ch_err'), say = (m) => { if (e) { e.textContent = m; e.hidden = !m } return !!m }
     if (say(!(document.getElementById('acc_ch_all') || {}).checked && !Object.keys(c.brands || {}).length ? 'Pick at least one brand, or switch on "All brands".' : (c.min_brand && c.max_brand && c.min_brand > c.max_brand) ? '"At least per brand" cannot be more than "Max items per brand".' : (c.max_brand && c.max_total && c.max_total < c.max_brand) ? '"Max in total" is lower than "Max per brand": check the numbers.' : '')) return
     if (c.brands && Object.keys(c.brands).some((id) => c.brands[id].min && c.brands[id].max && c.brands[id].min > c.brands[id].max)) return say('A brand\'s "at least" cannot be more than its "max today".')
     const btn = document.getElementById('acc_ch_go'); if (btn) { btn.disabled = true; btn.textContent = 'Working…' }
-    if ((document.getElementById('acc_ch_def') || {}).checked) { const r = await sb.from('acc_settings').upsert({ k: 'plan_choices', v: c, updated_at: new Date().toISOString() }); if (r.error) { if (btn) btn.disabled = false; return alert('Could not save your default: ' + r.error.message) } toast('Saved as your default for the automatic plan') }
+    if (U.chSet || (document.getElementById('acc_ch_def') || {}).checked) { const r = await sb.from('acc_settings').upsert({ k: 'plan_choices', v: c, updated_at: new Date().toISOString() }); if (r.error) { if (btn) btn.disabled = false; return alert('Could not save the settings: ' + r.error.message) } U.data.settings = Object.assign({}, U.data.settings || {}, { plan_choices: c }); toast(U.chSet ? 'Daily plan settings saved' : 'Saved as your default for the automatic plan') }
     U.choices = c; U.chDraft = A.choicesOf(c); U.chOpen = false
+    if (U.chSet) { U.chSet = false; if (!andMake) { compute(); return redraw() } return makePlan(false) }
     if (U.chPv) return ACU.preview(c)
     if (U.chAdd) { U.chAdd = false; return addBrandPlan(c) }
     await makePlan(false)
@@ -386,6 +396,8 @@
     const act = A.actNow({ plan: p, items: itemsLabelled(), prog, res: r, now: Date.now(), set: s })
     if (act.length) o += '<div class="cb acc-act"><b>Act now</b>' + act.map((x) => '<div class="acc-al acc-al-' + x.level + '">' + h(x.text) + '</div>').join('') + '</div>'
     if (prog) o += progHtml(prog)
+    // daily plan settings: easy to find, saved for everyone
+    o += planSetCard()
     // status lights
     const rows = r.brands
     o += '<div class="cb"><div class="row" style="margin:0;align-items:center"><b>Targets now</b><span class="s">' + (rows[0] && rows[0].week ? 'week of ' + fmtD(A.weekOf(today(), 1).start) + ' · brands with monthly or total targets show their own period' : '') + '</span></div>'
@@ -479,6 +491,15 @@
       + '<div class="row" style="margin:0"><input id="acc_rule" placeholder="e.g. skip Dripify today" style="flex:1;min-width:200px" onkeydown="if(event.key===\'Enter\')ACU.rule()"><button class="p" onclick="ACU.rule()">Add</button></div>'
       + (rules.length ? '<div class="acc-rules">' + rules.map((r) => '<span class="chip ' + (r.kind === 'note' ? 'mut' : 'checking') + '">' + h(A.ruleText(r)) + ' <button class="acc-x" title="Remove this" aria-label="Remove ' + h(A.ruleText(r)) + '" onclick="ACU.dropRule(\'' + r.id + '\')">&times;</button></span>').join('') + '</div>' : '') + '</div>'
   }
+  function planSetCard() {
+    const c = A.choicesOf((U.data.settings || {}).plan_choices || {}), names = {}
+    planBrands().forEach((b) => { names[b.id] = b.name })
+    const T = (a) => (a || ALLT).map((k) => TL[k]).join(', ')
+    const lines = c.brands ? Object.keys(c.brands).filter((id) => names[id]).map((id) => { const x = c.brands[id]; return '<li><b>' + h(names[id]) + '</b>: ' + h(T(x.types || c.types)) + (x.max ? ', max ' + x.max + ' a day' : '') + (x.min ? ', at least ' + x.min : '') + '</li>' }) : []
+    return '<div class="cb acc-setcard"><div class="row" style="margin:0;align-items:center"><b>Daily plan settings</b><span class="s">which brands, which types and how many go into each day\'s plan</span><span style="flex:1"></span>' + (admin() ? '<button class="p" onclick="ACU.chooser(\'set\')">Change settings</button>' : '') + '</div>'
+      + '<p class="s" style="margin:6px 0 0">' + (c.brands ? 'Only the brands below.' : 'All live brands.') + ' Types: ' + h(T(c.types)) + '.' + (c.max_brand ? ' Max ' + c.max_brand + ' per brand.' : '') + (c.min_brand ? ' At least ' + c.min_brand + ' per brand.' : '') + (c.max_total ? ' Max ' + c.max_total + ' in total.' : '') + '</p>'
+      + (lines.length ? '<ul class="acc-setlist" style="margin:6px 0 0 18px;padding:0">' + lines.join('') + '</ul>' : '') + '</div>' + (U.chOpen && U.chSet ? choicesHtml() : '')
+  }
   function planHtml(p, r) {
     const byId = piecesById(), s = set()
     let o = '<div class="cb" id="acc_plan"><div class="row" style="margin:0;align-items:center"><b>Today\'s plan</b><span class="s">' + (p ? (p.status === 'pushed' ? 'pushed ' + new Date(p.pushed_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : p.status === 'closed' ? 'closed for today' : 'not pushed yet') + ' · made by ' + h(p.built_by || '') + '</span>' : '') + '<span style="flex:1"></span>'
@@ -487,7 +508,7 @@
     o += '<button onclick="ACU.chooser(1)" title="See the plan for the next working day (nothing is saved or pushed)">Preview next day</button>'
     if (U.items.length) o += '<button onclick="ACU.copy()">Copy all</button>' + '<button onclick="ACU.dl(\'txt\')">Text</button><button onclick="ACU.dl(\'doc\')">Word</button><button onclick="ACU.dl(\'pdf\')">PDF</button>'
     o += '</div>'
-    if (U.chOpen) o += choicesHtml()
+    if (U.chOpen && !U.chSet) o += choicesHtml()
     if (U.items.length && p && p.status !== 'ready') o += '<details class="acc-pl"' + (U.plOpen ? ' open' : '') + ' ontoggle="ACU.plOpen=this.open"><summary><b>Paste all of today\'s links at once</b> <span class="s">each link finds its plan item by itself</span></summary><textarea id="acc_pl" rows="5" style="width:100%" placeholder="Paste the links of everything published today, in any order, one per line"></textarea><div class="row" style="margin:6px 0 0"><button class="p" onclick="ACU.pasteLinks()">Match and save</button></div></details>'
     if (U.pv) o += '<div class="acc-pv"><div class="row" style="margin:0"><b>Preview of ' + h(fmtD(U.pv.day)) + ': ' + U.pv.n + ' items</b><span class="s">nothing saved or pushed</span><span style="flex:1"></span><button class="sm" onclick="ACU.cpPv()">Copy</button><button class="sm" onclick="ACU.pv=null;draw()">Close</button></div><pre>' + h(U.pv.text) + '</pre></div>'
     if (!p) return o + '<p class="s">No plan yet for today. It is made by itself at 07:00 Nairobi once a brand has targets, or press <b>Make today\'s plan</b>.</p></div>'
