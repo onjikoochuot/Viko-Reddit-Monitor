@@ -1,0 +1,7 @@
+﻿# GitHub Pages build settings. Keeps local test tools off the live website.
+exclude:
+  - dev
+  - node_modules
+  - Gemfile
+  - Gemfile.lock
+  - vendor

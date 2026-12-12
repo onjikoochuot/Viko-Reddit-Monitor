@@ -3,7 +3,7 @@
   "private": true,
   "description": "Local test tools only. Not part of the website.",
   "devDependencies": {
-    "@playwright/test": "1.49.1",
+    "@playwright/test": "1.55.1",
     "deno": "2.1.4"
   }
 }
