@@ -291,6 +291,7 @@
     const strs = (a) => (Array.isArray(a) ? a.map(String).filter(Boolean).slice(0, 200) : null)
     if (strs(c.who) && strs(c.who).length) o.who = strs(c.who) // brands chosen by who does the work: me, admins, managers, members, none, or user ids
     if (strs(c.clients) && strs(c.clients).length) o.clients = strs(c.clients) // brands chosen by client
+    if (o.who || o.clients) { const k = strs(c.known), f = strs(c.fit); if (k) o.known = k.slice(0, 500); if (f) o.fit = f.slice(0, 500) } // brand ids known and fitting when saved
     if (c.brands && typeof c.brands === 'object' && Object.keys(c.brands).length) { o.brands = {}; Object.keys(c.brands).forEach((id) => { const b = c.brands[id] || {}; const t = ok(b.types); o.brands[id] = { types: t && t.length ? t : null, max: num(b.max), min: num(b.min) } }) }
     return o
   }
@@ -385,7 +386,7 @@
     if (RU.x.order && RU.x.order !== 'mix') items = arrange(items, RU.x.order, set)
     items.forEach((it) => { const pr = problems(it); if (pr.length) it.notes = (it.notes ? it.notes + ' ' : '') + 'MISSING: ' + pr.join(', ') + '.' })
     assignParts(items, set)
-    rows.filter((r) => r.notChosen).forEach((r) => left.push({ brand_id: r.brand.id, name: r.brand.name, n: 0, of: 0, why: 'not picked for this plan' }))
+    { const nc = rows.filter((r) => r.notChosen); if (nc.length) left.push({ brand_id: null, name: nc.length + ' other brand' + (nc.length === 1 ? '' : 's'), n: 0, of: 0, why: 'not in this plan, as you chose (still counted toward their targets)' }) }
     const lm = {}; left.forEach((l) => { const m = lm[l.brand_id]; if (!m) lm[l.brand_id] = Object.assign({}, l); else if (l.n) { m.n += l.n; m.why = m.why + ' and ' + l.why } })
     left.length = 0; Object.values(lm).forEach((l) => left.push(l))
     return { day: today, brands: rows, items, short, capacity: cap, wanted, plannedTotal: items.length, trimmed, left, leftText: left.map(leftLine), choices: CH, choicesText: choicesText(CH), learned: L, set, rules: RU.rules, notes: RU.x.notes.map((r) => (r.brand ? r.brand + ': ' : '') + r.text) }

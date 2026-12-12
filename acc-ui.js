@@ -60,8 +60,13 @@
   function pickedByFilters(c) { return planBrands().filter((b) => whoFits(b, c.who) && (!c.clients || !c.clients.length || c.clients.includes(clientOf(b)) || (c.clients.includes('-') && !clientOf(b)))) }
   function resolveWho(c) {
     if (!c || !((c.who && c.who.length) || (c.clients && c.clients.length))) return c
-    const out = Object.assign({}, c), old = c.brands || {}; out.brands = {}
-    pickedByFilters(c).forEach((b) => { out.brands[b.id] = old[b.id] || { types: null, max: 0, min: 0 } })
+    const out = Object.assign({}, c), old = c.brands || {}, now = pickedByFilters(c).map((b) => b.id)
+    if (c.known && c.known.length && Object.keys(old).length) {
+      // your own ticks win; only brands that are new since you saved (and fit) join, and brands moved away from these people/clients leave
+      const known = new Set(c.known), fit = new Set(c.fit || []), nowS = new Set(now); out.brands = {}
+      Object.keys(old).forEach((id) => { if (!(fit.has(id) && !nowS.has(id))) out.brands[id] = old[id] })
+      now.forEach((id) => { if (!known.has(id) && !out.brands[id]) out.brands[id] = { types: null, max: 0, min: 0 } })
+    } else { out.brands = {}; now.forEach((id) => { out.brands[id] = old[id] || { types: null, max: 0, min: 0 } }) }
     if (!Object.keys(out.brands).length) out.brands = { none: { types: null, max: 0, min: 0 } } // nobody fits: plan nothing rather than everything
     return out
   }
@@ -143,6 +148,7 @@
     const wt = (n) => [...box.querySelectorAll('input[name="' + n + '"]:checked')].map((x) => x.value)
     if (!(document.getElementById('acc_ch_all') || {}).checked) {
       const w = wt('acc_who'), cl = wt('acc_cl'); if (w.length) c.who = w; if (cl.length) c.clients = cl
+      if (w.length || cl.length) { c.known = planBrands().map((b) => b.id); c.fit = pickedByFilters({ who: w, clients: cl }).map((b) => b.id) }
       c.brands = {}; box.querySelectorAll('.acc-chb').forEach((row) => { if (!row.querySelector('.acc-chb-on').checked) return; const id = row.dataset.b, bt = ticks('acc_cht_' + id); c.brands[id] = { types: bt.length && bt.length < ALLT.length ? bt : null, max: +v('acc_chmax_' + id) || 0, min: +v('acc_chmin_' + id) || 0 } })
     }
     return c
@@ -353,6 +359,38 @@
     U.items = U.items.filter((x) => !gone.includes(x)); try { await saveOrder() } catch (e) {}
     if (it.piece_id) localPiece(it.piece_id, { fix_at: new Date().toISOString(), fix_note: why || 'Needs changes' })
     bgSync(it.piece_id); toast('Item ' + it.pos + ': sent back for changes' + (kids.length ? ' (with its ' + kids.length + ' comment' + (kids.length > 1 ? 's' : '') + ')' : '')); redraw()
+  }
+  /* every section of the page can be hidden down to its title (remembered on this device) */
+  let FOLD = null
+  function folds() { if (!FOLD) { try { FOLD = JSON.parse(localStorage.getItem('rm_acc_fold') || '{}') } catch (e) { FOLD = {} } } return FOLD }
+  function foldCards() {
+    const app = document.getElementById('app'); if (!app || ST.tab !== 'acc') return
+    app.querySelectorAll('.cb, .acc-whobar, .acc-prog, details.acc-rd').forEach((c) => {
+      if (c.dataset.fold || c.closest('.acc-it') || c.parentElement.closest('.cb')) return
+      const t = c.querySelector('h2, h3, b, summary'); const key = ((t && t.textContent) || '').trim().replace(/\s+/g, ' ').slice(0, 40); if (!key || c.tagName === 'DETAILS') return
+      c.dataset.fold = key; const head = c.firstElementChild; if (!head) return
+      const bt = document.createElement('button'); bt.type = 'button'; bt.className = 'sm acc-foldb'; const on = !!folds()[key]
+      bt.textContent = on ? 'Show' : 'Hide'; bt.title = on ? 'Show this section' : 'Hide this section (you can show it again any time)'
+      bt.onclick = (e) => { e.stopPropagation(); const f = folds(); f[key] = !f[key]; if (!f[key]) delete f[key]; try { localStorage.setItem('rm_acc_fold', JSON.stringify(f)) } catch (x) {} c.classList.toggle('acc-folded', !!f[key]); bt.textContent = f[key] ? 'Show' : 'Hide'; }
+      head.appendChild(bt)
+      c.classList.toggle('acc-folded', on)
+    })
+  }
+  const foldMo = new MutationObserver(() => { if (ST.tab === 'acc') { foldMo.disconnect(); try { foldCards() } catch (e) {} const a = document.getElementById('app'); if (a) foldMo.observe(a, { childList: true, subtree: true }) } })
+  setTimeout(() => { const a = document.getElementById('app'); if (a) foldMo.observe(a, { childList: true, subtree: true }) }, 500)
+  document.addEventListener('click', (e) => { document.querySelectorAll('details.acc-more[open]').forEach((d) => { if (!d.contains(e.target)) d.removeAttribute('open') }) })
+
+  /* the less used actions of an item, in one small menu */
+  function moreMenu(it, stt, open) {
+    const b = (fn, label, title, cls) => '<button class="sm' + (cls ? ' ' + cls : '') + '" onclick="this.closest(\'details\').removeAttribute(\'open\');ACU.' + fn + '(\'' + it.id + '\')"' + (title ? ' title="' + title + '"' : '') + '>' + label + '</button>'
+    const xs = []
+    if (open && it.piece_id) xs.push(b('delIn', 'Posted, but deleted', 'Published, but Reddit removed it. Counts as deleted, never planned again. No link needed.'))
+    if (open || ((stt === 'planned' || stt === 'pushed') && it.draft_id)) { xs.push(b('fixIn', 'Needs changes', 'Back to drafts with a red note. Not planned again until someone presses Resolve.')); xs.push(b('skipIn', 'Skipped', 'Not done today. It goes back in the queue for another day.')) }
+    if (it.piece_id && ['published', 'live', 'deleted'].includes(stt)) { xs.push(b('undoIn', 'Undo (back to not published)', 'Removes the link, as if Done was never pressed')); xs.push(b('chLink', 'Change link', 'Paste the correct link')) }
+    if (stt === 'planned' || stt === 'pushed') { xs.push(b('edit', U.ed === it.id ? 'Close the editor' : 'Edit text')); xs.push(b('swap', 'Swap for another')) }
+    xs.push('<div class="acc-more-row">' + b('mvUp', '&uarr; Move up') + b('mvDown', '&darr; Move down') + '</div>')
+    xs.push(b('rm', 'Remove from the plan', '', 'dng'))
+    return '<details class="acc-more"><summary class="btn sm" aria-label="More actions for item ' + it.pos + '">More</summary><div class="acc-more-pop">' + xs.join('') + '</div></details>'
   }
   /* skipped: back in the queue for another day */
   async function skipIn(id, quiet) {
@@ -885,10 +923,8 @@
       o += '<div class="acc-it acc-ty-' + it.type + '" draggable="true" data-id="' + it.id + '" ondragstart="ACU.dragS(event)" ondragover="event.preventDefault()" ondrop="ACU.dragD(event)">'
         + '<div class="row" style="margin:0;align-items:flex-start;gap:8px"><span class="acc-grip" aria-hidden="true" title="Drag to move">&#8942;&#8942;</span><div style="flex:1;min-width:0"><div><b>' + it.pos + '. ' + h(A.head(L)) + '</b></div><div class="s">~' + A.hhmm(it.at, s.tz_min) + ' · ' + h(bName(it.brand_id)) + (it.src === 'draft' && !it.task_id ? ' · approved draft (becomes a task when pushed)' : '') + '</div></div><span class="chip ' + ch[1] + '">' + ch[0] + '</span></div>'
         + '<div class="acc-body' + (open ? ' on' : '') + '" onclick="ACU.open[\'' + it.id + '\']=!ACU.open[\'' + it.id + '\'];draw(true)">' + h(A.itemText(Object.assign({}, L, { at: null }), s.tz_min).split('\n').slice(1).join('\n').trim()) + '</div>'
-        + (needLink ? '<div class="row acc-link"><input id="accl_' + it.id + '" type="url" inputmode="url" placeholder="Published? Paste the Reddit link here" aria-label="Reddit link of item ' + it.pos + '" onkeydown="if(event.key===\'Enter\')ACU.linkIn(\'' + it.id + '\')"><button class="sm p" id="acclb_' + it.id + '" onclick="ACU.linkIn(\'' + it.id + '\')">Done</button><button class="sm" onclick="ACU.delIn(\'' + it.id + '\')" title="Published, but Reddit removed it. Counts as deleted, never planned again. No link needed.">Posted, but deleted</button><button class="sm" onclick="ACU.fixIn(\'' + it.id + '\')" title="Back to drafts with a red note. Not planned again until someone presses Resolve.">Needs changes</button><button class="sm" onclick="ACU.skipIn(\'' + it.id + '\')" title="Not done today. It leaves today\'s plan and goes back in the queue for another day.">Skipped</button></div>' : '')
-        + ((stt === 'planned' || stt === 'pushed') && !it.piece_id && it.draft_id ? '<div class="row acc-link"><button class="sm" onclick="ACU.fixIn(\'' + it.id + '\')" title="Back to drafts with a red note. Not planned again until someone presses Resolve.">Needs changes</button><button class="sm" onclick="ACU.skipIn(\'' + it.id + '\')" title="Not done today. It leaves today\'s plan and goes back in the queue for another day.">Skipped</button></div>' : '')
-        + (it.piece_id && ['published', 'live', 'deleted'].includes(stt) ? '<div class="row acc-link"><span class="s" style="flex:1">Wrong? You can undo it or change the link.</span><button class="sm" onclick="ACU.undoIn(\'' + it.id + '\')" title="Removes the link and puts it back to not published, as if Done was never pressed">Undo</button><button class="sm" onclick="ACU.chLink(\'' + it.id + '\')" title="Paste the correct link">Change link</button></div>' : '')
-        + '<div class="row acc-btns"><button class="sm" title="Move up" aria-label="Move item ' + it.pos + ' up" onclick="ACU.mv(\'' + it.id + '\',-1)">&uarr;</button><button class="sm" title="Move down" aria-label="Move item ' + it.pos + ' down" onclick="ACU.mv(\'' + it.id + '\',1)">&darr;</button><button class="sm" onclick="ACU.swap(\'' + it.id + '\')">Swap</button><button class="sm" onclick="ACU.rm(\'' + it.id + '\')">Remove</button><button class="sm" onclick="ACU.cp1(\'' + it.id + '\')">Copy</button>' + (stt === 'planned' || stt === 'pushed' ? '<button class="sm" onclick="ACU.edit(\'' + it.id + '\')">' + (U.ed === it.id ? 'Close' : 'Edit text') + '</button>' : '') + '</div>'
+        + (needLink ? '<div class="row acc-link"><input id="accl_' + it.id + '" type="url" inputmode="url" placeholder="Published? Paste the Reddit link here" aria-label="Reddit link of item ' + it.pos + '" onkeydown="if(event.key===\'Enter\')ACU.linkIn(\'' + it.id + '\')"><button class="sm p" id="acclb_' + it.id + '" onclick="ACU.linkIn(\'' + it.id + '\')">Done</button><button class="sm" onclick="ACU.cp1(\'' + it.id + '\')">Copy</button>' + moreMenu(it, stt, true) + '</div>' : '')
+        + (!needLink ? '<div class="row acc-link">' + (it.piece_id && ['published', 'live', 'deleted'].includes(stt) ? '<span class="s" style="flex:1">Wrong? Use More to undo it or change the link.</span>' : '<span style="flex:1"></span>') + '<button class="sm" onclick="ACU.cp1(\'' + it.id + '\')">Copy</button>' + moreMenu(it, stt, false) + '</div>' : '')
         + (U.ed === it.id ? '<div class="acc-ed">' + (it.type === 'post' ? '<label><span class="s">Post title</span><input id="acce_title" value="' + h(it.title || '') + '" style="width:100%"></label>' : '') + '<label><span class="s">' + (it.type === 'post' ? 'Post text' : 'Comment text') + '</span><textarea id="acce_body" rows="5" style="width:100%">' + h(it.body || '') + '</textarea></label><div class="row" style="margin:6px 0 0"><button class="p sm" onclick="ACU.saveEd(\'' + it.id + '\')">Save</button><span class="s">Also changes the task' + (it.draft_id && !it.task_id ? ' (approved draft)' : '') + ', so the team publishes this text.</span></div></div>' : '') + '</div>'
     })
     return o + '</div>'
@@ -1241,6 +1277,8 @@
     '.acc-it.drag{opacity:.4}.acc-grip{cursor:grab;color:#93A3A0;letter-spacing:-3px;padding-top:2px;user-select:none}',
     '.acc-body{white-space:pre-wrap;font-size:13.5px;margin:6px 0 0;max-height:4.4em;overflow:hidden;cursor:pointer;position:relative}.acc-body.on{max-height:none}',
     '.acc-btns{margin:6px 0 0;gap:6px}.acc-btns .sm{padding:4px 10px}',
+    '.acc-more{position:relative;display:inline-block}.acc-more>summary{list-style:none;cursor:pointer}.acc-more>summary::-webkit-details-marker{display:none}.acc-more>summary::after{content:" \u25BE"}.acc-more-pop{position:absolute;right:0;top:calc(100% + 6px);z-index:30;min-width:260px;display:flex;flex-direction:column;gap:2px;background:var(--surface,#fff);border:1px solid var(--ln,#dfe5e3);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.16);padding:6px}.acc-more-pop>button,.acc-more-row>button{justify-content:flex-start!important;border:0!important;background:transparent!important;box-shadow:none!important;text-align:left;width:100%}.acc-more-pop button:hover{background:rgba(0,0,0,.05)!important}.acc-more-pop .dng{color:#C62828!important}.acc-more-row{display:flex;gap:2px}.acc-more-pop button{white-space:nowrap}html[data-ui=new] .acc-more-pop button{border:0!important;box-shadow:none!important;background:transparent!important;min-height:34px!important}html[data-ui=new] .acc-more-pop button:hover{background:var(--x-hover)!important}html[data-ui=new] .acc-more-pop .dng{color:var(--x-red)!important}',
+    '.acc-folded>*:not(:first-child){display:none!important}.acc-folded{padding-bottom:12px!important}.acc-foldb{margin-left:auto!important;float:right}.row>.acc-foldb{float:none}',
     '.acc-box{border-left:5px solid #FF5A1F}.acc-mini{display:grid;gap:4px;margin-top:8px;font-size:13.5px}.acc-mini div{display:flex;gap:8px;flex-wrap:wrap}',
     '.acc-chart{width:100%;max-width:560px;height:auto;margin-top:8px}.acc-c-t{fill:#BAC6C3}.acc-c-d{fill:#1E8A5E}.acc-c-l{font-size:9px;fill:currentColor}.acc-sw{display:inline-block;width:10px;height:10px;border-radius:2px;vertical-align:0}i.acc-c-t{background:#BAC6C3}i.acc-c-d{background:#1E8A5E}',
     '.acc-gs{margin-top:12px}.acc-g{margin:8px 0}.acc-g-h{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}.acc-g-h b:last-child{margin-left:auto}.acc-g-big .acc-g-bar{height:20px}',
@@ -1289,7 +1327,7 @@
   /* ---------- buttons ---------- */
   let dragId = null
   Object.assign(U, {
-    delIn, fixIn, skipIn, undoIn, chLink, nextBatch, whoPick,
+    delIn, fixIn, skipIn, undoIn, chLink, nextBatch, whoPick, mvUp: (id) => U.mv(id, -1), mvDown: (id) => U.mv(id, 1),
     whoOpen: () => { chooser('set'); setTimeout(() => { const al = document.getElementById('acc_ch_all'); const w = document.getElementById('acc_who'); if (w) { w.scrollIntoView({ block: 'center', behavior: 'smooth' }); w.classList.add('acc-flash'); setTimeout(() => w.classList.remove('acc-flash'), 1600) } }, 150) }, bsToggle: () => { U.bsOpen = !U.bsOpen; redraw() }, ruleTxt: async (t) => { if (!confirm('Tell the planner: "' + t + '"?')) return false; await addRule(t); toast('The planner will ' + t); redraw(); return true }, RD, rdFile, rdRead, rdSet, rdApply, rdClear: () => { RD.rows = null; RD.text = ''; RD.loose = []; RD.err = ''; redraw() },
     pastToggle: () => { U.pastOpen = !U.pastOpen; if (U.pastOpen) U.past = null; redraw() }, pastView, pastDel, pastCopy: (n) => { const p = (U.past || []).find((x) => x.id === U.pastId); if (p) copy(pastPart(p, n), 'Part ' + n + ' copied') },
     view, brandBox, reload: async () => { U.data = null; U.err = ''; await loadAll(true); redraw() }, make: () => makePlan(false), chooser, chGo, pasteLinks, matchLinks, linkIn, undoRm, undoBar, assign, startDay, todayBox, workLeft, cpPart: (n) => copy(partText(n), 'Part ' + n + ' copied'), waPart: (n) => { window.open('https://wa.me/?text=' + encodeURIComponent(partText(n)).slice(0, 7000), '_blank', 'noopener') }, addTasks, addItems, brandPlan, addBrandPlan, chAll: (on) => { const w = document.getElementById('acc_who'); if (w) w.classList.toggle('all', on); const e = document.getElementById('acc_chbs'); if (e) { e.classList.toggle('all', on); if (!on) e.querySelectorAll('.acc-chb-on').forEach((x) => { x.checked = true; x.closest('.acc-chb').classList.add('on') }) } }, chReset: () => { U.chDraft = A.choicesOf({}); U.choices = null; redraw() }, push: pushToday, snooze, mv: move, rm: removeItem, swap: swapItem, dl,

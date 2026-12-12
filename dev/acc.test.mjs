@@ -448,7 +448,7 @@ test('plan choices: types, picked brands with their own types, max and min per b
   assert.ok(!r2.items.some((x) => x.brand_id === 'bA'))
   assert.ok(r2.items.filter((x) => x.brand_id === 'bL').every((x) => x.type === 'post' || x.type === 'post_comment'))
   assert.ok(r2.items.filter((x) => x.brand_id === 'bD').every((x) => x.type === 'comment'))
-  assert.ok(r2.leftText.some((t) => /AMPM.*not picked/.test(t)))
+  assert.ok(r2.leftText.some((t) => /other brand.*not in this plan/.test(t)))
   // max 2 per brand: every brand at most 2, and the plan says what waits for tomorrow
   const r3 = A.build(Object.assign(world(), { choices: { max_brand: 2 } }))
   ;['bA', 'bL', 'bD'].forEach((b) => assert.ok(r3.items.filter((x) => x.brand_id === b).length <= 2))
