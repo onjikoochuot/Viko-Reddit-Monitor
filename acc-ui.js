@@ -179,6 +179,11 @@
     await makePlan(false)
   }
 
+  // new work for today: not in the plan yet, and never an empty task (a comment needs its post in the same plan or a link)
+  function freshOf(items, used) {
+    const keep = items.filter((x) => !x.piece_id || !used.has(x.piece_id)), kp = new Set(keep.map((x) => x.pos))
+    return keep.filter((x) => !(x.parent_pos && !kp.has(x.parent_pos)) && !(['comment', 'reply'].includes(x.type) && !String(x.thread || '').trim()) && !(x.type === 'post_comment' && !x.parent_pos && !String(x.thread || '').trim()))
+  }
   /* ---------- adding work to today's plan (from Reddit search, a brand page, or a one-brand plan) ---------- */
   async function addItems(fresh, why) { // fresh: plan items (A.toItem); appended at the end of today's plan, or a new plan if there is none
     if (!fresh.length) return 0
@@ -218,7 +223,7 @@
   async function addBrandPlan(c) {
     const ids = Object.keys((c && c.brands) || {}); if (!ids.length) return
     await loadAll(true); const r = A.build(Object.assign(input(), { choices: resolveWho(c) })), used = new Set(U.items.map((x) => x.piece_id).filter(Boolean))
-    const fresh = r.items.filter((x) => !x.piece_id || !used.has(x.piece_id)).map((x) => Object.assign({}, x, { pos: 90000 + x.pos, parent_pos: x.parent_pos ? x.parent_pos + 90000 : null }))
+    const fresh = freshOf(r.items, used).map((x) => Object.assign({}, x, { pos: 90000 + x.pos, parent_pos: x.parent_pos ? x.parent_pos + 90000 : null }))
     if (!fresh.length) return alert('Nothing new to add for ' + ids.map(bName).join(', ') + ": its work is already in today's plan, or no ready work fits the choices." + ((r.leftText || []).length ? '\n\n' + r.leftText.join('\n') : ''))
     const n = await addItems(fresh, 'Plan for ' + ids.map(bName).join(', ')); if (n) { U.msg = n + ' item' + (n === 1 ? '' : 's') + ' for ' + ids.map(bName).join(', ') + " added to today's plan." + ((r.leftText || []).length ? ' Left out: ' + r.leftText.join('; ') + '.' : ''); toast(U.msg) }
     redraw()
@@ -349,7 +354,7 @@
   /* the next batch: the same choices, only work that is not in today's plan yet, added after it */
   async function nextBatch(c) {
     await loadAll(true); const r = A.build(Object.assign(input(), { choices: resolveWho((c && typeof c === 'object' && !c.target) ? c : (U.choices || null)) })), used = new Set(U.items.map((x) => x.piece_id).filter(Boolean))
-    const fresh = r.items.filter((x) => !x.piece_id || !used.has(x.piece_id)).map((x) => Object.assign({}, x, { pos: 90000 + x.pos, parent_pos: x.parent_pos ? x.parent_pos + 90000 : null }))
+    const fresh = freshOf(r.items, used).map((x) => Object.assign({}, x, { pos: 90000 + x.pos, parent_pos: x.parent_pos ? x.parent_pos + 90000 : null }))
     if (!fresh.length) { alert('There is no more ready work for today within your plan settings.' + ((r.leftText || []).length ? '\n\n' + r.leftText.join('\n') : '') + '\n\nAdd work (Find posts, Write a batch, Import) or change the plan settings.'); return false }
     const n = await addItems(fresh, 'Next batch'); if (n) { toast('Next batch: ' + n + ' item' + (n === 1 ? '' : 's') + ' added'); setTimeout(() => { const e = document.querySelector('.acc-it:not(.acc-fin)'); if (e) e.scrollIntoView({ block: 'center', behavior: 'smooth' }) }, 200) }
     redraw(); return !!n

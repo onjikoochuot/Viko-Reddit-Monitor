@@ -198,16 +198,19 @@
       const ps = (byT[t.id] || []).slice().sort((a, b) => (a.kind === 'post' ? -1 : 0) - (b.kind === 'post' ? -1 : 0) || (a.sort || 0) - (b.sort || 0))
       const post = ps.find((p) => p.kind === 'post'), coms = ps.filter((p) => p.kind === 'comment')
       const base = { src: 'task', task_id: t.id, seq: t.seq || null, kind: t.kind || (post ? 'post' : 'comment'), sub: subOf(t.sub), due: t.due_on || null, at: Date.parse(t.created_at || 0) || 0 }
+      // never plan empty work: a post's comments wait for their post (e.g. while it is sent back for changes), a comment needs text and a link
+      if (!post && t.kind === 'post') return
       if (post) {
-        if (!post.url) out.push(Object.assign({}, base, { type: 'post', piece_id: post.id, title: post.ptitle || '', body: post.body || '', links: post.links || [], att: (post.att || []).length, media: mediaOf(post.att), coms: coms.filter((c) => !c.url).map((c) => ({ piece_id: c.id, sort: c.sort || 0, body: c.body || '', links: c.links || [], att: (c.att || []).length, media: mediaOf(c.att) })) }))
-        else coms.filter((c) => !c.url).forEach((c) => out.push(Object.assign({}, base, { type: 'post_comment', piece_id: c.id, body: c.body || '', links: c.links || [], att: (c.att || []).length, media: mediaOf(c.att), thread: post.url, postTitle: post.ptitle || '' })))
-      } else coms.filter((c) => !c.url).forEach((c) => out.push(Object.assign({}, base, { type: isReplyLink(t.thread) ? 'reply' : 'comment', piece_id: c.id, body: c.body || '', links: c.links || [], att: (c.att || []).length, media: mediaOf(c.att), thread: t.thread || '' })))
+        if (!post.url && !String(post.body || '').trim() && !String(post.ptitle || '').trim()) return
+        if (!post.url) out.push(Object.assign({}, base, { type: 'post', piece_id: post.id, title: post.ptitle || '', body: post.body || '', links: post.links || [], att: (post.att || []).length, media: mediaOf(post.att), coms: coms.filter((c) => !c.url && String(c.body || '').trim()).map((c) => ({ piece_id: c.id, sort: c.sort || 0, body: c.body || '', links: c.links || [], att: (c.att || []).length, media: mediaOf(c.att) })) }))
+        else coms.filter((c) => !c.url && String(c.body || '').trim()).forEach((c) => out.push(Object.assign({}, base, { type: 'post_comment', piece_id: c.id, body: c.body || '', links: c.links || [], att: (c.att || []).length, media: mediaOf(c.att), thread: post.url, postTitle: post.ptitle || '' })))
+      } else if (String(t.thread || '').trim()) coms.filter((c) => !c.url && String(c.body || '').trim()).forEach((c) => out.push(Object.assign({}, base, { type: isReplyLink(t.thread) ? 'reply' : 'comment', piece_id: c.id, body: c.body || '', links: c.links || [], att: (c.att || []).length, media: mediaOf(c.att), thread: t.thread || '' })))
     })
     ;(o.drafts || []).forEach((d) => {
       if (d.brand_id !== o.brandId || d.trashed_at || d.training || d.status !== 'approved' || d.task_id) return
       const base = { src: 'draft', draft_id: d.id, seq: null, kind: d.kind, sub: subOf(d.sub), due: null, at: Date.parse(d.approved_at || d.created_at || 0) || 0, links: d.links || [], att: (d.att || []).length, media: mediaOf(d.att) }
-      if (d.kind === 'post') out.push(Object.assign({}, base, { type: 'post', title: d.title || '', body: d.body || '', coms: comsOf(d).map((b, i) => ({ sort: i + 1, body: b, links: [] })) }))
-      else out.push(Object.assign({}, base, { type: isReplyLink(d.thread_url) ? 'reply' : 'comment', body: d.body || '', thread: d.thread_url || '' }))
+      if (d.kind === 'post') { if (String(d.body || '').trim() || String(d.title || '').trim()) out.push(Object.assign({}, base, { type: 'post', title: d.title || '', body: d.body || '', coms: comsOf(d).filter((b) => String(b || '').trim()).map((b, i) => ({ sort: i + 1, body: b, links: [] })) })) }
+      else if (String(d.body || '').trim() && String(d.thread_url || '').trim()) out.push(Object.assign({}, base, { type: isReplyLink(d.thread_url) ? 'reply' : 'comment', body: d.body || '', thread: d.thread_url || '' }))
     })
     return out
   }

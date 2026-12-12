@@ -279,12 +279,16 @@ test('every type of task is checked for what is missing before publishing', () =
   assert.deepEqual(A.problems({ type: 'comment', body: 'hi', thread: '' }), ['no Reddit link to comment under'])
   assert.deepEqual(A.problems({ type: 'reply', body: 'hi', thread: 'https://www.reddit.com/r/x/comments/a/b/c/' }), [])
   assert.deepEqual(A.problems({ type: 'post_comment', body: '', parent_pos: 1 }), ['no comment text'])
-  // a comment task without a link gets a MISSING note in the plan
+  // never planned empty: a comment without a link, a comment without text, comments of a post that is waiting (sent back)
   const w = world({ posts: 0, comments: 0 })
   w.tasks.push({ id: 'nolink', brand_id: 'bD', kind: 'comment', sub: 's', thread: '', created_at: iso(NOW - DAY) })
   w.pieces.push({ id: 'nl', task_id: 'nolink', brand_id: 'bD', kind: 'comment', body: 'text', status: 'todo' })
-  const it = A.build(w).items.find((x) => x.task_id === 'nolink')
-  assert.match(it.notes, /MISSING: no Reddit link/)
+  w.tasks.push({ id: 'notext', brand_id: 'bD', kind: 'comment', sub: 's', thread: 'https://www.reddit.com/r/s/comments/a/b/', created_at: iso(NOW - DAY) })
+  w.pieces.push({ id: 'nt', task_id: 'notext', brand_id: 'bD', kind: 'comment', body: '  ', status: 'todo' })
+  w.tasks.push({ id: 'waitpost', brand_id: 'bD', kind: 'post', sub: 's', thread: '', created_at: iso(NOW - DAY) })
+  w.pieces.push({ id: 'wc', task_id: 'waitpost', brand_id: 'bD', kind: 'comment', body: 'under the post', status: 'todo' })
+  const its = A.build(w).items
+  assert.equal(its.filter((x) => ['nolink', 'notext', 'waitpost'].includes(x.task_id)).length, 0)
 })
 
 test('today\'s progress follows the link checker, and late or deleted work is flagged to act on now', () => {
