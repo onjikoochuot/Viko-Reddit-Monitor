@@ -477,3 +477,62 @@ test('plan choices: types, picked brands with their own types, max and min per b
   const c2 = A.parseChoices('Linguaschools only posts; Dripify only comments; everything for AMPM', w.brands)
   assert.deepEqual(c2.brands.bL.types, ['post']); assert.deepEqual(c2.brands.bD.types, ['comment']); assert.equal(c2.brands.bA.types, null)
 })
+
+/* ---------- review 2026-12-12 ---------- */
+const plain = (n, type, o = {}) => Object.assign({ id: 'i' + n, pos: n, at: NOW + n * 20 * MIN, type, brand_id: 'b', code: 'B', sub: 'x', body: 'text ' + n, title: 't', thread: type === 'comment' ? 'https://www.reddit.com/r/x/comments/a' + n + '/s/' : '' }, o)
+const byId = (xs, id) => xs.find((x) => x.id === id)
+
+test('Undo after Remove: every comment still belongs to its own post', () => {
+  const items = [plain(1, 'comment'), plain(2, 'post'), plain(3, 'post_comment', { parent_pos: 2 }), plain(4, 'post'), plain(5, 'post_comment', { parent_pos: 4 })]
+  const gone = A.takeOut(items, [items[1], items[2]]), rest = items.filter((x) => !gone.some((g) => g.id === x.id))
+  A.renumber(rest, {}, NOW); assert.equal(byId(rest, 'i4').pos, 2)
+  // the database gives the restored rows new ids
+  const back = A.bringBack(rest, gone.map((x) => Object.assign({}, x, { id: 'new' + x.id })), 1); A.renumber(back, {}, NOW)
+  assert.deepEqual(back.map((x) => x.id), ['i1', 'newi2', 'newi3', 'i4', 'i5'])
+  assert.equal(byId(back, 'newi3').parent_pos, byId(back, 'newi2').pos); assert.equal(byId(back, 'i5').parent_pos, byId(back, 'i4').pos)
+})
+test('Undo of one comment finds its post again, also when the post moved meanwhile', () => {
+  const items = [plain(1, 'post'), plain(2, 'post_comment', { parent_pos: 1 }), plain(3, 'comment')]
+  const gone = A.takeOut(items, [items[1]]), rest = [items[2], items[0]]; A.renumber(rest, {}, NOW)
+  const back = A.bringBack(rest, gone, 1); A.renumber(back, {}, NOW)
+  assert.equal(byId(back, 'i2').parent_pos, byId(back, 'i1').pos); assert.ok(byId(back, 'i2').pos > byId(back, 'i1').pos)
+})
+test('a comment can never be moved above its post, and keeps the warm-up time after it', () => {
+  const set = { warm_min: 60, warm_max: 90 }, items = [plain(1, 'post'), plain(2, 'post_comment', { parent_pos: 1 }), plain(3, 'comment')]
+  const moved = A.renumber([items[1], items[2], items[0]], set, NOW)
+  assert.ok(byId(moved, 'i2').pos > byId(moved, 'i1').pos); assert.ok(byId(moved, 'i2').at - byId(moved, 'i1').at >= 60 * MIN); assert.deepEqual(A.check(moved, set), [])
+})
+test('several plans in one day never mix: not by dragging, not by arranging; a later plan keeps its own start time', () => {
+  const late = NOW + 8 * 60 * MIN, items = [plain(1, 'comment', { code: 'Z', brand_id: 'z' }), plain(2, 'comment', { code: 'A' }), plain(3, 'comment', { batch: 2, at: late, code: 'Z', brand_id: 'z' }), plain(4, 'comment', { batch: 2, at: late + 20 * MIN, code: 'A' })]
+  const a = A.renumber([items[3], items[0], items[1], items[2]].map((x) => Object.assign({}, x)), {}, NOW)
+  assert.deepEqual(a.map((x) => x.batch || 1), [1, 1, 2, 2]); assert.ok(a[2].at >= late)
+  const b = A.arrange(items.map((x) => Object.assign({}, x)), 'brand', {}, null, 2)
+  assert.deepEqual(b.map((x) => x.id), ['i1', 'i2', 'i4', 'i3']); assert.ok(b[2].at >= late)
+  const c = A.arrange(items.map((x) => Object.assign({}, x)), 'brand', {}); assert.deepEqual(c.map((x) => x.id), ['i2', 'i1', 'i4', 'i3'])
+})
+test('work added late in the day gets a time from now on, never one already past', () => {
+  const now = NOW + 9 * 60 * MIN, items = A.renumber([plain(1, 'comment'), plain(2, 'comment'), plain(3, 'comment', { at: null, not_before: now })], {}, NOW)
+  assert.ok(items[2].at >= now); assert.ok(items[1].at < now); assert.ok(!('not_before' in items[2]))
+})
+test('another plan for today takes other ready work, also drafts, and never the same work twice', () => {
+  const w = world(), one = A.build(w), used = one.items, two = A.build(A.withoutUsed(w, used))
+  assert.ok(two.items.length > 0, 'there is more ready work')
+  const ids = new Set(used.map((x) => x.piece_id)); assert.ok(two.items.every((x) => !ids.has(x.piece_id)))
+  two.items.filter((x) => x.type === 'post_comment' && !x.parent_pos).forEach((x) => assert.ok(x.thread))
+  const d = world({ posts: 0, comments: 0 }); d.drafts = [{ id: 'd1', brand_id: 'bA', kind: 'comment', status: 'approved', sub: 'x', body: 'draft text', thread_url: 'https://www.reddit.com/r/x/comments/zz/s/', created_at: iso(NOW) }]
+  const d1 = A.build(d); assert.equal(d1.items.filter((x) => x.draft_id === 'd1').length, 1); assert.equal(A.build(A.withoutUsed(d, d1.items)).items.length, 0)
+})
+test('brands by who does the work: the same answer for the website, the 07:00 plan and the Brands page', () => {
+  const profiles = [{ id: 'adm', role: 'admin', status: 'active' }, { id: 'mgr', role: 'manager', status: 'active' }, { id: 'mem', role: 'member', status: 'active' }], o = { profiles, me: 'adm' }
+  const f = (b, ...who) => A.whoFits(b, who, o)
+  const own = { id: '1', access: 'admin' }, stale = { id: '2', access: 'admin', assignee: 'mem' }, mem = { id: '3', access: 'member', assignee: 'mem' }, open = { id: '4', access: 'open' }, mgr = { id: '5', access: 'member', assignee: 'mgr' }
+  assert.ok(f(own, 'me') && f(own, 'admins') && f(own, 'none')); assert.ok(f(stale, 'me') && !f(stale, 'members')); assert.ok(f(mem, 'members') && f(mem, 'mem') && !f(mem, 'me', 'admins', 'none'))
+  assert.ok(!f(open, 'me', 'admins', 'managers', 'members', 'none') && f(open, 'open')); assert.ok(f(mgr, 'managers') && !f(mgr, 'members')); assert.ok(f(mem))
+})
+test('saved quick picks are worked out again at 07:00: a brand given away leaves, a new one joins', () => {
+  const w = world(); w.profiles = w.profiles.concat([{ id: 'adm', role: 'admin', status: 'active' }]); w.brands.forEach((b) => { b.access = 'admin' })
+  w.set.plan_choices = { who: ['me'], by: 'adm', known: ['bA', 'bL'], fit: ['bA', 'bL'], brands: { bA: {}, bL: {} } }
+  Object.assign(w.brands[0], { access: 'member', assignee: 'm1' }) // given to a team member since it was saved; Dripify is new
+  assert.deepEqual([...new Set(A.build(w).items.map((x) => x.brand_id))].sort(), ['bD', 'bL'])
+  w.set.plan_choices = { who: ['mem-who-left'], by: 'adm' }; assert.equal(A.build(w).items.length, 0) // nobody fits: nothing, not everything
+})

@@ -8,7 +8,7 @@
   const key = (s) => [s.tab || '', s.bid || '', s.panel || '', s.asUser || ''].join('|')
   const snap = (s) => ({ tab: s.tab, bid: s.bid || null, panel: s.panel || '', asUser: s.asUser || null, y: window.scrollY })
   let last = null, restoring = false, depth = 0
-  try { const s0 = S(); if (s0 && !token()) { last = snap(s0); history.replaceState(Object.assign({}, history.state || {}, { rm: last }), '') } } catch (e) {}
+  try { const s0 = S(); if (s0 && !token()) { last = snap(s0); depth = (history.state && history.state.rmN) || 0; history.replaceState(Object.assign({}, history.state || {}, { rm: last, rmN: depth }), '') } } catch (e) {}
   const d0 = window.draw
   window.draw = function (soft) {
     const s = S()
@@ -21,7 +21,7 @@
         else if (!restoring && k !== key(last)) {
           last.y = before ? before.y : 0
           history.replaceState(Object.assign({}, history.state || {}, { rm: Object.assign({}, last, { y: window.scrollY }) }), '')
-          history.pushState({ rm: now }, ''); depth++; last = now
+          depth++; history.pushState({ rm: now, rmN: depth }, ''); last = now
         } else last = Object.assign(last, { y: window.scrollY })
         btn()
       }
@@ -31,7 +31,7 @@
   addEventListener('popstate', (e) => {
     const st = e.state && e.state.rm, s = S(); if (!st || !s || token()) return
     restoring = true
-    try { s.tab = st.tab; s.bid = st.bid; s.panel = st.panel; s.asUser = st.asUser; depth = Math.max(0, depth - 1); window.draw(); last = snap(s); setTimeout(() => window.scrollTo(0, st.y || 0), 30) } finally { restoring = false }
+    try { s.tab = st.tab; s.bid = st.bid; s.panel = st.panel; s.asUser = st.asUser; depth = e.state.rmN || 0; window.draw(); last = snap(s); setTimeout(() => window.scrollTo(0, st.y || 0), 30) } finally { restoring = false }
     btn()
   })
   // where Back goes when there is no earlier step: up one level (open panel -> brand -> Brands list -> Overview)
@@ -68,6 +68,10 @@
       const ph = app.querySelector('.xph1'); if (ph) ph.insertBefore(k, ph.firstChild); else app.insertBefore(k, app.firstChild)
     }
   }
+  // only one of the two shows: the top bar on a computer, the page itself on a phone (the phone's top bar has no room for it)
+  const css = document.createElement('style')
+  css.textContent = '@media (max-width:700px){#xback{display:none!important}}@media (min-width:701px){html body #app .xback2{display:none!important}}'
+  document.head.appendChild(css)
   // the page is redrawn often: put the in-page Back back whenever it disappears
   const mo = new MutationObserver(() => { const app = document.getElementById('app'); if (app && !app.querySelector('.xback2')) { mo.disconnect(); try { btn() } catch (e) {} watch() } })
   function watch() { const app = document.getElementById('app'); if (app) mo.observe(app, { childList: true }) }

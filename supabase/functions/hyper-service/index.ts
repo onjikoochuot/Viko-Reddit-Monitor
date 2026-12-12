@@ -91,15 +91,18 @@ async function lookOld(url: string, kind: string) {
 //    without it, or gone from the account that posted it. A note from the old report check "(checked on the page)" and an
 //    old entry with no reason are not proof. A check with no proof never counts either way.
 // Not sure = 'checking' ("Being confirmed", never deleted); those links get a page check within about 30 minutes.
-const PROOF_GONE = /by hand|not in the API answer|not on u\/|shown as \[|uploaded file says deleted|logged-out view|page check/
-const STRONG = /^page check:|^report check: seen live|logged-out view:|by hand/
+const PROOF_GONE = /by hand|not in the API answer|not on u\/|shown as \[|uploaded file says deleted|logged-out view|page check|post was removed/
+const STRONG = /^page check:|^report check: seen live|logged-out view:|by hand|^comment irrelevant as post was removed/
 const OLD_PAGE_CHECK = /checked on the page/
+// the link was changed, undone or put back: everything before that is about another link or an earlier try
+const RESET = /^(link changed|undone by hand|post undone|post is live again)/
 function isProofGone(e: any) { const m = String((e && e.m) || ''); return m !== '' && !OLD_PAGE_CHECK.test(m) && PROOF_GONE.test(m) }
 function decisive(e: any) { return !!e && (e.s === 'live' || e.s === 'removed') && !/^no proof/.test(String(e.m || '')) }
 function isStrong(e: any) { const m = String((e && e.m) || ''); return decisive(e) && !OLD_PAGE_CHECK.test(m) && STRONG.test(m) }
 // -> { s: 'live' | 'removed' | 'checking', proven: true/false }
 function truthOf(hist: any, publishedAt: any, now: any) {
-  const h: any[] = Array.isArray(hist) ? hist : []
+  let h: any[] = Array.isArray(hist) ? hist : []
+  for (let i = h.length - 1; i >= 0; i--) if (RESET.test(String((h[i] && h[i].m) || ''))) { h = h.slice(i + 1); break }
   now = now || Date.now()
   let newer: any = null
   for (let i = h.length - 1; i >= 0; i--) { // 1) the newest page check (or mark by hand)

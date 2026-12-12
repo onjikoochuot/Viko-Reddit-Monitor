@@ -1,6 +1,8 @@
 # Local test tools (not part of the website)
 
 - Install once: `cd dev && npm install`
+- **Everything at once: `cd dev` then `npm test`** (quick part only: `npm run test:unit`). What each test guards: `dev/FEATURES.md`
+- Database rule tests (a throwaway Postgres inside Node): `node --test dev/sql.test.mjs`
 - Browser tests (uses the Microsoft Edge on this computer, a pretend Supabase, no real data): `npx playwright test`
 - Server tests: `cd supabase/functions && ../../dev/node_modules/.bin/deno test other-api/lib_test.ts`
 - Task reader tests (splitting, joining parts, checking the AI against the text, brands, duplicates, learning, sample files; the AI is faked): `node --test dev/importer.test.mjs`

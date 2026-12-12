@@ -50,6 +50,7 @@ async function setup(page) {
       acc_push: () => { Object.assign(MOCK_DB.acc_plans[0], { status: 'pushed', pushed_at: new Date().toISOString() }); MOCK_DB.acc_items.forEach((x) => { x.status = 'pushed' }); return { data: { ok: true, new_tasks: 0 }, error: null } },
     }
   })
+  await page.evaluate(() => ACU.reload()) // the app may have tried to load before this pretend data was there
 }
 
 for (const theme of ['light', 'dark']) {
@@ -68,6 +69,7 @@ for (const theme of ['light', 'dark']) {
     await expect(page.locator('#app')).toContainText('Add more tasks for Acme Tools')
     // make the plan
     await page.click('#acc_plan button:has-text("Make today\'s plan")')
+    await page.click('#acc_ch_go')
     await expect(page.locator('#acc_plan')).toContainText('STEP 1: NEW POST in r/sales', { timeout: 10000 })
     await expect(page.locator('#acc_plan')).toContainText('STEP 2: COMMENT on the post from item')
     await expect(page.locator('#acc_plan')).toContainText('ACME C2')
@@ -148,6 +150,7 @@ test('phone screen: the section, the plan, the pop-up and the brand box fit and 
   await page.evaluate(() => { ST.tab = 'acc'; ST.bid = null; draw() })
   await expect(page.locator('#app')).toContainText('Targets now', { timeout: 10000 })
   await page.click('#acc_plan button:has-text("Make today\'s plan")')
+  await page.click('#acc_ch_go')
   await expect(page.locator('#acc_plan')).toContainText('STEP 1: NEW POST', { timeout: 10000 })
   // nothing in the section is wider than the phone (tables scroll inside their own box)
   const wide = await page.evaluate(() => [...document.querySelectorAll('#app .acc-lights, #app .acc-gs, #app .acc-it, #app .acc-push, #app .acc-act, #app .acc-g-card')].filter((e) => e.getBoundingClientRect().right > window.innerWidth + 2).map((e) => e.className))
@@ -201,6 +204,7 @@ test('plan options: arrange, edit the text, dismiss, trash and make a new one; m
   page.on('dialog', (d) => d.accept().catch(() => {}))
   await page.evaluate(() => { ST.tab = 'acc'; ST.bid = null; draw() })
   await page.click('#acc_plan button:has-text("Make today\'s plan")')
+  await page.click('#acc_ch_go')
   await expect(page.locator('#acc_plan')).toContainText('STEP 1: NEW POST', { timeout: 10000 })
   // arrange: posts first, then grouped by brand; a post keeps its comments after it
   await page.selectOption('#acc_arr', 'posts')
@@ -211,6 +215,7 @@ test('plan options: arrange, edit the text, dismiss, trash and make a new one; m
   its = await page.evaluate(() => ACU.items.map((x) => x.brand_id))
   expect(its.join(',')).toMatch(/^(b1,)*(b2,?)*$|^(b2,)*(b1,?)*$/)
   // edit an item's text
+  await page.locator('.acc-it').first().locator('.acc-more summary').click()
   await page.locator('.acc-it').first().locator('button:has-text("Edit text")').click()
   await page.fill('#acce_body', 'New text from the owner')
   await page.click('.acc-ed button:has-text("Save")')
@@ -289,6 +294,7 @@ test('the assistant sets targets and arranges the plan, only after Confirm', asy
   expect([t.brand_id, t.period, t.comments, t.posts]).toEqual(['b2', 'month', 20, 12])
   // arrange: make a plan, then Acme Tools first after Confirm
   await page.click('#acc_plan button:has-text("Make today\'s plan")')
+  await page.locator('#acc_ch_go').dispatchEvent('click') // the open chat covers this corner
   await expect(page.locator('#acc_plan')).toContainText('STEP 1', { timeout: 10000 })
   run = page.evaluate(() => VIKO.run('acc_arrange', { how: 'posts', brand_first: 'Acme Tools' }))
   await page.locator('.botact').last().locator('button:has-text("Confirm")').click()
@@ -360,6 +366,7 @@ test('plan items read as Reddit steps on screen; Swap saves only real columns', 
   page.on('dialog', (d) => d.accept().catch(() => {}))
   await page.evaluate(() => { ST.tab = 'acc'; ST.bid = null; draw() })
   await page.click('#acc_plan button:has-text("Make today\'s plan")')
+  await page.click('#acc_ch_go')
   await expect(page.locator('#acc_plan')).toContainText('Choose the post type: Text', { timeout: 10000 })
   await expect(page.locator('#acc_plan')).toContainText('Title (put this in the Title box):')
   await expect(page.locator('#acc_plan')).toContainText('Also leave this remark to that profile:')
@@ -369,6 +376,7 @@ test('plan items read as Reddit steps on screen; Swap saves only real columns', 
     D.pieces.push({ id: 'px9', task_id: 'tx9', brand_id: it.brand_id, kind: 'comment', sort: 0, body: 'see [our page](https://ex.com/p)', links: [], att: ['image/jpeg'], url: null, status: 'todo' })
     return it.id })
   const before = await page.evaluate(() => MOCK_LOG.filter((x) => x.table === 'acc_items' && x.op === 'insert').length)
+  await page.locator('#acc_plan .acc-it[data-id="' + bid + '"] .acc-more summary').click()
   await page.locator('#acc_plan .acc-it[data-id="' + bid + '"] button:has-text("Swap")').click()
   await expect.poll(() => page.evaluate(() => MOCK_LOG.filter((x) => x.table === 'acc_items' && x.op === 'insert').length)).toBeGreaterThan(before)
   const rows = await page.evaluate(() => MOCK_LOG.filter((x) => x.table === 'acc_items' && x.op === 'insert').pop().payload)
@@ -424,7 +432,7 @@ test('make today\'s plan with choices; the Today box; remove and undo (light, da
     await expect(page.locator('#acc_plan .acc-left')).toContainText('Made with your choices')
     // remove an item, then undo
     const n = await page.evaluate(() => ACU.items.length), id = await page.evaluate(() => ACU.items[0].id)
-    await page.locator('#acc_plan .acc-it[data-id="' + id + '"] button:has-text("Remove")').click()
+    await page.locator('#acc_plan .acc-it[data-id="' + id + '"] .acc-more summary').click(); await page.locator('#acc_plan .acc-it[data-id="' + id + '"] button:has-text("Remove")').click()
     await expect.poll(() => page.evaluate(() => ACU.items.length)).toBe(n - 1)
     await page.click('#acc_undo button:has-text("Undo")')
     await expect.poll(() => page.evaluate(() => ACU.items.length)).toBe(n)
@@ -451,4 +459,46 @@ test('Open Reddit links: tick, select all, clear, and the task/PDF bar', async (
   await expect(page.locator('.srbar')).toContainText('0 of 2 ticked')
   expect(await page.evaluate(() => fullLink('https://old.reddit.com/r/b/comments/def/u/kx1/?utm_source=x'))).toBe('https://www.reddit.com/r/b/comments/def/comment/kx1/')
   expect(errors).toEqual([])
+})
+
+test('Undo after Remove keeps every comment with its own post; hiding a section is remembered; one button for each job', async ({ page }) => {
+  const errors = await open(page); await setup(page); page.on('dialog', (d) => d.accept().catch(() => {}))
+  await page.evaluate(async () => { ST.tab = 'acc'; draw(); await ACU.reload(); await ACU.make() })
+  await expect(page.locator('#acc_plan')).toContainText('STEP 1', { timeout: 10000 })
+  const pairs = () => page.evaluate(() => ACU.items.filter((x) => x.parent_pos).map((x) => x.piece_id.replace('pc', '') + '>' + String((ACU.items.find((y) => y.pos === x.parent_pos) || {}).piece_id).replace('pp', '')).sort())
+  const before = await pairs(); expect(before.length).toBeGreaterThan(1); before.forEach((x) => expect(x.split('>')[0]).toBe(x.split('>')[1]))
+  await page.evaluate(() => ACU.rm(ACU.items.find((x) => x.type === 'post').id)); expect((await pairs()).length).toBe(before.length - 1)
+  await page.click('#acc_undo button:has-text("Undo")'); await expect.poll(pairs).toEqual(before)
+  // the first item can not be dragged under a wrong post, and a comment never goes above its post
+  await page.evaluate(async () => { const k = ACU.items.find((x) => x.parent_pos); for (let i = 0; i < 9; i++) await ACU.mvUp(k.id) }); expect(await pairs()).toEqual(before)
+  expect(await page.evaluate(() => ACU.items.every((x) => !x.parent_pos || x.parent_pos < x.pos))).toBe(true)
+  for (const [box, txt] of [['#app', 'Make another plan for today'], ['#app', 'Check now']]) expect(await page.locator(box + ' button:has-text("' + txt + '")').count()).toBeLessThanOrEqual(1)
+  // hidden stays hidden when the numbers change
+  const card = page.locator('#app > .cb, #app .cb').filter({ hasText: "Today's progress" }).first(); await card.locator('.acc-foldb').click()
+  await page.evaluate(() => { const it = ACU.items.find((x) => x.type === 'comment'), p = ACU.data.pieces.find((x) => x.id === it.piece_id); Object.assign(p, { url: 'https://www.reddit.com/r/tools/comments/q1/comment/zz1/', status: 'live' }); draw() })
+  await expect(card).toHaveClass(/acc-folded/)
+  expect(await page.locator('.acc-past button').count()).toBe(1) // Past plans: only its own Show/Hide
+  expect(errors).toEqual([])
+})
+test('Make another plan for today: finds the rest of the ready work, as its own plan, with times still to come', async ({ page }) => {
+  await open(page); await setup(page); const said = []; page.on('dialog', (d) => { said.push(d.message()); d.accept().catch(() => {}) })
+  await page.evaluate(async () => { for (let i = 10; i < 40; i++) { MOCK_DB.tasks.push({ id: 'tc' + i, brand_id: 'b1', kind: 'comment', seq: 20 + i, sub: 'tools', thread: 'https://www.reddit.com/r/tools/comments/q' + i + '/slug/', created_at: new Date().toISOString(), archived_at: null, trashed_at: null }); MOCK_DB.pieces.push({ id: 'cc' + i, task_id: 'tc' + i, brand_id: 'b1', kind: 'comment', sort: 0, body: 'Answer ' + i, url: null, status: 'todo', hist: [] }) } ST.tab = 'acc'; draw(); await ACU.reload(); await ACU.make() })
+  const n = await page.evaluate(() => ACU.items.length); await page.evaluate(() => ACU.nextBatch())
+  const r = await page.evaluate(() => ({ n: ACU.items.length, ids: ACU.items.map((x) => x.piece_id), b: ACU.items.map((x) => x.batch || 1), at: ACU.items.map((x) => x.at), now: Date.now() }))
+  expect(said.filter((x) => /no more ready work/.test(x))).toEqual([]); expect(r.n).toBeGreaterThan(n); expect(new Set(r.ids).size).toBe(r.n)
+  expect(r.b.slice(0, n).every((x) => x === 1) && r.b.slice(n).every((x) => x === 2)).toBe(true); expect(r.at[n]).toBeGreaterThan(r.now)
+  // Swap in the second plan stays in the second plan
+  await page.evaluate(async () => { MOCK_DB.tasks.push({ id: 'tsw', brand_id: 'b1', kind: 'comment', seq: 99, sub: 'tools', thread: 'https://www.reddit.com/r/tools/comments/qsw/slug/', created_at: new Date().toISOString(), archived_at: null, trashed_at: null }); MOCK_DB.pieces.push({ id: 'csw', task_id: 'tsw', brand_id: 'b1', kind: 'comment', sort: 0, body: 'Swap answer', url: null, status: 'todo', hist: [] }); await ACU.reload(); const it = ACU.items.find((x) => x.batch === 2 && x.type === 'comment' && x.brand_id === 'b1'); window.NB = ACU.items.filter((x) => x.batch === 2).length; window.OLD = it.piece_id; await ACU.swap(it.id) })
+  expect(await page.evaluate(() => [ACU.items.some((x) => x.piece_id === OLD), ACU.items.filter((x) => x.batch === 2).length === NB])).toEqual([false, true])
+})
+
+test('a failed first load says so, offers Try again, and heals by itself', async ({ page }) => {
+  await open(page); await setup(page)
+  await page.evaluate(async () => { window.GOOD = MOCK_RPC.acc_data; MOCK_RPC.acc_data = () => ({ data: null, error: { message: 'Failed to fetch' } }); await ACU.reload(); ST.tab = 'overview'; ST.bid = null; draw() })
+  const box = page.locator('.acc-today')
+  await expect(box).toContainText('Failed to fetch'); await expect(box).not.toContainText('loading'); await expect(box.locator('button:has-text("Try again")')).toBeVisible()
+  await page.evaluate(() => { MOCK_RPC.acc_data = GOOD }); await box.locator('button:has-text("Try again")').click(); await expect(box).toContainText('What needs you today')
+  // nobody presses anything: opening the page a little later loads again
+  await page.evaluate(async () => { MOCK_RPC.acc_data = () => ({ data: null, error: { message: 'Failed to fetch' } }); await ACU.reload(); MOCK_RPC.acc_data = GOOD; const n = Date.now; Date.now = () => n() + 20000; ST.tab = 'acc'; draw() })
+  await expect(page.locator('#acc_plan')).toBeVisible()
 })
