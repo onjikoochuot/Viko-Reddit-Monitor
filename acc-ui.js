@@ -222,6 +222,28 @@
     try { if (typeof load === 'function') await load() } catch (e) {}
     await loadAll(true); toast('Item ' + it.pos + ': link saved. The checker confirms it is live.'); redraw()
   }
+  /* posted but deleted: counts as deleted, no link needed, never planned again */
+  async function delIn(id) {
+    const it = U.items.find((x) => x.id === id); if (!it || !it.piece_id) return
+    const why = prompt('Item ' + it.pos + ': mark as posted, but deleted by Reddit?\n\nIt counts as deleted and is never planned again. No link needed.\n\nOptional: what happened (removed by mods, spam filter...)?', ''); if (why === null) return
+    const r = await sb.rpc('piece_mark_deleted', { pid: it.piece_id, note: why || null }); if (r.error) return alert(r.error.message)
+    try { await sb.rpc('acc_tick') } catch (e) {}
+    await sb.from('acc_items').update({ status: 'deleted' }).eq('id', it.id)
+    try { if (typeof pieceSync === 'function') pieceSync(it.piece_id) } catch (e) {}
+    await loadAll(true); toast('Item ' + it.pos + ': marked as posted, but deleted'); redraw()
+  }
+  /* needs changes: back to drafts with a red note; the planner skips it until Resolve is pressed */
+  async function fixIn(id) {
+    const it = U.items.find((x) => x.id === id); if (!it) return
+    const why = prompt('Item ' + it.pos + ': what needs to change?\n\nIt goes back to drafts with this note in red, leaves today\'s plan, and is not planned again until someone edits it and presses Resolve.', ''); if (why === null) return
+    const r = it.piece_id ? await sb.rpc('piece_flag', { pid: it.piece_id, note: why || 'Needs changes' }) : it.draft_id ? await sb.rpc('draft_flag', { did: it.draft_id, note: why || 'Needs changes' }) : { error: { message: 'This item has no draft to send back.' } }
+    if (r.error) return alert(r.error.message)
+    const kids = it.type === 'post' ? U.items.filter((x) => x.parent_pos === it.pos) : [], gone = [it].concat(kids)
+    const d = await sb.from('acc_items').delete().in('id', gone.map((x) => x.id)); if (d.error) return alert(d.error.message)
+    U.items = U.items.filter((x) => !gone.includes(x)); try { await saveOrder() } catch (e) {}
+    try { if (it.piece_id && typeof pieceSync === 'function') pieceSync(it.piece_id) } catch (e) {}
+    await loadAll(true); toast('Item ' + it.pos + ': sent back for changes' + (kids.length ? ' (with its ' + kids.length + ' comment' + (kids.length > 1 ? 's' : '') + ')' : '')); redraw()
+  }
   /* swap: another piece of work of the same brand and type that is not in the plan yet */
   async function swapItem(id) {
     const it = U.items.find((x) => x.id === id); if (!it || !U.data) return
@@ -595,7 +617,8 @@
       o += '<div class="acc-it acc-ty-' + it.type + '" draggable="true" data-id="' + it.id + '" ondragstart="ACU.dragS(event)" ondragover="event.preventDefault()" ondrop="ACU.dragD(event)">'
         + '<div class="row" style="margin:0;align-items:flex-start;gap:8px"><span class="acc-grip" aria-hidden="true" title="Drag to move">&#8942;&#8942;</span><div style="flex:1;min-width:0"><div><b>' + it.pos + '. ' + h(A.head(L)) + '</b></div><div class="s">~' + A.hhmm(it.at, s.tz_min) + ' · ' + h(bName(it.brand_id)) + (it.src === 'draft' && !it.task_id ? ' · approved draft (becomes a task when pushed)' : '') + '</div></div><span class="chip ' + ch[1] + '">' + ch[0] + '</span></div>'
         + '<div class="acc-body' + (open ? ' on' : '') + '" onclick="ACU.open[\'' + it.id + '\']=!ACU.open[\'' + it.id + '\'];draw(true)">' + h(A.itemText(Object.assign({}, L, { at: null }), s.tz_min).split('\n').slice(1).join('\n').trim()) + '</div>'
-        + (needLink ? '<div class="row acc-link"><input id="accl_' + it.id + '" type="url" inputmode="url" placeholder="Published? Paste the Reddit link here" aria-label="Reddit link of item ' + it.pos + '" onkeydown="if(event.key===\'Enter\')ACU.linkIn(\'' + it.id + '\')"><button class="sm p" id="acclb_' + it.id + '" onclick="ACU.linkIn(\'' + it.id + '\')">Done</button></div>' : '')
+        + (needLink ? '<div class="row acc-link"><input id="accl_' + it.id + '" type="url" inputmode="url" placeholder="Published? Paste the Reddit link here" aria-label="Reddit link of item ' + it.pos + '" onkeydown="if(event.key===\'Enter\')ACU.linkIn(\'' + it.id + '\')"><button class="sm p" id="acclb_' + it.id + '" onclick="ACU.linkIn(\'' + it.id + '\')">Done</button><button class="sm" onclick="ACU.delIn(\'' + it.id + '\')" title="Published, but Reddit removed it. Counts as deleted, never planned again. No link needed.">Posted, but deleted</button><button class="sm" onclick="ACU.fixIn(\'' + it.id + '\')" title="Back to drafts with a red note. Not planned again until someone presses Resolve.">Needs changes</button></div>' : '')
+        + ((stt === 'planned' || stt === 'pushed') && !it.piece_id && it.draft_id ? '<div class="row acc-link"><button class="sm" onclick="ACU.fixIn(\'' + it.id + '\')" title="Back to drafts with a red note. Not planned again until someone presses Resolve.">Needs changes</button></div>' : '')
         + '<div class="row acc-btns"><button class="sm" title="Move up" aria-label="Move item ' + it.pos + ' up" onclick="ACU.mv(\'' + it.id + '\',-1)">&uarr;</button><button class="sm" title="Move down" aria-label="Move item ' + it.pos + ' down" onclick="ACU.mv(\'' + it.id + '\',1)">&darr;</button><button class="sm" onclick="ACU.swap(\'' + it.id + '\')">Swap</button><button class="sm" onclick="ACU.rm(\'' + it.id + '\')">Remove</button><button class="sm" onclick="ACU.cp1(\'' + it.id + '\')">Copy</button>' + (stt === 'planned' || stt === 'pushed' ? '<button class="sm" onclick="ACU.edit(\'' + it.id + '\')">' + (U.ed === it.id ? 'Close' : 'Edit text') + '</button>' : '') + '</div>'
         + (U.ed === it.id ? '<div class="acc-ed">' + (it.type === 'post' ? '<label><span class="s">Post title</span><input id="acce_title" value="' + h(it.title || '') + '" style="width:100%"></label>' : '') + '<label><span class="s">' + (it.type === 'post' ? 'Post text' : 'Comment text') + '</span><textarea id="acce_body" rows="5" style="width:100%">' + h(it.body || '') + '</textarea></label><div class="row" style="margin:6px 0 0"><button class="p sm" onclick="ACU.saveEd(\'' + it.id + '\')">Save</button><span class="s">Also changes the task' + (it.draft_id && !it.task_id ? ' (approved draft)' : '') + ', so the team publishes this text.</span></div></div>' : '') + '</div>'
     })
@@ -993,6 +1016,7 @@
   /* ---------- buttons ---------- */
   let dragId = null
   Object.assign(U, {
+    delIn, fixIn,
     pastToggle: () => { U.pastOpen = !U.pastOpen; if (U.pastOpen) U.past = null; redraw() }, pastView, pastDel, pastCopy: (n) => { const p = (U.past || []).find((x) => x.id === U.pastId); if (p) copy(pastPart(p, n), 'Part ' + n + ' copied') },
     view, brandBox, reload: async () => { U.data = null; U.err = ''; await loadAll(true); redraw() }, make: () => makePlan(false), chooser, chGo, pasteLinks, matchLinks, linkIn, undoRm, undoBar, assign, startDay, todayBox, workLeft, cpPart: (n) => copy(partText(n), 'Part ' + n + ' copied'), waPart: (n) => { window.open('https://wa.me/?text=' + encodeURIComponent(partText(n)).slice(0, 7000), '_blank', 'noopener') }, addTasks, addItems, brandPlan, addBrandPlan, chAll: (on) => { const e = document.getElementById('acc_chbs'); if (e) { e.classList.toggle('all', on); if (!on) e.querySelectorAll('.acc-chb-on').forEach((x) => { x.checked = true; x.closest('.acc-chb').classList.add('on') }) } }, chReset: () => { U.chDraft = A.choicesOf({}); U.choices = null; redraw() }, push: pushToday, snooze, mv: move, rm: removeItem, swap: swapItem, dl,
     copy: () => copy(text(), 'Today\'s plan copied'), cp1: (id) => { const it = itemsLabelled().find((x) => x.id === id); if (it) copy(A.itemText(it, set().tz_min), 'Item ' + it.pos + ' copied') },
