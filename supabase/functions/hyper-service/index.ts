@@ -160,7 +160,28 @@ export async function savePiece(db: any, p: any, upd: Record<string, unknown>, n
   return { ok: true, note: "" };
 }
 
-Deno.serve(async () => {
+
+// Who may run this: the database timer (secret x-rm-key header, kept in the app_secret table), the server itself (service key), or a signed-in admin/manager.
+// Anyone else gets "not allowed", so strangers cannot run it or spend API credit.
+async function allowed(req: Request): Promise<boolean> {
+  const hk = req.headers.get("x-rm-key") || ""
+  let ck = ""
+  if (hk) { try { const s0 = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!); const r = await s0.from("app_secret").select("v").eq("k", "rm_cron").maybeSingle(); ck = String((r.data && r.data.v) || "") } catch { ck = "" } }
+  if (ck && hk && hk.length === ck.length && hk === ck) return true
+  const tok = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "")
+  if (!tok) return false
+  const srv = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || ""
+  if (srv && tok === srv) return true
+  try {
+    const u = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: "Bearer " + tok } } })
+    const me = await u.auth.getUser(); if (me.error || !me.data.user) return false
+    const st = await u.rpc("is_staff"); return !st.error && st.data === true
+  } catch { return false }
+}
+const denied = () => new Response(JSON.stringify({ ok: false, code: "not_allowed", message: "Not allowed." }), { status: 403, headers: { "Content-Type": "application/json" } })
+
+Deno.serve(async (req) => {
+  if (!(await allowed(req))) return denied();
   const now = Date.now();
   // daily spending cap: count today's scheduled checks (Nairobi day); when the cap is reached, stop until tomorrow
   const day = new Date(now + 3 * 3600e3).toISOString().slice(0, 10);

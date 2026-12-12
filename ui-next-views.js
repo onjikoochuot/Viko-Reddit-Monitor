@@ -157,6 +157,7 @@
     const cols = [['todo', 'To do'], ['checking', 'Confirming'], ['live', 'Live'], ['removed', 'Deleted']]
     return '<div class="xboard xboard-4">' + cols.map(([k, l]) => { const xs = ps.filter((p) => p.status === k).sort((a, b) => String(b.published_at || b.created_at || '').localeCompare(String(a.published_at || a.created_at || ''))); return '<section class="xcol"><div class="xch">' + pill(k) + '<b>' + l + '</b><span>' + xs.length + '</span></div>' + xs.slice(0, 60).map((p) => { const t = ts[p.task_id]; return '<button class="xcard" onclick="xPeek(\'' + p.id + '\')"><span class="xk">' + (p.kind === 'post' ? 'Post' : 'Comment') + ' · r/' + esc(t.sub || '?') + (t.seq ? '<span class="xmu"> #' + t.seq + '</span>' : '') + '</span><span class="xtx">' + esc((p.ptitle ? p.ptitle + ' — ' : '') + (p.body || '')) + '</span>' + (p.published_at ? '<span class="xmu xsm">' + esc(new Date(p.published_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })) + '</span>' : '') + '</button>' }).join('') + (xs.length > 60 ? '<div class="xcol-e">+' + (xs.length - 60) + ' more: use the list view or search</div>' : '') + (xs.length ? '' : '<div class="xcol-e">Nothing here</div>') + '</section>' }).join('') + '</div>'
   }
+  const safeU = (u) => (/^https?:\/\//i.test(String(u || '')) ? String(u) : '#')
   window.xPeek = function (pid) {
     const s = ST(), p = (s.pieces || []).find((x) => x.id === pid); if (!p) return
     const t = (s.tasks || []).find((x) => x.id === p.task_id) || {}
@@ -164,8 +165,8 @@
     const link = p.url ? (typeof window.fullLink === 'function' ? window.fullLink(p.url) : p.url) : ''
     el.innerHTML = '<div class="xpk-h">' + pill(p.status) + '<b>' + (p.kind === 'post' ? 'Post' : 'Comment') + ' in r/' + esc(t.sub || '?') + '</b><button class="xpk-x" aria-label="Close" onclick="document.getElementById(\'xpeek\').classList.remove(\'on\')">✕</button></div><div class="xpk-b">'
       + (p.ptitle ? '<h2>' + esc(p.ptitle) + '</h2>' : '') + '<div class="xpk-text">' + esc(p.body || '') + '</div>'
-      + (t.thread ? '<div class="xkv"><span>Thread</span><a href="' + esc(t.thread) + '" target="_blank" rel="noopener">' + esc(t.thread) + '</a></div>' : '')
-      + (link ? '<div class="xkv"><span>Our link</span><a href="' + esc(link) + '" target="_blank" rel="noopener">' + esc(link) + '</a></div>' : '')
+      + (t.thread ? '<div class="xkv"><span>Thread</span><a href="' + esc(safeU(t.thread)) + '" target="_blank" rel="noopener">' + esc(t.thread) + '</a></div>' : '')
+      + (link ? '<div class="xkv"><span>Our link</span><a href="' + esc(safeU(link)) + '" target="_blank" rel="noopener">' + esc(link) + '</a></div>' : '')
       + '<div class="row"><button class="p" id="xpk-cp">Copy text</button><button onclick="ST.xtv=\'list\';ST.q=' + (t.seq ? "'" + t.seq + "'" : "''") + ';document.getElementById(\'xpeek\').classList.remove(\'on\');draw()">Open in list to edit</button></div></div>'
     el.querySelector('#xpk-cp').onclick = () => { const c = G('copy'); if (typeof c === 'function') c(p.body || ''); else navigator.clipboard.writeText(p.body || '') }
     el.classList.add('on'); el.querySelector('.xpk-x').focus()
