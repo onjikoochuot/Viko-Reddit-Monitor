@@ -591,7 +591,8 @@
     if (it.status === 'moved' || it.status === 'dropped') return it.status
     if (!p) return it.status || 'planned'
     const s = stateOf(p)
-    return s === 'todo' ? it.status || 'planned' : s === 'pending' ? 'published' : s === 'deleted' ? 'deleted' : 'live'
+    if (s === 'todo') return p.fix_at ? 'fix' : (it.status === 'planned' || it.status === 'pushed' ? it.status : 'pushed') // undone elsewhere: open again
+    return s === 'pending' ? 'published' : s === 'deleted' ? 'deleted' : 'live'
   }
   /* the big reminder: stays until pushed; a snooze lasts at most 1 hour */
   function needsPopup(plan, now) {
