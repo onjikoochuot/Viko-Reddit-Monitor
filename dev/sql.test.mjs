@@ -77,3 +77,20 @@ test('public links: no history, names or notes; nothing from the Trash', async (
   assert.equal((await n()).items.length, 1); await db.exec(`update tasks set trashed_at=now() where id='${id(12)}'`); assert.equal((await n()).items.length, 0)
   await db.exec(`update brands set trashed_at=now()`); assert.equal(await n(), null)
 })
+
+test('planner data and alerts: only staff and the server timers, not everyone with a login', async () => {
+  const { db, as } = await fresh()
+  // stand-ins with the exact access line of the live functions
+  const line = `if coalesce(auth.role(),'') <> 'service_role' and current_user not in ('postgres','supabase_admin') and not coalesce(is_staff(), false) then`
+  await db.exec(`create function auth.role() returns text language sql stable as $$ select nullif(current_setting('t.role', true),'') $$; create role authenticator login; grant authenticated to authenticator; grant usage on schema auth, public to public;`)
+  for (const f of ['acc_data', 'acc_save', 'rm_alert', 'rm_alert_ok']) await db.exec(`create function ${f}() returns text language plpgsql security definer set search_path to 'public' as $$ begin ${line} raise exception 'Only admins and managers'; end if; return 'ok'; end $$`)
+  const call = async (f) => { try { return (await db.query(`select ${f}() r`)).rows[0].r } catch (e) { return 'no' } }
+  const all = async () => { const r = []; for (const f of ['acc_data', 'acc_save', 'rm_alert', 'rm_alert_ok']) r.push(await call(f)); return r.join() }
+  const web = async (u) => { await as(u); await db.exec('set session authorization authenticator') }, back = () => db.exec('set session authorization postgres')
+  await web(M); const before = await all(); await back(); assert.equal(before, 'ok,ok,ok,ok') // the fault: a member got in
+  await db.exec(read('../supabase/migrations/20261213000000_review_planner_guard.sql'))
+  await web(M); const member = await all(); await back(); assert.equal(member, 'no,no,no,no')
+  await web(MG); const manager = await all(); await back(); assert.equal(manager, 'ok,ok,ok,ok')
+  await web(M); await db.exec(`select set_config('t.role','service_role',false)`); const server = await all(); await db.exec(`select set_config('t.role','',false)`); await back(); assert.equal(server, 'ok,ok,ok,ok')
+  await as('00000000-0000-0000-0000-000000000000'); assert.equal(await all(), 'ok,ok,ok,ok') // the timers connect as postgres
+})
