@@ -50,6 +50,7 @@ async function setup(page) {
       acc_push: () => { Object.assign(MOCK_DB.acc_plans[0], { status: 'pushed', pushed_at: new Date().toISOString() }); MOCK_DB.acc_items.forEach((x) => { x.status = 'pushed' }); return { data: { ok: true, new_tasks: 0 }, error: null } },
     }
   })
+  await page.evaluate(() => ACU.reload()) // the app may have tried to load before this pretend data was there
 }
 
 for (const theme of ['light', 'dark']) {
@@ -486,4 +487,18 @@ test('Make another plan for today: finds the rest of the ready work, as its own 
   const r = await page.evaluate(() => ({ n: ACU.items.length, ids: ACU.items.map((x) => x.piece_id), b: ACU.items.map((x) => x.batch || 1), at: ACU.items.map((x) => x.at), now: Date.now() }))
   expect(said.filter((x) => /no more ready work/.test(x))).toEqual([]); expect(r.n).toBeGreaterThan(n); expect(new Set(r.ids).size).toBe(r.n)
   expect(r.b.slice(0, n).every((x) => x === 1) && r.b.slice(n).every((x) => x === 2)).toBe(true); expect(r.at[n]).toBeGreaterThan(r.now)
+  // Swap in the second plan stays in the second plan
+  await page.evaluate(async () => { MOCK_DB.tasks.push({ id: 'tsw', brand_id: 'b1', kind: 'comment', seq: 99, sub: 'tools', thread: 'https://www.reddit.com/r/tools/comments/qsw/slug/', created_at: new Date().toISOString(), archived_at: null, trashed_at: null }); MOCK_DB.pieces.push({ id: 'csw', task_id: 'tsw', brand_id: 'b1', kind: 'comment', sort: 0, body: 'Swap answer', url: null, status: 'todo', hist: [] }); await ACU.reload(); const it = ACU.items.find((x) => x.batch === 2 && x.type === 'comment' && x.brand_id === 'b1'); window.NB = ACU.items.filter((x) => x.batch === 2).length; window.OLD = it.piece_id; await ACU.swap(it.id) })
+  expect(await page.evaluate(() => [ACU.items.some((x) => x.piece_id === OLD), ACU.items.filter((x) => x.batch === 2).length === NB])).toEqual([false, true])
+})
+
+test('a failed first load says so, offers Try again, and heals by itself', async ({ page }) => {
+  await open(page); await setup(page)
+  await page.evaluate(async () => { window.GOOD = MOCK_RPC.acc_data; MOCK_RPC.acc_data = () => ({ data: null, error: { message: 'Failed to fetch' } }); await ACU.reload(); ST.tab = 'overview'; ST.bid = null; draw() })
+  const box = page.locator('.acc-today')
+  await expect(box).toContainText('Failed to fetch'); await expect(box).not.toContainText('loading'); await expect(box.locator('button:has-text("Try again")')).toBeVisible()
+  await page.evaluate(() => { MOCK_RPC.acc_data = GOOD }); await box.locator('button:has-text("Try again")').click(); await expect(box).toContainText('What needs you today')
+  // nobody presses anything: opening the page a little later loads again
+  await page.evaluate(async () => { MOCK_RPC.acc_data = () => ({ data: null, error: { message: 'Failed to fetch' } }); await ACU.reload(); MOCK_RPC.acc_data = GOOD; const n = Date.now; Date.now = () => n() + 20000; ST.tab = 'acc'; draw() })
+  await expect(page.locator('#acc_plan')).toBeVisible()
 })

@@ -31,11 +31,13 @@
         await loadPlan()
         const hi = await sb.from('acc_history').select('*').order('week_start', { ascending: false }).limit(200); U.hist = hi.data || []
         compute()
-      } catch (e) { U.err = /acc_data|does not exist|schema cache/i.test(String(e.message)) ? 'The Accountability partner is not set up in the database yet.' : String(e.message || e) }
+      } catch (e) { U.err = /acc_data|does not exist|schema cache/i.test(String(e.message)) ? 'The Accountability partner is not set up in the database yet.' : String(e.message || e); U.errAt = Date.now() }
       finally { U.loading = null }
     })()
     return U.loading
   }
+  /* a load that failed once (a short internet break) is tried again by itself, at most every 15 seconds */
+  const retry = () => { if (U.err && !U.data && Date.now() - (U.errAt || 0) > 15000) U.err = '' }
   async function loadPlan() {
     try { await sb.rpc('acc_tick') } catch (e) {} // tick planned items off from the link checker's live/deleted results
     const d = today(), p = await sb.from('acc_plans').select('*').eq('day', d).maybeSingle()
@@ -528,7 +530,7 @@
     const kids = it.type === 'post' ? U.items.filter((x) => x.parent_pos === it.pos) : [], gone = [it].concat(kids)
     const r = await sb.from('acc_items').delete().in('id', gone.map((x) => x.id)); if (r.error) return alert(r.error.message)
     const at = U.items.indexOf(it); U.items = U.items.filter((x) => !gone.includes(x))
-    const rows = fresh.map((x) => Object.assign(toRow(x), { plan_id: U.plan.id, day: U.plan.day, status: 'planned' }))
+    const rows = fresh.map((x) => Object.assign(toRow(x), { plan_id: U.plan.id, day: U.plan.day, status: 'planned', batch: it.batch || 1 }))
     rows.forEach((x) => { delete x.id })
     const ins = await sb.from('acc_items').insert(rows).select(); if (ins.error) { alert(ins.error.message); await loadPlan(); return redraw() }
     const made = (ins.data || []).map(fromRow).sort((a, b) => a.pos - b.pos)
@@ -724,6 +726,7 @@
     if (!staff()) return '<div class="cb">Only admins and managers can open the Accountability partner.</div>'
     // work done on the brand pages (by you or the team) shows here: fresh data when the page opens, then every minute while it is open
     if (U.data && Date.now() - (U.lastSync || 0) > 60000 && !U.syncing) { U.lastSync = Date.now(); U.syncing = true; (async () => { try { await sb.rpc('acc_tick') } catch (e) {} try { if (typeof load === 'function') await load() } catch (e) {} try { await loadAll(true) } catch (e) {} U.syncing = false; if (ST.tab === 'acc' && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))) redraw() })() }
+    retry()
     if (!U.data && !U.err) { loadAll().then(() => { autoPlan(); redraw() }); return '<h1>Accountability partner</h1><div class="cb">Loading this week\'s numbers…</div>' }
     if (U.err && !U.data) return '<h1>Accountability partner</h1><div class="warn">' + h(U.err) + ' <button onclick="ACU.reload()">Try again</button></div>'
     const r = U.res || { brands: [], short: [], items: [], capacity: { total: 0, rows: [] }, learned: { sub: {} } }, p = U.plan, s = set()
@@ -1128,7 +1131,9 @@
   /* ---------- the Today box on the overview: everything that needs the owner today, with one button each ---------- */
   function todayBox() {
     if (!staff()) return ''
-    if (!U.data) { if (!U.err) loadAll().then(redraw); return '<div class="cb acc-today"><b>Today</b> <span class="s">loading…</span></div>' }
+    retry()
+    if (!U.data && U.err) return '<div class="cb acc-today"><b>Today</b> <span class="s">' + h(U.err) + '</span> <button class="sm" onclick="ACU.reload()">Try again</button></div>'
+    if (!U.data) { loadAll().then(redraw); return '<div class="cb acc-today"><b>Today</b> <span class="s">loading…</span></div>' }
     const p = U.plan, r = U.res, its = itemsAll(), rows = []
     const prog = its.length ? A.progress(its, piecesById(), Date.now(), set()) : null
     const add = (lvl, txt, btn) => rows.push('<li class="acc-td acc-td-' + lvl + '"><span>' + txt + '</span>' + (btn || '') + '</li>')

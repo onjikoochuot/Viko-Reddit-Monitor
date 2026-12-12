@@ -41,7 +41,9 @@ test('closing the question loses nothing: Save as is still there', async ({ page
   await expect(page.locator('#rmdl')).toContainText('Saved as b.txt'); expect(await page.evaluate(() => SAVED['b.txt'])).toBe('keep me')
 })
 
-test('browsers without folder choice, Excel and PDF makers, and links from the server all go through the box', async ({ page }) => {
+test('browsers without folder choice, Excel and PDF makers, and links from the server all go through the box', async ({ playwright }) => {
+  // its own browser: headless Edge closes itself after any real download (also on a blank page), which would break the next test
+  const own = await playwright.chromium.launch({ channel: process.env.PW_CHANNEL || 'msedge' }), page = await own.newPage()
   await page.addInitScript(() => { delete window.showSaveFilePicker; delete window.showDirectoryPicker }); await open(page)
   const dl = (f) => Promise.all([page.waitForEvent('download'), page.evaluate(f)]).then((x) => x[0].suggestedFilename())
   expect(await dl(() => fsave('c.txt', 'x', 'text/plain'))).toBe('c.txt')
@@ -51,10 +53,11 @@ test('browsers without folder choice, Excel and PDF makers, and links from the s
   expect(await dl(() => { const a = document.createElement('a'); a.href = location.origin + '/manifest.webmanifest'; a.download = 'server.json'; a.click() })).toBe('server.json')
   await expect(page.locator('#rmdl .rmdl-i')).toHaveCount(4)
   await expect(page.locator('#rmdl')).toContainText("browser's Downloads folder")
+  await own.close().catch(() => {})
 })
 
-test('on a phone the box and its button fit the screen', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 }); await page.addInitScript(fakeFs); await open(page)
+for (const width of [390, 360]) test('on a phone ' + width + ' wide the box and its button fit the screen', async ({ page }) => {
+  await page.setViewportSize({ width, height: 800 }); await page.addInitScript(fakeFs); await open(page)
   await page.evaluate(() => { ST.tab = 'brands'; draw(); fsave('a-very-long-file-name-for-a-client-report-2026-12-12-to-2026-12-19.txt', 'x', 'text/plain') })
   await expect(page.locator('#rmdl')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1)
