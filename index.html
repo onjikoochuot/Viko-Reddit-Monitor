@@ -1099,10 +1099,23 @@ async function done(id){
  let v=norm($('l_'+id).value);if(!/reddit\.com\/|redd\.it\//i.test(v))return alert('Paste the Reddit link of what you published');v=fullLink(v);
  const p0=pieceOf(id);if(p0){v=await linkOk(p0,v);if(!v)return}
  const{error}=ST.tok?await sb.rpc('open_submit',{tok:ST.tok,pid:id,u:v}):await sb.rpc('submit_link',{pid:id,u:v});
- if(error)return alert(error.message);await refresh();
- apiCheckSave(id).then(a=>{if(a&&(a.s==='live'||a.s==='removed'))refresh().catch(()=>{})});
+ if(error)return alert(error.message);
+ /* fast: reload only this piece instead of the whole app, so the next link can be pasted at once */
+ if(ST.tok){await refresh();apiCheckSave(id).then(a=>{if(a&&(a.s==='live'||a.s==='removed'))refresh().catch(()=>{})});return}
+ if(p0){p0.url=v;if(!p0.published_at)p0.published_at=new Date().toISOString();if(p0.status==='todo')p0.status='checking'}
+ draw(true);toast('Saved. Checking it with the Reddit API in the background.');
+ pieceSync(id);apiCheckSave(id).then(a=>{if(a&&a.s!=='error')pieceSync(id)});
 }
 async function refresh(){await load();draw(true)}
+/* reload one piece from the database and redraw, without reloading everything */
+async function pieceSync(id){
+ try{const stf=isStaffU(),{data,error}=await sb.from('pieces').select(stf?PCOLS:'*').eq('id',id).maybeSingle();
+  const old=(ST.allP||[]).find(x=>x.id===id);if(error||!data||!old)return refresh();
+  const att=old.att,arc=old._arc;Object.assign(old,data);old._arc=arc;if(stf)old.att=ST.attCache[id]||att||[];
+  draw(true)}catch(e){}
+}
+/* the 30-second background reload waits while someone is working */
+let lastAct=0;['keydown','pointerdown','input','paste'].forEach(ev=>document.addEventListener(ev,()=>{lastAct=Date.now()},true));
 
 /* ---------- checking (admin page fallback, same schedule as the server) ---------- */
 async function rcheck(url,kind){
@@ -5551,7 +5564,7 @@ async function bootClient(tok){
  try{
   if(h.startsWith('#portal=')){await bootPortal(h.slice(8));return}
   if(h.startsWith('#client=')){await bootClient(h.slice(8));return}
-  if(h.startsWith('#open=')){ST.tok=h.slice(6);document.querySelector('header').innerHTML='<span class="logo">Reddit Monitor</span>'+'<span style="flex:1"></span>'+THMB;thmPaint();await load();draw();setInterval(async()=>{if(!ed()){try{await load();draw(true)}catch(e){}}},30000);return}
+  if(h.startsWith('#open=')){ST.tok=h.slice(6);document.querySelector('header').innerHTML='<span class="logo">Reddit Monitor</span>'+'<span style="flex:1"></span>'+THMB;thmPaint();await load();draw();setInterval(async()=>{if(!ed()&&Date.now()-lastAct>25000&&!document.hidden){try{await load();draw(true)}catch(e){}}},30000);return}
  }catch(e){document.querySelector('header').innerHTML='<span class="logo">Reddit Monitor</span>'+'<span style="flex:1"></span>'+THMB;thmPaint();$('app').innerHTML='<div class="empty">This link is closed or not valid. Ask your admin for a new one.</div>';return}
  await start();
  /* fresh data without waste: every 30 s a tiny change counter is read (rm_stamp_get); the full data loads only when something changed,
@@ -5578,4 +5591,4 @@ async function bootClient(tok){
 <script src="viko-agent.js?v=3"></script><script src="accountability.js?v=10"></script><script src="acc-ui.js?v=15"></script><script src="pwa.js?v=1"></script><script src="ui.js?v=1"></script><script src="fixes.js?v=1">
 /* the import preview learns from the owner's corrections (brand, kind): saved as learned_rules for the next reading */
 ;['impBrand','impKind'].forEach(n=>{const f0=window[n];if(typeof f0!=='function')return;window[n]=function(i){let b=null;try{const t=impT(i);b=t?JSON.parse(JSON.stringify(t)):null}catch(e){}const r=f0.apply(this,arguments);try{const t2=impT(i);if(b&&t2&&IMPX.learnFix)IMPX.learnFix(b,t2).forEach(x=>lrSave(x.kind,x.key,x.rule))}catch(e){}return r}});
-</script><script src="ui-next-views.js?v=2"></script></body></html>
+</script><script src="ui-next-views.js?v=3"></script></body></html>

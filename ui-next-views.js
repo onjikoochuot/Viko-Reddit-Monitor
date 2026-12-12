@@ -179,9 +179,10 @@
   }
   /* ---------- skeletons for loading text ---------- */
   function skel(root) {
-    root.querySelectorAll('.s,span,div,p').forEach((el) => { if (el.children.length === 0 && /^\s*(loading|loading\.\.\.|loading…)\s*$/i.test(el.textContent)) el.classList.add('xsk') })
+    root.querySelectorAll('.s,p,span.s,div.s').forEach((el) => { if (el.children.length === 0 && /^\s*(loading|loading\.\.\.|loading…)\s*$/i.test(el.textContent)) el.classList.add('xsk') })
   }
-  const mo = new MutationObserver(() => { mo.disconnect(); try { side(); const a = document.getElementById('app'); if (a) skel(a) } catch (e) {} watch() })
+  let tmr = 0
+  const mo = new MutationObserver(() => { if (tmr) return; tmr = setTimeout(() => { tmr = 0; mo.disconnect(); try { side(); const a = document.getElementById('app'); if (a) skel(a) } catch (e) {} watch() }, 120) })
   function watch() { const nv = document.getElementById('nv'), a = document.getElementById('app'); if (nv) mo.observe(nv, { childList: true }); if (a) mo.observe(a, { childList: true, subtree: true }) }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch); else watch()
 })()
