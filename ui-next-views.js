@@ -47,7 +47,27 @@
   window.xSort = (k) => { const s = ST(); s.xsort = s.xsort === k ? '-' + k : k; window.xBF('xsort', s.xsort) }
   function shown() {
     const s = ST(), base = typeof G('bsShown') === 'function' ? G('bsShown')() : s.brands
-    return base.filter((b) => (!s.xcl || b.client_id === s.xcl) && (!s.xas || (s.xas === '-' ? !b.assignee : b.assignee === s.xas)))
+    const cls = xArr('xcl'), who = xArr('xas')
+    return base.filter((b) => (!cls.length || cls.includes(b.client_id || '-')) && whoOk(b, who))
+  }
+  /* filters can hold several choices: clients, and who does the work (me, admins, managers, team members, nobody, or people) */
+  function xArr(k) { const s = ST(), v = s[k]; if (Array.isArray(v)) return v; if (v) { s[k] = [v]; return s[k] } if (v == null) { try { const j = JSON.parse(localStorage.getItem('rm_' + k) || '[]'); s[k] = Array.isArray(j) ? j : [] } catch (e) { s[k] = [] } return s[k] } return [] }
+  function whoOk(b, who) {
+    if (!who.length) return true
+    const s = ST(), me0 = G('typeof me!=="undefined"?me:null'), u = (s.profiles || []).find((x) => x.id === b.assignee), role = (u && u.role) || ''
+    const mine = b.access !== 'member' || !b.assignee // brands not given to anyone are the admin's own
+    return who.some((w) => (w === 'me' && me0 && (b.assignee === me0.id || (mine && b.access !== 'open' && /admin/.test(me0.role || '')))) || (w === 'admins' && (/admin/.test(role) || (mine && b.access !== 'open'))) || (w === 'managers' && /manager/.test(role)) || (w === 'members' && u && !/admin|manager/.test(role)) || (w === 'open' && b.access === 'open') || (w === '-' && mine) || w === b.assignee)
+  }
+  window.xMulti = (k, v, on) => { const a = xArr(k).slice(), i = a.indexOf(v); if (on && i < 0) a.push(v); if (!on && i >= 0) a.splice(i, 1); ST()[k] = a; try { localStorage.setItem('rm_' + k, JSON.stringify(a)) } catch (e) {} const e = document.getElementById('bgl'); if (e) e.innerHTML = window.brandsList(); const lb = document.getElementById('xml_' + k); if (lb) lb.textContent = xLbl(k); const w = document.getElementById('xmw_' + k); if (w) w.classList.toggle('on', a.length > 0) }
+  window.xClear = () => { const s = ST(); s.xcl = []; s.xas = []; try { localStorage.removeItem('rm_xcl'); localStorage.removeItem('rm_xas') } catch (e) {} G('draw')() }
+  const WHO0 = [['me', 'Me'], ['admins', 'Admins'], ['managers', 'Managers'], ['members', 'Team members'], ['open', 'Anyone with the work link'], ['-', 'Not given to anyone']]
+  function xOpts(k) { const s = ST(); return k === 'xcl' ? (s.clients || []).filter((c) => !c.paused_at).slice().sort(by('name')).map((c) => [c.id, c.name]).concat([['-', 'No client']]) : WHO0.concat((s.profiles || []).filter((u) => u.status === 'active').sort(by('name')).map((u) => [u.id, u.name])) }
+  function xLbl(k) { const a = xArr(k), o = xOpts(k); if (!a.length) return k === 'xcl' ? 'Any' : 'Anyone'; const n = a.map((v) => (o.find((x) => x[0] === v) || [v, '?'])[1]); return n.length > 2 ? n.slice(0, 2).join(', ') + ' +' + (n.length - 2) : n.join(', ') }
+  function xMultiHtml(k, title) {
+    const a = xArr(k)
+    return '<details class="xmulti' + (a.length ? ' on' : '') + '" id="xmw_' + k + '"><summary><span>' + title + '</span><b id="xml_' + k + '">' + esc(xLbl(k)) + '</b></summary><div class="xmulti-pop">'
+      + xOpts(k).map(([v, l], i) => (k === 'xas' && i === WHO0.length ? '<div class="xmulti-sep">People</div>' : '') + '<label><input type="checkbox"' + (a.includes(v) ? ' checked' : '') + ' onchange="xMulti(\'' + k + '\',\'' + v + '\',this.checked)"> ' + esc(l) + '</label>').join('')
+      + '</div></details>'
   }
   window.brandsView = function () {
     const s = ST(); if (s.xbv == null) { try { s.xbv = localStorage.getItem('rm_xbv') || 'list' } catch (e) { s.xbv = 'list' } }
@@ -63,10 +83,10 @@
       + ((s.pausedB || []).length ? '<button class="xfp" onclick="ST.tab=\'paused\';draw()">Paused ' + s.pausedB.length + '</button>' : '')
       + '<span class="xdiv"></span>'
       + seg('bf', [['all', 'All'], ['live', 'Live'], ['draft', 'Draft']])
-      + '<label class="xsel' + (s.xcl ? ' on' : '') + '"><span>Client</span><select onchange="xBF(\'xcl\',this.value)"><option value="">Any</option>' + clients.map((c) => '<option value="' + c.id + '"' + (s.xcl === c.id ? ' selected' : '') + '>' + esc(c.name) + '</option>').join('') + '</select></label>'
-      + '<label class="xsel' + (s.xas ? ' on' : '') + '"><span>Done by</span><select onchange="xBF(\'xas\',this.value)"><option value="">Anyone</option><option value="-"' + (s.xas === '-' ? ' selected' : '') + '>Nobody yet</option>' + people.map((u) => '<option value="' + u.id + '"' + (s.xas === u.id ? ' selected' : '') + '>' + esc(u.name) + '</option>').join('') + '</select></label>'
+      + xMultiHtml('xcl', 'Client') + xMultiHtml('xas', 'Done by') + '<label hidden class="xsel' + (s.xcl ? ' on' : '') + '"><span>Client</span><select onchange="xBF(\'xcl\',this.value)"><option value="">Any</option>' + clients.map((c) => '<option value="' + c.id + '"' + (s.xcl === c.id ? ' selected' : '') + '>' + esc(c.name) + '</option>').join('') + '</select></label>'
+      + '<label hidden class="xsel' + (s.xas ? ' on' : '') + '"><span>Done by</span><select onchange="xBF(\'xas\',this.value)"><option value="">Anyone</option><option value="-"' + (s.xas === '-' ? ' selected' : '') + '>Nobody yet</option>' + people.map((u) => '<option value="' + u.id + '"' + (s.xas === u.id ? ' selected' : '') + '>' + esc(u.name) + '</option>').join('') + '</select></label>'
       + '<button class="xfp' + (s.bg ? ' on' : '') + '" onclick="ST.bg=ST.bg?0:1;draw()">Group by client</button>'
-      + ((s.xcl || s.xas) ? '<button class="xfp xclear" onclick="ST.xcl=\'\';ST.xas=\'\';draw()">Clear filters</button>' : '')
+      + ((xArr('xcl').length || xArr('xas').length) ? '<button class="xfp xclear" onclick="xClear()">Clear filters</button>' : '')
       + '</div>'
     return head({
       crumbs: [['Viko workspace', "ST.tab='overview';ST.bid=null;draw()"], ['Brands']], title: 'Brands <span class="xcount">' + (s.brands.length - nA) + '</span>',
@@ -123,7 +143,7 @@
     const cl = cname(b.client_id), who = pname(b.assignee)
     const meta = pill(b.status === 'live' ? 'live' : 'draft') + '<span class="xmeta">' + av(who) + esc(who ? 'Done by ' + who : (b.access === 'open' ? 'Anyone with the work link' : 'Not given to anyone yet')) + '</span>' + (b.due_on ? '<span class="xmeta">Due ' + esc(G('fd')(b.due_on)) + '</span>' : '')
     return head({
-      crumbs: [['Brands', "ST.bid=null;ST.panel='';draw()"]].concat(cl ? [[cl, "ST.bid=null;ST.panel='';ST.xcl='" + b.client_id + "';draw()"]] : []).concat([[b.name]]),
+      crumbs: [['Brands', "ST.bid=null;ST.panel='';draw()"]].concat(cl ? [[cl, "ST.bid=null;ST.panel='';ST.xcl=['" + b.client_id + "'];draw()"]] : []).concat([[b.name]]),
       title: '<span class="xmono xmono-l" style="background:' + hue(b.name) + '">' + esc(mono(b.name)) + '</span>' + esc(b.name), meta,
       right: acts, views: [['list', 'List', IC.list], ['board', 'Board', IC.board]], view: s.xtv, onView: 'xTV',
       search: { id: 'tq', ph: 'Search this brand', val: s.q, oninput: "ST.q=this.value;ST.lim=30;document.getElementById('bl').innerHTML=listHtml(ST.brands.find(x=>x.id===ST.bid))" },
@@ -150,6 +170,7 @@
     el.querySelector('#xpk-cp').onclick = () => { const c = G('copy'); if (typeof c === 'function') c(p.body || ''); else navigator.clipboard.writeText(p.body || '') }
     el.classList.add('on'); el.querySelector('.xpk-x').focus()
   }
+  document.addEventListener('click', (e) => { document.querySelectorAll('details.xmulti[open]').forEach((d) => { if (!d.contains(e.target)) d.removeAttribute('open') }) })
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { const el = document.getElementById('xpeek'); if (el && el.classList.contains('on')) el.classList.remove('on') } })
 
   /* ---------- side menu: workspace block and brand shortcuts ---------- */

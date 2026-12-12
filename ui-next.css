@@ -435,3 +435,15 @@ html[data-ui=new] nav .xbl-i{height:34px!important;min-height:34px!important;fon
 html[data-ui=new] .xbtg{margin-left:auto;transition:transform .15s;color:var(--x-mu);font-size:11px}
 html[data-ui=new] .xbtg.open{transform:rotate(90deg)}
 @media(min-width:1000px){html[data-ui=new] .xph{top:60px!important}}
+
+/* multi-choice filters (Client, Done by) */
+html[data-ui=new] .xmulti{position:relative}
+html[data-ui=new] .xmulti>summary{list-style:none;display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 12px;border:1px dashed var(--x-line2);border-radius:99px;font-size:13.5px;color:var(--x-mu);cursor:pointer;user-select:none}
+html[data-ui=new] .xmulti>summary::-webkit-details-marker{display:none}
+html[data-ui=new] .xmulti>summary::after{content:'';width:7px;height:7px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg) translate(-2px,-2px);margin-left:4px}
+html[data-ui=new] .xmulti>summary b{color:var(--x-tx);font-weight:500;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html[data-ui=new] .xmulti.on>summary{border-style:solid;background:var(--x-acc-bg);border-color:transparent;color:var(--x-acc)}
+html[data-ui=new] .xmulti-pop{position:absolute;z-index:40;top:40px;left:0;min-width:240px;max-height:360px;overflow-y:auto;background:var(--x-panel);border:1px solid var(--x-line);border-radius:10px;box-shadow:var(--x-pop);padding:6px}
+html[data-ui=new] .xmulti-pop label{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:6px;font-size:14px;color:var(--x-tx);cursor:pointer}
+html[data-ui=new] .xmulti-pop label:hover{background:var(--x-hover)}
+html[data-ui=new] .xmulti-sep{font-size:12px;color:var(--x-mu);padding:8px 10px 4px;border-top:1px solid var(--x-line);margin-top:4px}
