@@ -6,14 +6,35 @@
 //   4. from 19:00 Nairobi, once a day: the evening summary, open items move to tomorrow, and the week's history is saved.
 // Alerts are limited: each kind goes out at most once a day (acc_alert_log), except the hourly "push today's work" reminder.
 // The planning itself is acc.js, an exact copy of accountability.js (the website uses the same file; dev/acc.test.mjs checks they match).
-// Deployed with "Verify JWT" off: it only does the safe daily routine, whoever calls it.
+// Deployed with "Verify JWT" off; it checks who calls it itself (see allowed()).
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import './acc.js'
 // deno-lint-ignore no-explicit-any
 const ACC: any = (globalThis as any).ACC
 const out = (o: unknown, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { 'Content-Type': 'application/json' } })
 
+
+// Who may run this: the database timer (secret x-rm-key header, kept in the app_secret table), the server itself (service key), or a signed-in admin/manager.
+// Anyone else gets 'not allowed', so strangers cannot run it or spend API credit.
+async function allowed(req: Request): Promise<boolean> {
+  const hk = req.headers.get('x-rm-key') || ''
+  let ck = ''
+  if (hk) { try { const s0 = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!); const r = await s0.from('app_secret').select('v').eq('k', 'rm_cron').maybeSingle(); ck = String((r.data && r.data.v) || '') } catch { ck = '' } }
+  if (ck && hk && hk.length === ck.length && hk === ck) return true
+  const tok = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '')
+  if (!tok) return false
+  const srv = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || ''
+  if (srv && tok === srv) return true
+  try {
+    const u = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: 'Bearer ' + tok } } })
+    const me = await u.auth.getUser(); if (me.error || !me.data.user) return false
+    const st = await u.rpc('is_staff'); return !st.error && st.data === true
+  } catch { return false }
+}
+const denied = () => new Response(JSON.stringify({ ok: false, code: 'not_allowed', message: 'Not allowed.' }), { status: 403, headers: { 'Content-Type': 'application/json' } })
+
 Deno.serve(async (req) => {
+  if (!(await allowed(req))) return denied()
   try {
     const sb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
     const r = await sb.rpc('acc_data'); if (r.error) throw new Error(r.error.message)

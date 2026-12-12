@@ -19,7 +19,7 @@
   const bName = (id) => (((U.data && U.data.brands) || []).find((b) => b.id === id) || {}).name || ''
   const redraw = () => { try { if (typeof draw === 'function') draw() } catch (e) {} }
   const TL = { post: 'New posts', post_comment: 'Comments under our posts', comment: 'Comments on existing threads', reply: 'Replies' }
-  const ST_CH = { planned: ['Planned', 'mut'], pushed: ['Pushed', 'checking'], published: ['Being confirmed', 'checking'], live: ['Live', 'live'], deleted: ['Deleted', 'bad'], moved: ['Moved to tomorrow', 'todo'] }
+  const ST_CH = { planned: ['Planned', 'mut'], pushed: ['Pushed', 'checking'], published: ['Being confirmed', 'checking'], live: ['Live', 'live'], deleted: ['Deleted', 'bad'], moved: ['Moved to tomorrow', 'todo'], fix: ['Needs changes', 'bad'] }
 
   /* ---------- data ---------- */
   async function loadAll(force) {
@@ -46,7 +46,30 @@
   const toRow = (it) => { const o = Object.assign({}, it, { at: it.at ? new Date(it.at).toISOString() : null }); delete o._tmp; delete o.updated_at; delete o.brand_name; return o } // brand_name is for the text only, not a column
   function input() {
     const D = U.data, s = Object.assign({}, D.settings || {})
-    return { today: today(), now: Date.now(), brands: D.brands, targets: tmap(), tasks: D.tasks, pieces: D.pieces, drafts: D.drafts, waiting: D.waiting || {}, profiles: D.profiles, set: s, choices: U.choices || null }
+    if (s.plan_choices) s.plan_choices = resolveWho(s.plan_choices)
+    return { today: today(), now: Date.now(), brands: D.brands, targets: tmap(), tasks: D.tasks, pieces: D.pieces, drafts: D.drafts, waiting: D.waiting || {}, profiles: D.profiles, set: s, choices: U.choices ? resolveWho(U.choices) : null }
+  }
+  /* brands picked by who does the work and by client: worked out again each time, so newly assigned brands follow */
+  const WHO = [['me', 'Me'], ['admins', 'Admins'], ['managers', 'Managers'], ['members', 'Team members'], ['none', 'Nobody yet']]
+  function whoFits(b, who) {
+    if (!who || !who.length) return true
+    const ps = (U.data && U.data.profiles) || [], u = ps.find((x) => x.id === b.assignee), role = u ? u.role : ''
+    return who.some((w) => (w === 'me' && me && b.assignee === me.id) || (w === 'admins' && /admin/.test(role)) || (w === 'managers' && /manager/.test(role)) || (w === 'members' && u && !/admin|manager/.test(role)) || (w === 'none' && !b.assignee) || w === b.assignee)
+  }
+  const clientOf = (b) => b.client_id || ((typeof ST !== 'undefined' && ST.bmap && ST.bmap[b.id]) || {}).client_id || ''
+  function pickedByFilters(c) { return planBrands().filter((b) => whoFits(b, c.who) && (!c.clients || !c.clients.length || c.clients.includes(clientOf(b)) || (c.clients.includes('-') && !clientOf(b)))) }
+  function resolveWho(c) {
+    if (!c || !((c.who && c.who.length) || (c.clients && c.clients.length))) return c
+    const out = Object.assign({}, c), old = c.brands || {}; out.brands = {}
+    pickedByFilters(c).forEach((b) => { out.brands[b.id] = old[b.id] || { types: null, max: 0, min: 0 } })
+    if (!Object.keys(out.brands).length) out.brands = { none: { types: null, max: 0, min: 0 } } // nobody fits: plan nothing rather than everything
+    return out
+  }
+  // keep the saved daily choices in step (the 07:00 plan on the server reads the saved brand list)
+  async function syncWho() {
+    const pc = U.data && U.data.settings && U.data.settings.plan_choices; if (!pc || !admin() || !((pc.who && pc.who.length) || (pc.clients && pc.clients.length))) return
+    const r = resolveWho(pc), a = Object.keys(pc.brands || {}).sort().join(','), b = Object.keys(r.brands || {}).sort().join(',')
+    if (a !== b) { try { await sb.from('acc_settings').upsert({ k: 'plan_choices', v: r, updated_at: new Date().toISOString() }); U.data.settings.plan_choices = r } catch (e) {} }
   }
   function compute() { if (!U.data) return; try { U.res = A.build(input()) } catch (e) { U.res = null; U.err = 'Could not work out the plan: ' + e.message } }
   const piecesById = () => { const m = {}; ((U.data && U.data.pieces) || []).forEach((p) => { m[p.id] = p }); (ST.pieces || []).forEach((p) => { m[p.id] = Object.assign({}, m[p.id] || {}, p) }); return m }
@@ -60,24 +83,55 @@
   }
   function chooser(pv) {
     if (!U.data) return loadAll().then(() => chooser(pv))
-    U.chAdd = false; U.chPv = !!pv; U.chOpen = !U.chOpen || U.chPv !== !!pv
+    U.chAdd = pv === 'batch' ? 'batch' : false; if (pv === 'batch') pv = false; U.chSet = pv === 'set'; if (U.chSet) pv = false; U.chPv = !!pv; U.chOpen = U.chSet ? true : (!U.chOpen || U.chPv !== !!pv)
     U.chDraft = A.choicesOf(U.choices || ((U.data.settings || {}).plan_choices) || {})
     redraw(); setTimeout(() => { const e = document.getElementById('acc_ch'); if (e) { e.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); const f = e.querySelector('input'); if (f) f.focus({ preventScroll: true }) } }, 30)
+  }
+  /* what kind of brand this is: its target, and the work ready to plan, by type */
+  function kindOf(b, t) {
+    const D = U.data || {}, n = {}; let ready = []
+    try { ready = A.units({ brandId: b.id, tasks: D.tasks || [], pieces: D.pieces || [], drafts: D.drafts || [], tm: {} }) } catch (e) {}
+    let pc = 0; ready.forEach((u) => { n[u.type] = (n[u.type] || 0) + 1; if (u.type === 'post') pc += (u.coms || []).length })
+    const tt = t && t.on !== false ? (A.targetText ? A.targetText(t) : '') : ''
+    const pl = (x, a, b) => x + ' ' + (x === 1 ? a : b)
+    const rd = [n.post ? pl(n.post, 'post', 'posts') + (pc ? ' (with ' + pl(pc, 'comment', 'comments') + ' under ' + (n.post === 1 ? 'it' : 'them') + ')' : '') : '',
+      n.post_comment ? pl(n.post_comment, 'comment', 'comments') + ' still to add under our live posts' : '',
+      n.comment ? pl(n.comment, 'comment', 'comments') + ' on other threads' : '',
+      n.reply ? pl(n.reply, 'reply', 'replies') + ' to comments' : ''].filter(Boolean).join(', ')
+    return (tt ? 'Target: ' + tt + '. ' : '') + (rd ? 'Ready: ' + rd + '.' : 'No work ready to plan.')
   }
   function choicesHtml() {
     const c = U.chDraft || A.choicesOf({}), tg = tmap(), BS = planBrands(), allB = !c.brands
     const tchips = (name, on, dis) => '<div class="acc-chips" role="group">' + ALLT.map((k) => '<label class="acc-chip"><input type="checkbox" name="' + name + '" value="' + k + '"' + (on.includes(k) ? ' checked' : '') + (dis ? ' disabled' : '') + '><span>' + TL[k] + '</span></label>').join('') + '</div>'
     const num = (id, v, ph, lbl) => '<input id="' + id + '" type="number" min="0" inputmode="numeric" placeholder="' + ph + '" value="' + (v || '') + '" aria-label="' + h(lbl) + '">'
     const brow = (b) => { const x = (c.brands && c.brands[b.id]) || null, on = allB || !!x, t = (x && x.types) || c.types || ALLT
-      return '<div class="acc-chb' + (on ? ' on' : '') + '" data-b="' + b.id + '"><label class="acc-on acc-switch"><input type="checkbox" class="acc-chb-on"' + (on ? ' checked' : '') + ' onchange="this.closest(\'.acc-chb\').classList.toggle(\'on\',this.checked)"><span class="acc-knob" aria-hidden="true"></span><span><b>' + h(b.name) + '</b>' + (tg[b.id] && tg[b.id].on !== false ? '' : ' <span class="s">(no targets yet)</span>') + '</span></label>'
+      return '<div class="acc-chb' + (on ? ' on' : '') + '" data-b="' + b.id + '"><label class="acc-on acc-switch"><input type="checkbox" class="acc-chb-on"' + (on ? ' checked' : '') + ' onchange="this.closest(\'.acc-chb\').classList.toggle(\'on\',this.checked)"><span class="acc-knob" aria-hidden="true"></span><span><b>' + h(b.name) + '</b>' + (tg[b.id] && tg[b.id].on !== false ? '' : ' <span class="s">(no targets yet)</span>') + '<span class="s acc-kind" style="display:block;font-weight:400">' + h(kindOf(b, tg[b.id])) + '</span></span></label>'
         + '<div class="acc-chb-more">' + tchips('acc_cht_' + b.id, t) + '<div class="acc-chb-lim"><label><span class="s">max today</span>' + num('acc_chmax_' + b.id, x && x.max, 'default', 'Maximum items today for ' + b.name) + '</label><label><span class="s">at least</span>' + num('acc_chmin_' + b.id, x && x.min, 'default', 'Minimum items today for ' + b.name) + '</label></div></div></div>' }
-    return '<div class="cb acc-edit" id="acc_ch" role="region" aria-labelledby="acc_ch_t"><div class="acc-ehead"><div><div class="acc-eyebrow">' + (U.chPv ? 'Preview of the next working day' : U.chAdd ? "Add one brand's work to today's plan" : "Make today's plan") + '</div><h3 id="acc_ch_t">What goes into the plan?</h3></div><button class="sm" onclick="ACU.chOpen=false;draw()">Close</button></div>'
+    return '<div class="cb acc-edit" id="acc_ch" role="region" aria-labelledby="acc_ch_t"><div class="acc-ehead"><div><div class="acc-eyebrow">' + (U.chSet ? 'Daily plan settings (saved, used every day)' : U.chPv ? 'Preview of the next working day' : U.chAdd ? "Add one brand's work to today's plan" : "Make today's plan") + '</div><h3 id="acc_ch_t">What goes into the plan?</h3></div><button class="sm" onclick="ACU.chOpen=false;draw()">Close</button></div>'
       + '<section class="acc-sec"><h4><span class="acc-step">1</span>Which types</h4><p class="s">Untick what you do not want today. All ticked = all types.</p>' + tchips('acc_cht', c.types || ALLT) + '</section>'
       + '<section class="acc-sec"><h4><span class="acc-step">2</span>Which brands</h4><label class="acc-on acc-switch"><input type="checkbox" id="acc_ch_all"' + (allB ? ' checked' : '') + ' onchange="ACU.chAll(this.checked)"><span class="acc-knob" aria-hidden="true"></span><span><b>All brands, all their types</b><span class="s">Switch off to pick brands and choose types and limits for each one.</span></span></label>'
+      + whoHtml(c, allB)
       + '<div class="acc-chbs' + (allB ? ' all' : '') + '" id="acc_chbs">' + (BS.length ? BS.map(brow).join('') : '<p class="s">No live brands to plan. Paused brands are on the Paused page.</p>') + '</div></section>'
       + '<section class="acc-sec"><h4><span class="acc-step">3</span>Limits for today</h4><div class="acc-tiles"><label class="acc-num"><span class="acc-lb">Max items per brand</span>' + num('acc_ch_maxb', c.max_brand, 'no limit', 'Max items per brand') + '<span class="s">A brand\'s own max above wins.</span></label><label class="acc-num"><span class="acc-lb">Max items in total</span>' + num('acc_ch_maxt', c.max_total, 'team limit', 'Max items in total') + '<span class="s">Never more than the team can publish.</span></label><label class="acc-num"><span class="acc-lb">At least per brand</span>' + num('acc_ch_minb', c.min_brand, 'none', 'At least per brand') + '<span class="s">Adds ready work beyond today\'s share.</span></label></div><p class="acc-err" id="acc_ch_err" role="alert" hidden></p></section>'
-      + '<div class="acc-efoot">' + (admin() ? '<label class="acc-on acc-switch"><input type="checkbox" id="acc_ch_def"><span class="acc-knob" aria-hidden="true"></span><span><b>Save as my default</b><span class="s">Tomorrow\'s automatic plan uses the same choices.</span></span></label>' : '<span></span>')
-      + '<div class="row" style="margin:0"><button onclick="ACU.chReset()">Reset to all</button><button class="p" id="acc_ch_go" onclick="ACU.chGo()">' + (U.chPv ? 'Make the preview' : U.chAdd ? "Add to today's plan" : "Make today's plan") + '</button></div></div></div>'
+      + '<div class="acc-efoot">' + (U.chSet ? '<span class="s">Saved for everyone. The automatic plan at 07:00 and "Make today\'s plan" both use these.</span>' : admin() ? '<label class="acc-on acc-switch"><input type="checkbox" id="acc_ch_def"><span class="acc-knob" aria-hidden="true"></span><span><b>Save as my default</b><span class="s">Tomorrow\'s automatic plan uses the same choices.</span></span></label>' : '<span></span>')
+      + '<div class="row" style="margin:0"><button onclick="ACU.chReset()">Reset to all</button>' + (U.chSet ? '<button onclick="ACU.chGo(1)">Save and make today\'s plan</button>' : '') + '<button class="p" id="acc_ch_go" onclick="ACU.chGo()">' + (U.chSet ? 'Save settings' : U.chPv ? 'Make the preview' : U.chAdd ? "Add to today's plan" : "Make today's plan") + '</button></div></div></div>'
+  }
+  function whoHtml(c, allB) {
+    const ps = ((U.data && U.data.profiles) || []).filter((x) => x.status === 'active'), cls = ((typeof ST !== 'undefined' && ST.clients) || []).filter((x) => !x.paused_at).sort((a, b) => String(a.name).localeCompare(String(b.name)))
+    const who = c.who || [], clients = c.clients || []
+    const chip = (name, v, l, on) => '<label class="acc-chip"><input type="checkbox" name="' + name + '" value="' + h(v) + '"' + (on ? ' checked' : '') + ' onchange="ACU.whoPick()"><span>' + h(l) + '</span></label>'
+    return '<div class="acc-who' + (allB ? ' all' : '') + '" id="acc_who"><p class="s" style="margin:10px 0 6px"><b>Quick pick</b> (optional): choose brands by who does the work and by client. The brands below are ticked for you. When saved as the daily setting, brands newly given to these people or clients join by themselves. Brands left out are still counted toward their targets, they are just not planned (good for team members who work straight from the brand page).</p>'
+      + '<div class="acc-lb" style="margin-top:6px">Brands done by</div><div class="acc-chips" role="group" aria-label="Brands done by">' + WHO.map(([k, l]) => chip('acc_who', k, l, who.includes(k))).join('') + ps.map((u) => chip('acc_who', u.id, u.name || 'member', who.includes(u.id))).join('') + '</div>'
+      + (cls.length ? '<div class="acc-lb" style="margin-top:8px">Brands of client</div><div class="acc-chips" role="group" aria-label="Brands of client">' + cls.map((x) => chip('acc_cl', x.id, x.name, clients.includes(x.id))).join('') + chip('acc_cl', '-', 'No client', clients.includes('-')) + '</div>' : '')
+      + '<p class="s" id="acc_who_n" style="margin:6px 0 0"></p></div>'
+  }
+  function whoPick() {
+    const box = document.getElementById('acc_ch'); if (!box) return
+    const ticks = (n) => [...box.querySelectorAll('input[name="' + n + '"]:checked')].map((x) => x.value)
+    const c = { who: ticks('acc_who'), clients: ticks('acc_cl') }, any = c.who.length || c.clients.length
+    const ids = new Set(any ? pickedByFilters(c).map((b) => b.id) : planBrands().map((b) => b.id))
+    box.querySelectorAll('.acc-chb').forEach((row) => { const on = ids.has(row.dataset.b); row.querySelector('.acc-chb-on').checked = on; row.classList.toggle('on', on) })
+    const n = document.getElementById('acc_who_n'); if (n) n.textContent = any ? ids.size + ' brand' + (ids.size === 1 ? '' : 's') + ' fit: ' + planBrands().filter((b) => ids.has(b.id)).map((b) => b.name).join(', ') : 'No quick pick: all brands are ticked.'
   }
   function chRead() {
     const box = document.getElementById('acc_ch'); if (!box) return U.chDraft || {}
@@ -85,19 +139,23 @@
     const v = (id) => (document.getElementById(id) || {}).value, c = {}
     const t = ticks('acc_cht'); if (t.length && t.length < ALLT.length) c.types = t
     c.max_brand = +v('acc_ch_maxb') || 0; c.max_total = +v('acc_ch_maxt') || 0; c.min_brand = +v('acc_ch_minb') || 0
+    const wt = (n) => [...box.querySelectorAll('input[name="' + n + '"]:checked')].map((x) => x.value)
     if (!(document.getElementById('acc_ch_all') || {}).checked) {
+      const w = wt('acc_who'), cl = wt('acc_cl'); if (w.length) c.who = w; if (cl.length) c.clients = cl
       c.brands = {}; box.querySelectorAll('.acc-chb').forEach((row) => { if (!row.querySelector('.acc-chb-on').checked) return; const id = row.dataset.b, bt = ticks('acc_cht_' + id); c.brands[id] = { types: bt.length && bt.length < ALLT.length ? bt : null, max: +v('acc_chmax_' + id) || 0, min: +v('acc_chmin_' + id) || 0 } })
     }
     return c
   }
-  async function chGo() {
+  async function chGo(andMake) {
     const c = chRead(), e = document.getElementById('acc_ch_err'), say = (m) => { if (e) { e.textContent = m; e.hidden = !m } return !!m }
     if (say(!(document.getElementById('acc_ch_all') || {}).checked && !Object.keys(c.brands || {}).length ? 'Pick at least one brand, or switch on "All brands".' : (c.min_brand && c.max_brand && c.min_brand > c.max_brand) ? '"At least per brand" cannot be more than "Max items per brand".' : (c.max_brand && c.max_total && c.max_total < c.max_brand) ? '"Max in total" is lower than "Max per brand": check the numbers.' : '')) return
     if (c.brands && Object.keys(c.brands).some((id) => c.brands[id].min && c.brands[id].max && c.brands[id].min > c.brands[id].max)) return say('A brand\'s "at least" cannot be more than its "max today".')
     const btn = document.getElementById('acc_ch_go'); if (btn) { btn.disabled = true; btn.textContent = 'Working…' }
-    if ((document.getElementById('acc_ch_def') || {}).checked) { const r = await sb.from('acc_settings').upsert({ k: 'plan_choices', v: c, updated_at: new Date().toISOString() }); if (r.error) { if (btn) btn.disabled = false; return alert('Could not save your default: ' + r.error.message) } toast('Saved as your default for the automatic plan') }
+    if (U.chSet || (document.getElementById('acc_ch_def') || {}).checked) { const r = await sb.from('acc_settings').upsert({ k: 'plan_choices', v: resolveWho(c), updated_at: new Date().toISOString() }); if (r.error) { if (btn) btn.disabled = false; return alert('Could not save the settings: ' + r.error.message) } U.data.settings = Object.assign({}, U.data.settings || {}, { plan_choices: c }); toast(U.chSet ? 'Daily plan settings saved' : 'Saved as your default for the automatic plan') }
     U.choices = c; U.chDraft = A.choicesOf(c); U.chOpen = false
+    if (U.chSet) { U.chSet = false; if (!andMake) { compute(); return redraw() } return makePlan(false) }
     if (U.chPv) return ACU.preview(c)
+    if (U.chAdd === 'batch') { U.chAdd = false; return nextBatch(c) }
     if (U.chAdd) { U.chAdd = false; return addBrandPlan(c) }
     await makePlan(false)
   }
@@ -139,7 +197,7 @@
   // a plan for one brand with the same choices, ADDED to today's plan (the rest of the plan stays)
   async function addBrandPlan(c) {
     const ids = Object.keys((c && c.brands) || {}); if (!ids.length) return
-    await loadAll(true); const r = A.build(Object.assign(input(), { choices: c })), used = new Set(U.items.map((x) => x.piece_id).filter(Boolean))
+    await loadAll(true); const r = A.build(Object.assign(input(), { choices: resolveWho(c) })), used = new Set(U.items.map((x) => x.piece_id).filter(Boolean))
     const fresh = r.items.filter((x) => !x.piece_id || !used.has(x.piece_id)).map((x) => Object.assign({}, x, { pos: 90000 + x.pos, parent_pos: x.parent_pos ? x.parent_pos + 90000 : null }))
     if (!fresh.length) return alert('Nothing new to add for ' + ids.map(bName).join(', ') + ": its work is already in today's plan, or no ready work fits the choices." + ((r.leftText || []).length ? '\n\n' + r.leftText.join('\n') : ''))
     const n = await addItems(fresh, 'Plan for ' + ids.map(bName).join(', ')); if (n) { U.msg = n + ' item' + (n === 1 ? '' : 's') + ' for ' + ids.map(bName).join(', ') + " added to today's plan." + ((r.leftText || []).length ? ' Left out: ' + r.leftText.join('; ') + '.' : ''); toast(U.msg) }
@@ -166,7 +224,7 @@
   }
   async function saveOrder() {
     A.renumber(U.items, set(), U.items.length ? Math.min(...U.items.map((x) => x.at || Infinity)) : null)
-    const rows = U.items.map(toRow), r = await sb.from('acc_items').upsert(rows)
+    fitParts(false); const rows = U.items.map(toRow), r = await sb.from('acc_items').upsert(rows)
     if (r.error) { alert('Could not save the change: ' + r.error.message); await loadPlan() }
     await sb.from('acc_plans').update({ n_items: U.items.length }).eq('id', U.plan.id); U.plan.n_items = U.items.length
     redraw()
@@ -202,11 +260,213 @@
     const pc = (typeof pieceOf === 'function' && pieceOf(it.piece_id)) || { id: it.piece_id, kind: it.type === 'post' ? 'post' : 'comment' }
     if (typeof fullLink === 'function') v = fullLink(v)
     if (typeof linkOk === 'function') { v = await linkOk(pc, v); if (!v) return }
-    const btn = document.getElementById('acclb_' + id); if (btn) { btn.disabled = true; btn.textContent = 'Saving…' }
-    const r = await sb.rpc('submit_link', { pid: it.piece_id, u: v }); if (r.error) { if (btn) { btn.disabled = false; btn.textContent = 'Done' } return alert(r.error.message) }
-    try { await sb.rpc('acc_tick') } catch (e) {}
-    try { if (typeof load === 'function') await load() } catch (e) {}
-    await loadAll(true); toast('Item ' + it.pos + ': link saved. The checker confirms it is live.'); redraw()
+    const r = await sb.rpc('submit_link', { pid: it.piece_id, u: v }); if (r.error) return alert(r.error.message)
+    // fast: show it at once, then refresh quietly in the background (no whole-app reload)
+    localPiece(it.piece_id, { url: v, status: 'checking', published_at: new Date().toISOString() })
+    toast('Item ' + it.pos + ': link saved. The checker confirms it is live.'); redraw()
+    bgSync(it.piece_id)
+    return true
+  }
+  function localPiece(pid, ch) {
+    const ps = (U.data && U.data.pieces) || []; const p = ps.find((x) => x.id === pid); if (p) Object.assign(p, ch)
+    try { if (typeof pieceOf === 'function') { const g = pieceOf(pid); if (g) Object.assign(g, ch) } } catch (e) {}
+  }
+  let bgT = 0
+  function bgSync(pid) {
+    try { if (pid && typeof pieceSync === 'function') pieceSync(pid) } catch (e) {}
+    clearTimeout(bgT); bgT = setTimeout(async () => { try { await sb.rpc('acc_tick') } catch (e) {} try { await loadAll(true); redraw() } catch (e) {} }, 1500)
+  }
+  /* ---------- how this batch did: bars per brand, per type, problem subreddits, and what to do next ---------- */
+  function batchReport(byId) {
+    const C = { live: ['Live', '#1E8E52'], published: ['Being confirmed', '#3D63DD'], deleted: ['Deleted', '#CF3A48'], fix: ['Sent back', '#B7791F'], moved: ['Moved', '#8A8F98'], open: ['Still to do', '#D0D5DB'] }
+    const rows = U.items.map((it) => { let st = A.itemState(it, byId); if (!C[st]) st = 'open'; return { it, st, brand: bName(it.brand_id) || '?', type: it.type === 'post' ? 'Posts' : it.type === 'reply' ? 'Replies' : 'Comments', sub: String(it.sub || '').replace(/^r\//i, '').split(/[ ,]+/)[0] || '?' } })
+    const group = (k) => { const g = {}; rows.forEach((r) => { (g[r[k]] = g[r[k]] || []).push(r) }); return g }
+    const cnt = (xs) => { const n = {}; Object.keys(C).forEach((k) => { n[k] = xs.filter((r) => r.st === k).length }); return n }
+    const kept = (n) => (n.live + n.deleted ? Math.round(n.live / (n.live + n.deleted) * 100) : null)
+    const bar = (n, tot) => '<div class="acc-bar" role="img" aria-label="' + Object.keys(C).filter((k) => n[k]).map((k) => n[k] + ' ' + C[k][0].toLowerCase()).join(', ') + '">' + Object.keys(C).map((k) => n[k] ? '<i style="width:' + (n[k] / tot * 100) + '%;background:' + C[k][1] + '" title="' + C[k][0] + ': ' + n[k] + '"></i>' : '').join('') + '</div>'
+    const all = cnt(rows), k0 = kept(all)
+    let o = '<div class="acc-bs"><div class="row" style="margin:0;align-items:center"><h3 style="margin:0;flex:1">' + (all.open ? 'How this batch is going (live)' : 'How this batch did') + '</h3><button class="sm" onclick="ACU.bsToggle()">Close</button></div>'
+    o += '<div class="acc-bs-top"><div class="acc-bs-big"><b>' + (k0 == null ? '–' : k0 + '%') + '</b><span>still live of what was published</span></div><div class="acc-bs-big"><b>' + all.live + '</b><span>live</span></div><div class="acc-bs-big"><b style="color:#CF3A48">' + all.deleted + '</b><span>deleted</span></div><div class="acc-bs-big"><b style="color:#B7791F">' + all.fix + '</b><span>sent back</span></div><div class="acc-bs-big"><b>' + (all.open + all.published) + '</b><span>open or confirming</span></div></div>'
+    o += bar(all, rows.length) + '<div class="acc-leg">' + Object.keys(C).filter((k) => all[k]).map((k) => '<span><i style="background:' + C[k][1] + '"></i>' + C[k][0] + ' ' + all[k] + '</span>').join('') + '</div>'
+    const sec = (title, g, sortKept) => { const ks = Object.keys(g).sort((a, b) => { const ka = kept(cnt(g[a])), kb = kept(cnt(g[b])); return sortKept ? (ka == null ? 101 : ka) - (kb == null ? 101 : kb) : g[b].length - g[a].length }); return '<h4>' + title + '</h4>' + ks.map((k) => { const n = cnt(g[k]), kp = kept(n); return '<div class="acc-bs-row"><span class="acc-bs-n">' + h(k) + '</span>' + bar(n, g[k].length) + '<span class="acc-bs-k' + (kp != null && kp < 60 ? ' bad' : kp === 100 ? ' good' : '') + '">' + (kp == null ? g[k].length + ' item' + (g[k].length === 1 ? '' : 's') : kp + '% kept') + '</span></div>' }).join('') }
+    o += sec('By brand (worst first)', group('brand'), true) + sec('By type', group('type'), false)
+    // what to do next
+    const tips = [], bb = group('brand')
+    Object.keys(bb).forEach((b) => { const n = cnt(bb[b]), kp = kept(n), bid = bb[b][0].it.brand_id, subs = [...new Set(bb[b].filter((r) => r.st === 'deleted').map((r) => 'r/' + r.sub))]
+      if (n.deleted >= 2 || (kp != null && kp < 60 && n.deleted)) tips.push({ bad: 1, t: '<b>' + h(b) + '</b>: ' + n.deleted + ' of ' + (n.live + n.deleted) + ' published were removed' + (subs.length ? ' (' + h(subs.join(', ')) + ')' : '') + '. Check its drafts before the next batch: wording, links and how promotional they sound.', btn: '<button class="sm" onclick="ST.tab=\'brands\';ST.bid=\'' + bid + '\';ST.panel=\'drafts\';draw()">Open its drafts</button>' })
+      else if (kp === 100 && n.live >= 2) tips.push({ t: '<b>' + h(b) + '</b> did well: all ' + n.live + ' published are live. Keep the same style and subreddits.' })
+      if (n.fix) tips.push({ t: '<b>' + h(b) + '</b>: ' + n.fix + ' sent back for changes. Edit them and press Resolve so they can be planned again.', btn: '<button class="sm" onclick="ST.tab=\'brands\';ST.bid=\'' + bid + '\';ST.panel=\'\';draw()">Open the brand</button>' })
+    })
+    const sg = {}; rows.filter((r) => r.st === 'deleted' || r.st === 'live').forEach((r) => { const k = r.brand + '|' + r.sub; (sg[k] = sg[k] || { b: r.brand, s: r.sub, d: 0, n: 0 }); sg[k].n++; if (r.st === 'deleted') sg[k].d++ })
+    Object.values(sg).filter((x) => x.d >= 2).forEach((x) => { const rule = 'avoid r/' + x.s + ' for ' + x.b; tips.push({ bad: 1, t: '<b>r/' + h(x.s) + '</b> removed ' + x.d + ' of ' + x.n + ' for ' + h(x.b) + '. Consider leaving it out for a while.', btn: '<button class="sm" onclick="ACU.ruleTxt(\'' + h(rule).replace(/'/g, '') + '\')">Tell the planner: ' + h(rule) + '</button>' }) })
+    const dp = rows.filter((r) => r.st === 'deleted' && r.it.type === 'post').length; if (dp) tips.push({ t: dp + ' post' + (dp === 1 ? ' was' : 's were') + ' removed: the comments planned under ' + (dp === 1 ? 'it are' : 'them are') + ' marked "irrelevant as post was removed" and count as deleted.' })
+    if (all.published) tips.push({ t: all.published + ' link' + (all.published === 1 ? ' is' : 's are') + ' still being confirmed by the checker. The numbers above update by themselves.' })
+    if (all.open) { const late = rows.filter((r) => r.st === 'open' && r.it.at && r.it.at < Date.now() - 15 * 60000); tips.push(late.length ? { bad: 1, t: late.length + ' item' + (late.length === 1 ? ' is past its' : 's are past their') + ' time and not done yet: ' + late.slice(0, 8).map((r) => '#' + r.it.pos).join(', ') + '. Publish ' + (late.length === 1 ? 'it' : 'them') + ' now, or press Skipped so ' + (late.length === 1 ? 'it goes' : 'they go') + ' back to the queue.' } : { t: all.open + ' item' + (all.open === 1 ? ' is' : 's are') + ' still to do, on schedule.' }) }
+    if (!tips.length) tips.push({ t: 'Nothing worrying in this batch.' })
+    o += '<h4>What to do next</h4><ul class="acc-tips">' + tips.sort((a, b) => (b.bad || 0) - (a.bad || 0)).map((x) => '<li class="' + (x.bad ? 'bad' : '') + '"><span>' + x.t + '</span>' + (x.btn || '') + '</li>').join('') + '</ul>'
+    return o + '</div>'
+  }
+  /* the next batch: the same choices, only work that is not in today's plan yet, added after it */
+  async function nextBatch(c) {
+    await loadAll(true); const r = A.build(Object.assign(input(), { choices: resolveWho((c && typeof c === 'object' && !c.target) ? c : (U.choices || null)) })), used = new Set(U.items.map((x) => x.piece_id).filter(Boolean))
+    const fresh = r.items.filter((x) => !x.piece_id || !used.has(x.piece_id)).map((x) => Object.assign({}, x, { pos: 90000 + x.pos, parent_pos: x.parent_pos ? x.parent_pos + 90000 : null }))
+    if (!fresh.length) { alert('There is no more ready work for today within your plan settings.' + ((r.leftText || []).length ? '\n\n' + r.leftText.join('\n') : '') + '\n\nAdd work (Find posts, Write a batch, Import) or change the plan settings.'); return false }
+    const n = await addItems(fresh, 'Next batch'); if (n) { toast('Next batch: ' + n + ' item' + (n === 1 ? '' : 's') + ' added'); setTimeout(() => { const e = document.querySelector('.acc-it:not(.acc-fin)'); if (e) e.scrollIntoView({ block: 'center', behavior: 'smooth' }) }, 200) }
+    redraw(); return !!n
+  }
+  /* undo a Done / Posted but deleted: back to not published */
+  async function undoIn(id) {
+    const it = U.items.find((x) => x.id === id); if (!it || !it.piece_id) return
+    if (typeof pUndo !== 'function') return alert('Refresh the page first (Ctrl+Shift+R).')
+    const ok = await pUndo(it.piece_id); if (!ok) return false
+    localPiece(it.piece_id, { url: null, status: 'todo', published_at: null }); it.status = 'pushed'
+    toast('Item ' + it.pos + ' undone: paste the right link when it is published'); redraw(); bgSync(it.piece_id); return true
+  }
+  async function chLink(id) {
+    const it = U.items.find((x) => x.id === id); if (!it || !it.piece_id) return
+    if (typeof fixLink === 'function' && staff()) { await fixLink(it.piece_id) } else if (typeof memFix === 'function') { await memFix(it.piece_id) }
+    bgSync(it.piece_id); return true
+  }
+  /* posted but deleted: counts as deleted, no link needed, never planned again */
+  async function delIn(id) {
+    const it = U.items.find((x) => x.id === id); if (!it || !it.piece_id) return
+    const why = prompt('Item ' + it.pos + ': mark as posted, but deleted by Reddit?\n\nIt counts as deleted and is never planned again. No link needed.\n\nOptional: what happened (removed by mods, spam filter...)?', ''); if (why === null) return
+    const r = await sb.rpc('piece_mark_deleted', { pid: it.piece_id, note: why || null }); if (r.error) return alert(r.error.message)
+    await sb.from('acc_items').update({ status: 'deleted' }).eq('id', it.id); it.status = 'deleted'
+    localPiece(it.piece_id, { status: 'removed', url: (piecesById()[it.piece_id] || {}).url || ((it.thread || 'https://www.reddit.com/') + '#marked-deleted'), published_at: new Date().toISOString() })
+    toast('Item ' + it.pos + ': marked as posted, but deleted'); redraw(); bgSync(it.piece_id)
+    return true
+  }
+  /* needs changes: back to drafts with a red note; the planner skips it until Resolve is pressed */
+  async function fixIn(id) {
+    const it = U.items.find((x) => x.id === id); if (!it) return
+    const why = prompt('Item ' + it.pos + ': what needs to change?\n\nIt goes back to drafts with this note in red, leaves today\'s plan, and is not planned again until someone edits it and presses Resolve.', ''); if (why === null) return
+    const r = it.piece_id ? await sb.rpc('piece_flag', { pid: it.piece_id, note: why || 'Needs changes' }) : it.draft_id ? await sb.rpc('draft_flag', { did: it.draft_id, note: why || 'Needs changes' }) : { error: { message: 'This item has no draft to send back.' } }
+    if (r.error) return alert(r.error.message)
+    const kids = it.type === 'post' ? U.items.filter((x) => x.parent_pos === it.pos) : [], gone = [it].concat(kids)
+    const d = await sb.from('acc_items').delete().in('id', gone.map((x) => x.id)); if (d.error) return alert(d.error.message)
+    U.items = U.items.filter((x) => !gone.includes(x)); try { await saveOrder() } catch (e) {}
+    if (it.piece_id) localPiece(it.piece_id, { fix_at: new Date().toISOString(), fix_note: why || 'Needs changes' })
+    bgSync(it.piece_id); toast('Item ' + it.pos + ': sent back for changes' + (kids.length ? ' (with its ' + kids.length + ' comment' + (kids.length > 1 ? 's' : '') + ')' : '')); redraw()
+  }
+  /* skipped: back in the queue for another day */
+  async function skipIn(id, quiet) {
+    const it = U.items.find((x) => x.id === id); if (!it) return
+    const kids = it.type === 'post' ? U.items.filter((x) => x.parent_pos === it.pos) : [], gone = [it].concat(kids)
+    const d = await sb.from('acc_items').delete().in('id', gone.map((x) => x.id)); if (d.error) return alert(d.error.message)
+    U.items = U.items.filter((x) => !gone.includes(x)); try { await saveOrder() } catch (e) {}
+    if (!quiet) { toast('Item ' + it.pos + ' skipped: back in the queue for another day'); redraw() }
+  }
+
+  /* ---------- report reader: paste or upload what was done; it fills the plan by itself ---------- */
+  const RD = { text: '', rows: null, loose: [], busy: '', ai: true, err: '' }
+  function readerItems() {
+    const byId = piecesById()
+    return U.items.map((it) => {
+      const L = Object.assign({}, it, { code: it.code || A.brandCode(bName(it.brand_id)), brand_name: bName(it.brand_id) })
+      const par = it.parent_pos ? U.items.find((x) => x.pos === it.parent_pos) : null, pp = par && byId[par.piece_id]
+      const pc = it.piece_id && byId[it.piece_id]
+      return { key: it.id, pos: it.pos, label: String(A.head(L)).split(' — ')[0], type: it.type, sub: it.sub, title: it.title || '', thread: it.thread || '', parentPos: it.parent_pos, postUrl: (pp && pp.url) || it.thread || '', hasLink: !!(pc && pc.url), brand: bName(it.brand_id) }
+    })
+  }
+  const RD_ACT = { link: 'Save link (published)', deleted: 'Posted, but deleted', fix: 'Needs changes', skip: 'Skipped (back to queue)', none: 'Leave as it is' }
+  const RD_ST = { live: ['Published', 'ok'], deleted: ['Deleted', 'bad'], issue: ['Issue', 'warn'], skipped: ['Skipped', 'mut'], pending: ['Pending', 'mut'] }
+  function defAct(r, x) {
+    if (r.status === 'deleted') return x && !x.pieceOk ? 'fix' : 'deleted'
+    if (r.status === 'issue') return 'fix'
+    if (r.status === 'skipped') return 'skip'
+    if (r.status === 'live') return r.url && x && !x.hasLink ? 'link' : 'none'
+    return 'none'
+  }
+  const nAct = () => (RD.rows || []).filter((r) => r.on !== false && r.act !== 'none').length
+  function readerHtml() {
+    let o = '<details class="acc-pl acc-rd"' + (U.rdOpen ? ' open' : '') + ' ontoggle="ACU.rdOpen=this.open"><summary><b>Report what was done</b> <span class="s">paste a report, chat, table or list of links, or upload a Word, PDF or text file: it fills the plan by itself</span></summary>'
+    o += '<textarea id="acc_rd" rows="7" style="width:100%" placeholder="Paste anything: a WhatsApp message, a report from a team member or an AI, a table, a list of links. Messy is fine. Example: Item 4 removed by mods. Items 8 and 12 skipped. VRE C10 live https://reddit.com/...">' + h(RD.text) + '</textarea>'
+    o += '<div class="row" style="margin:8px 0 0;align-items:center"><label class="btn" style="cursor:pointer">Upload a file<input type="file" accept=".docx,.pdf,.txt,.md,.csv,.tsv,.html,.htm,.xlsx,.xls,.json,.rtf" style="display:none" onchange="ACU.rdFile(this)"></label>'
+      + '<label><input type="checkbox" id="acc_rd_ai"' + (RD.ai ? ' checked' : '') + ' onchange="ACU.RD.ai=this.checked"> Also read it with AI (a few cents)</label><span style="flex:1"></span>'
+      + '<button class="p" onclick="ACU.rdRead()"' + (RD.busy ? ' disabled' : '') + '>' + (RD.busy ? h(RD.busy) : 'Read it') + '</button></div>'
+    if (RD.err) o += '<div class="warn" style="margin-top:8px">' + h(RD.err) + '</div>'
+    if (RD.rows) {
+      const xs = readerItems(), byKey = {}; xs.forEach((x) => { byKey[x.key] = x })
+      if (!RD.rows.length) o += '<p class="s">The report did not clearly mention any item of today\'s plan. Nothing will change.</p>'
+      else {
+        o += '<p class="s" style="margin-top:12px"><b>' + RD.rows.length + ' item' + (RD.rows.length === 1 ? '' : 's') + ' found.</b> Check each line, change anything that is wrong, then press Apply. Items the report does not mention stay as they are.</p><div class="acc-rdt">'
+        RD.rows.forEach((r, i) => {
+          const x = byKey[r.key] || {}, st = RD_ST[r.status] || [r.status, 'mut'], it = U.items.find((y) => y.id === r.key) || {}
+          const acts = Object.keys(RD_ACT).filter((k) => (k !== 'link' && k !== 'deleted') || it.piece_id)
+          o += '<div class="acc-rdr"><label class="acc-rdc"><input type="checkbox" ' + (r.on !== false ? 'checked ' : '') + 'onchange="ACU.rdSet(' + i + ',\'on\',this.checked)" aria-label="Apply item ' + r.pos + '"></label>'
+            + '<div class="acc-rdm"><div><b>' + r.pos + '. ' + h(r.label) + '</b> <span class="s">' + h(x.brand || '') + '</span> <span class="chip ' + st[1] + '">' + st[0] + '</span>' + (r.ai && r.ai !== r.status ? ' <span class="chip warn" title="The AI read this item differently">AI says: ' + h((RD_ST[r.ai] || [r.ai])[0]) + '</span>' : '') + (r.sure === 'check' ? ' <span class="chip warn">check this</span>' : r.sure === 'ai' ? ' <span class="chip mut">found by AI</span>' : '') + (x.hasLink ? ' <span class="s">(already has its link)</span>' : '') + '</div>'
+            + (r.note ? '<div class="s acc-rdq">“' + h(r.note) + '”</div>' : '')
+            + '<div class="row" style="margin:6px 0 0"><select onchange="ACU.rdSet(' + i + ',\'act\',this.value)" aria-label="What to do with item ' + r.pos + '">' + acts.map((k) => '<option value="' + k + '"' + (r.act === k ? ' selected' : '') + '>' + RD_ACT[k] + '</option>').join('') + '</select>'
+            + (it.piece_id && !x.hasLink ? '<input value="' + h(r.url || '') + '" placeholder="Reddit link (needed to save as published)" style="flex:1;min-width:220px" onchange="ACU.rdSet(' + i + ',\'url\',this.value.trim())" aria-label="Link for item ' + r.pos + '">' : '') + '</div></div></div>'
+        })
+        o += '</div><div class="row" style="margin:10px 0 0"><button class="p" onclick="ACU.rdApply()"' + (RD.busy ? ' disabled' : '') + '>Apply ' + nAct() + ' change' + (nAct() === 1 ? '' : 's') + '</button><button onclick="ACU.rdClear()">Clear</button></div>'
+      }
+      if (RD.loose.length) o += '<div class="acc-notes" style="margin-top:10px"><b>Links that match no item of today\'s plan:</b><ul>' + RD.loose.slice(0, 15).map((l) => '<li>' + h(l.url) + '</li>').join('') + '</ul></div>'
+    }
+    return o + '</details>'
+  }
+  async function rdFile(inp) {
+    const f = inp.files && inp.files[0]; if (!f) return
+    RD.busy = 'Reading ' + f.name + '…'; RD.err = ''; redraw()
+    try {
+      const n = f.name.toLowerCase(), buf = await f.arrayBuffer(); let t = ''
+      if (/\.docx$/.test(n)) {
+        await lsc(MJ); t = (await mammoth.extractRawText({ arrayBuffer: buf })).value
+        try { const html = (await mammoth.convertToHtml({ arrayBuffer: buf })).value; const doc = new DOMParser().parseFromString(html, 'text/html'); const rows = [...doc.querySelectorAll('tr')].map((tr) => '| ' + [...tr.children].map((c) => c.textContent.trim()).join(' | ') + ' |'); const links = [...doc.querySelectorAll('a[href]')].map((a) => a.textContent.trim() + ' ' + a.href); if (rows.length) t += '\n\n' + rows.join('\n'); if (links.length) t += '\n\n' + links.join('\n') } catch (e) {}
+      } else if (/\.pdf$/.test(n)) t = await fqPdfText(buf)
+      else if (/\.xlsx?$/.test(n)) {
+        if (!window.XLSX) await new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'; sc.onload = res; sc.onerror = rej; document.head.appendChild(sc) })
+        const wb = XLSX.read(buf, { type: 'array' }); t = wb.SheetNames.map((sn) => XLSX.utils.sheet_to_csv(wb.Sheets[sn], { FS: ' | ' }).split('\n').map((l) => '| ' + l + ' |').join('\n')).join('\n')
+      } else if (/\.html?$/.test(n)) {
+        const doc = new DOMParser().parseFromString(new TextDecoder().decode(buf), 'text/html')
+        doc.querySelectorAll('a[href]').forEach((a) => { a.textContent = a.textContent + ' ' + a.href })
+        doc.querySelectorAll('tr').forEach((tr) => { tr.textContent = '| ' + [...tr.children].map((c) => c.textContent.trim()).join(' | ') + ' |\n' })
+        t = doc.body.textContent
+      } else { t = new TextDecoder().decode(buf); if (/\.rtf$/.test(n)) t = t.replace(/\\par[d]?/g, '\n').replace(/\\[a-z]+-?\d* ?|[{}]/g, '') }
+      RD.text = (RD.text ? RD.text + '\n\n' : '') + t; RD.busy = ''; inp.value = ''; U.rdOpen = true; redraw(); await rdRead()
+    } catch (e) { RD.busy = ''; RD.err = 'Could not read that file: ' + (e.message || e); redraw() }
+  }
+  async function rdAi(items, text) {
+    let eng = null; try { eng = await apiCall({ op: 'engines' }) } catch (e) {}
+    if (eng && eng.real) {
+      try { const d = await apiCall({ op: 'agent', sys: RREAD.aiPrompt(items, text.slice(0, 40000), false), msgs: [{ role: 'user', text: 'Read the report above and answer with the JSON only.' }], tools: [] }); if (d && d.ok !== false && d.text) return RREAD.aiParse(d.text, items) } catch (e) {}
+    }
+    const head = RREAD.aiPrompt(items, '', true), room = Math.max(500, 1950 - head.length), parts = RREAD.chunks(text, room).slice(0, 12), out = []
+    for (let i = 0; i < parts.length; i++) { RD.busy = 'AI is reading (' + (i + 1) + ' of ' + parts.length + ')…'; redraw(); try { const d = await apiCall({ op: 'ask', prompt: head + parts[i] }, null, { retry: 0 }); out.push(...RREAD.aiParse(d && d.answer, items)) } catch (e) {} }
+    return out
+  }
+  async function rdRead() {
+    const box = document.getElementById('acc_rd'); if (box) RD.text = box.value
+    if (!RD.text.trim()) return alert('Paste the report first, or upload a file.')
+    const items = readerItems(); RD.err = ''
+    let res = RREAD.read(RD.text, items)
+    if (RD.ai) { RD.busy = 'AI is reading…'; redraw(); try { const ai = await rdAi(items, RD.text); res = RREAD.merge(res, ai) } catch (e) { RD.err = 'The AI could not read it this time (' + (e.message || e) + '). The built-in reader\'s answer is shown.' } }
+    const byKey = {}; items.forEach((x) => { byKey[x.key] = x })
+    res.rows.forEach((r) => { const it = U.items.find((y) => y.id === r.key) || {}; if (byKey[r.key]) byKey[r.key].pieceOk = !!it.piece_id; r.act = defAct(r, byKey[r.key]); r.on = r.act !== 'none' })
+    RD.rows = res.rows; RD.loose = res.loose; RD.busy = ''; U.rdOpen = true; redraw()
+  }
+  function rdSet(i, k, v) { const r = RD.rows && RD.rows[i]; if (!r) return; r[k] = v; if (k === 'url' && v && r.act === 'none') { r.act = 'link'; r.on = true; redraw() } if (k !== 'url') redraw() }
+  async function rdApply() {
+    const todo = (RD.rows || []).filter((r) => r.on !== false && r.act !== 'none'); if (!todo.length) return alert('Nothing ticked to apply.')
+    if (!confirm('Apply ' + todo.length + ' change' + (todo.length === 1 ? '' : 's') + ' to today\'s plan?\n\n' + todo.map((r) => '#' + r.pos + ' ' + r.label + ': ' + RD_ACT[r.act]).join('\n').slice(0, 1500))) return
+    RD.busy = 'Applying…'; redraw()
+    const bad = []; let ok = 0
+    for (const r of todo) {
+      const it = U.items.find((y) => y.id === r.key); if (!it) continue
+      try {
+        const url = r.url ? (typeof fullLink === 'function' ? fullLink(r.url) : r.url) : ''
+        const pc = it.piece_id && piecesById()[it.piece_id]
+        if (r.act === 'link') { if (!url) { bad.push('#' + r.pos + ': no link to save'); continue } const x = await sb.rpc('submit_link', { pid: it.piece_id, u: url }); if (x.error) throw x.error }
+        else if (r.act === 'deleted') { if (url && !(pc && pc.url)) await sb.rpc('submit_link', { pid: it.piece_id, u: url }); const x = await sb.rpc('piece_mark_deleted', { pid: it.piece_id, note: r.note ? r.note.slice(0, 200) : null }); if (x.error) throw x.error; await sb.from('acc_items').update({ status: 'deleted' }).eq('id', it.id) }
+        else if (r.act === 'fix') { const x = it.piece_id ? await sb.rpc('piece_flag', { pid: it.piece_id, note: (r.note || 'Needs changes').slice(0, 300) }) : it.draft_id ? await sb.rpc('draft_flag', { did: it.draft_id, note: (r.note || 'Needs changes').slice(0, 300) }) : { error: { message: 'no draft to send back' } }; if (x.error) throw x.error; await skipIn(it.id, true) }
+        else if (r.act === 'skip') await skipIn(it.id, true)
+        ok++
+      } catch (e) { bad.push('#' + r.pos + ': ' + (e.message || e)) }
+    }
+    try { await sb.rpc('acc_tick') } catch (e) {} try { if (typeof load === 'function') await load() } catch (e) {}
+    RD.busy = ''; RD.rows = null; RD.text = ''; RD.loose = []; U.rdOpen = false; await loadAll(true); redraw(); toast(ok + ' change' + (ok === 1 ? '' : 's') + ' applied')
+    if (bad.length) alert('Some changes were not made:\n\n' + bad.join('\n').slice(0, 1500))
   }
   /* swap: another piece of work of the same brand and type that is not in the plan yet */
   async function swapItem(id) {
@@ -291,6 +551,24 @@
   }
 
   /* ---------- targets and settings ---------- */
+  /* where a target starts counting: the brand's own count, the last client report, or a date */
+  function startOf(b, mode, t) {
+    const rd = (typeof roundOf === 'function' && roundOf(b.id)) || null, fromR = rd && rd.from ? A.dayOf(Date.parse(rd.from)) : ''
+    const cr = ((ST.bmap && ST.bmap[b.id]) || b).created_at
+    if (mode === 'brand') return { d: fromR || (cr ? A.dayOf(Date.parse(cr)) : ''), why: fromR ? 'counting since ' + fdd(fromR) + ' (from "Start counting again" on the brand page)' : 'the brand has never restarted its count, so from when the brand was added' }
+    if (mode === 'report') { const lr = (U.lastRep || {})[b.id]; if (lr === undefined) { loadLastRep(b); return { d: '', why: 'looking up the last report…' } } return lr ? { d: A.dayOf(Date.parse(lr)), why: 'the last client report, made ' + fdd(A.dayOf(Date.parse(lr))) } : { d: fromR || '', why: 'no report made yet, so it follows the brand\'s own count' } }
+    return { d: (t && (t.start_fixed !== undefined ? t.start_fixed : t.start_on)) || '', why: '' }
+  }
+  const fdd = (d) => { try { return new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) } catch (e) { return d } }
+  async function loadLastRep(b) { U.lastRep = U.lastRep || {}; if (U.lastRep[b.id] !== undefined) return; U.lastRep[b.id] = null; try { const r = await sb.from('report_jobs').select('created_at').eq('brand_name', b.name).order('created_at', { ascending: false }).limit(1); U.lastRep[b.id] = (r.data && r.data[0] && r.data[0].created_at) || '' } catch (e) { U.lastRep[b.id] = '' } redraw() }
+  function startHtml(b, t, per) {
+    const mode = U.smode != null && U.tg === b.id ? U.smode : (t.start_mode || 'brand'), so = startOf(b, mode, t)
+    const opt = (k, l) => '<option value="' + k + '"' + (mode === k ? ' selected' : '') + '>' + l + '</option>'
+    return '<div class="acc-num acc-start"><span class="acc-lb">Count from' + (per === 'total' ? '' : ' <i>optional</i>') + '</span>'
+      + '<select id="acct_start_mode" onchange="ACU.smChange(this.value)">' + opt('brand', 'The brand\'s own count (follows Start counting again)') + opt('report', 'The day of the last client report') + opt('date', 'A date I choose') + '</select>'
+      + (mode === 'date' ? '<input id="acct_start_on" type="date" value="' + h(so.d) + '" aria-label="Start date">' : '<input id="acct_start_on" type="date" value="' + h(so.d) + '" disabled aria-label="Start date (automatic)">')
+      + (so.why ? '<span class="s">' + (so.d ? 'Starts ' + fdd(so.d) + ': ' + h(so.why) : h(so.why.charAt(0).toUpperCase() + so.why.slice(1))) + '. It moves by itself when that changes.</span>' : '<span class="s">Work published from this day counts toward the target.</span>') + '</div>'
+  }
   async function saveTarget(bid) {
     const g = (k) => document.getElementById('acct_' + k), n = (k) => Math.max(0, Math.round(+((g(k) || {}).value || 0)))
     const days = [...document.querySelectorAll('.acc-day input:checked')].map((x) => +x.value)
@@ -300,12 +578,13 @@
     if (bad.some(Boolean)) { const f = document.querySelector('.acc-err:not([hidden])'); if (f) f.scrollIntoView({ block: 'center', behavior: 'smooth' }); return }
     const btn = document.getElementById('acct_save'); if (btn) { btn.disabled = true; btn.textContent = 'Saving…' }
     const cmin = n('cpp_min'), cmax = Math.max(cmin, n('cpp_max'))
-    const period = (g('period') || {}).value || 'week'; let st0 = g('start_on').value || null, en0 = g('end_on').value || null
+    const period = (g('period') || {}).value || 'week', smode = (g('start_mode') || {}).value || 'date'; let st0 = g('start_on').value || null, en0 = g('end_on').value || null
+    const tOld = tmap()[bid] || {}; if (smode !== 'date') st0 = (tOld.start_fixed !== undefined ? tOld.start_fixed : tOld.start_on) || st0
     if (period === 'total' && !en0) { st0 = st0 || today(); en0 = A.addDays(st0, 29); toast('A total needs an end date: set to 30 days (' + st0 + ' to ' + en0 + '). Change it any time.') }
     const row = { brand_id: bid, period, on: g('on').checked, code: (g('code').value || '').trim().toUpperCase().slice(0, 8) || null, posts: n('posts'), cpp_min: cmin, cpp_max: cmax, comments: n('comments'), replies: n('replies'),
-      week_start: +g('week_start').value, days: days.length ? days : [1, 2, 3, 4, 5, 6], start_on: st0, end_on: en0, buffer: g('buffer').value === '' ? null : n('buffer'), updated_at: new Date().toISOString(), updated_by: me.id }
+      week_start: +g('week_start').value, days: days.length ? days : [1, 2, 3, 4, 5, 6], start_on: st0, start_mode: smode, end_on: en0, buffer: g('buffer').value === '' ? null : n('buffer'), updated_at: new Date().toISOString(), updated_by: me.id }
     const r = await sb.from('acc_targets').upsert(row); if (r.error) { if (btn) { btn.disabled = false; btn.textContent = 'Save targets' } return alert('Could not save the targets: ' + r.error.message) }
-    U.tg = null; await loadAll(true); toast('Targets saved'); redraw()
+    U.tg = null; U.smode = null; await loadAll(true); toast('Targets saved'); redraw()
   }
   async function saveSettings() {
     const g = (k) => (document.getElementById('accs_' + k) || {}).value
@@ -342,6 +621,21 @@
   /* ---------- the text, Word and PDF ---------- */
   function planTitle() { return "Today's work — " + new Date(Date.parse(today() + 'T12:00:00Z')).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + ' (' + U.items.length + ' items)' }
   function itemsLabelled() { return U.items.map((x) => Object.assign({}, x, { code: x.code || A.brandCode(bName(x.brand_id)), brand_name: bName(x.brand_id) })) }
+  /* parts: at most set().part items, and the exact text Copy gives for a part (title, notes, PART line, items) at most PART_MAX characters */
+  const PART_MAX = 5900
+  function fitParts(save) {
+    if (!U.items || !U.items.length) return
+    const S = set(), L = itemsLabelled(), max = S.part || 10, old = U.items.map((x) => x.part)
+    let part = 1, cur = []
+    const len = (xs, p) => A.planText(xs, Object.assign({}, S, { notes: p === 1 ? notes() : [] }), planTitle() + ' — part ' + p).length
+    L.forEach((x, i) => {
+      x.part = part
+      if (cur.length && (cur.length >= max || len(cur.concat([x]), part) > PART_MAX)) { part++; cur = []; x.part = part }
+      cur.push(x); U.items[i].part = x.part
+    })
+    const ch = U.items.filter((x, i) => x.part !== old[i] && x.id)
+    if (save && ch.length && U.plan) Promise.all(ch.map((x) => sb.from('acc_items').update({ part: x.part }).eq('id', x.id))).catch(() => {})
+  }
   const notes = () => ((U.plan && U.plan.summary && U.plan.summary.notes) || (U.res && U.res.notes) || [])
   const text = () => A.planText(itemsLabelled(), Object.assign({}, set(), { notes: notes() }), planTitle())
   function dl(fmt) {
@@ -371,6 +665,8 @@
   const SLBL = { green: 'On track', yellow: 'At risk', red: 'Behind', none: 'No targets' }
   function view() {
     if (!staff()) return '<div class="cb">Only admins and managers can open the Accountability partner.</div>'
+    // work done on the brand pages (by you or the team) shows here: fresh data when the page opens, then every minute while it is open
+    if (U.data && Date.now() - (U.lastSync || 0) > 60000 && !U.syncing) { U.lastSync = Date.now(); U.syncing = true; (async () => { try { await sb.rpc('acc_tick') } catch (e) {} try { if (typeof load === 'function') await load() } catch (e) {} try { await loadAll(true); await syncWho() } catch (e) {} U.syncing = false; if (ST.tab === 'acc' && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))) redraw() })() }
     if (!U.data && !U.err) { loadAll().then(() => { autoPlan(); redraw() }); return '<h1>Accountability partner</h1><div class="cb">Loading this week\'s numbers…</div>' }
     if (U.err && !U.data) return '<h1>Accountability partner</h1><div class="warn">' + h(U.err) + ' <button onclick="ACU.reload()">Try again</button></div>'
     const r = U.res || { brands: [], short: [], items: [], capacity: { total: 0, rows: [] }, learned: { sub: {} } }, p = U.plan, s = set()
@@ -386,6 +682,9 @@
     const act = A.actNow({ plan: p, items: itemsLabelled(), prog, res: r, now: Date.now(), set: s })
     if (act.length) o += '<div class="cb acc-act"><b>Act now</b>' + act.map((x) => '<div class="acc-al acc-al-' + x.level + '">' + h(x.text) + '</div>').join('') + '</div>'
     if (prog) o += progHtml(prog)
+    // daily plan settings: easy to find, saved for everyone
+    o += planSetCard()
+    o += pastHtml()
     // status lights
     const rows = r.brands
     o += '<div class="cb"><div class="row" style="margin:0;align-items:center"><b>Targets now</b><span class="s">' + (rows[0] && rows[0].week ? 'week of ' + fmtD(A.weekOf(today(), 1).start) + ' · brands with monthly or total targets show their own period' : '') + '</span></div>'
@@ -453,7 +752,7 @@
         + num('comments', 'Comments on existing threads', 0) + num('replies', 'Replies to comments', 0, 'optional') + '</div>')
       + sec(3, 'When to work', '<div class="acc-day" role="group" aria-labelledby="acct_days_lb" aria-describedby="acct_days_err"><span class="acc-lb" id="acct_days_lb">Working days</span><div class="acc-chips">' + [1, 2, 3, 4, 5, 6, 0].map((i) => '<label class="acc-chip"><input type="checkbox" value="' + i + '"' + (days.includes(i) ? ' checked' : '') + '><span>' + DN[i] + '</span></label>').join('') + '</div><p class="acc-err" id="acct_days_err" role="alert" hidden></p></div>'
         + '<div class="acc-tiles"><label class="acc-num"><span class="acc-lb">Week starts on</span><select id="acct_week_start">' + DN.map((d, i) => '<option value="' + i + '"' + (+v('week_start', 1) === i ? ' selected' : '') + '>' + d + '</option>').join('') + '</select></label>'
-        + '<label class="acc-num"><span class="acc-lb">Starts on' + (per === 'total' ? '' : ' <i>optional</i>') + '</span><input id="acct_start_on" type="date" value="' + (t.start_on || '') + '"></label><label class="acc-num"><span class="acc-lb">Ends on' + (per === 'total' ? ' <i>needed for a total</i>' : ' <i>optional</i>') + '</span><input id="acct_end_on" type="date" value="' + (t.end_on || '') + '"></label></div>')
+        + startHtml(b, t, per) + '<label class="acc-num"><span class="acc-lb">Ends on' + (per === 'total' ? ' <i>needed for a total</i>' : ' <i>optional</i>') + '</span><input id="acct_end_on" type="date" value="' + (t.end_on || '') + '"></label></div>')
       + sec(4, 'Extras', '<div class="acc-tiles"><label class="acc-num"><span class="acc-lb">Buffer %</span><input id="acct_buffer" type="number" min="0" inputmode="numeric" placeholder="' + s.buffer + '" value="' + (t.buffer == null ? '' : t.buffer) + '"><span class="s">Empty = default ' + s.buffer + '%</span></label>'
         + '<label class="acc-num"><span class="acc-lb">Short code in the plan</span><input id="acct_code" maxlength="8" value="' + h(t.code || A.brandCode(b.name)) + '"></label>'
         + '<label class="acc-on acc-switch"><input id="acct_on" type="checkbox"' + (t.on === false ? '' : ' checked') + '><span class="acc-knob" aria-hidden="true"></span><span><b>Plan this brand</b><span class="s">Off = left out of the daily plan</span></span></label></div>')
@@ -479,16 +778,73 @@
       + '<div class="row" style="margin:0"><input id="acc_rule" placeholder="e.g. skip Dripify today" style="flex:1;min-width:200px" onkeydown="if(event.key===\'Enter\')ACU.rule()"><button class="p" onclick="ACU.rule()">Add</button></div>'
       + (rules.length ? '<div class="acc-rules">' + rules.map((r) => '<span class="chip ' + (r.kind === 'note' ? 'mut' : 'checking') + '">' + h(A.ruleText(r)) + ' <button class="acc-x" title="Remove this" aria-label="Remove ' + h(A.ruleText(r)) + '" onclick="ACU.dropRule(\'' + r.id + '\')">&times;</button></span>').join('') + '</div>' : '') + '</div>'
   }
+  /* ---------- past plans: see, copy and delete ---------- */
+  async function pastLoad() {
+    const r = await sb.from('acc_plans').select('id,day,status,n_items,created_at').order('day', { ascending: false }).limit(60)
+    U.past = (r.data || []).filter((p) => p.day !== today()); U.pastErr = r.error ? r.error.message : ''; redraw()
+  }
+  function pastHtml() {
+    if (!U.pastOpen) return '<div class="cb"><div class="row" style="margin:0;align-items:center"><b style="flex:1">Past plans</b><button onclick="ACU.pastToggle()">Show past plans</button></div></div>'
+    if (!U.past) { pastLoad(); return '<div class="cb s">Loading past plans…</div>' }
+    const S = set()
+    const rows = U.past.map((p) => {
+      const d = new Date(Date.parse(p.day + 'T12:00:00Z')).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
+      let x = '<div class="row" style="align-items:center;margin:4px 0"><b style="min-width:110px">' + esc(d) + '</b><span class="s" style="flex:1">' + (p.n_items || 0) + ' items' + (p.status ? ', ' + esc(p.status) : '') + '</span>'
+        + '<button class="sm" onclick="ACU.pastView(\'' + p.id + '\')">' + (U.pastId === p.id ? 'Hide' : 'View') + '</button>'
+        + (admin() ? '<button class="sm" onclick="ACU.pastDel(\'' + p.id + '\')">Delete</button>' : '') + '</div>'
+      if (U.pastId === p.id) {
+        const its = U.pastItems || []
+        if (!its.length) x += '<div class="s">' + (U.pastItems ? 'This plan has no items.' : 'Loading…') + '</div>'
+        else {
+          const parts = [...new Set(its.map((i) => i.part))].sort((a, b) => a - b)
+          x += '<div class="row">' + parts.map((n) => { const t = pastPart(p, n); return '<button class="sm" onclick="ACU.pastCopy(' + n + ')">Copy part ' + n + ' (' + t.length + ' characters)</button>' }).join('') + '</div>'
+          x += '<pre style="white-space:pre-wrap;max-height:320px;overflow:auto;font:inherit;font-size:13px">' + esc(parts.map((n) => pastPart(p, n)).join('\n')) + '</pre>'
+        }
+      }
+      return x
+    }).join('')
+    return '<div class="cb"><div class="row" style="margin:0;align-items:center"><b style="flex:1">Past plans (' + U.past.length + ')</b><button onclick="ACU.pastToggle()">Hide</button></div>'
+      + (U.pastErr ? '<div class="warn">' + esc(U.pastErr) + '</div>' : '') + (rows || '<p class="s">No past plans.</p>') + '</div>'
+  }
+  function pastPart(p, n) {
+    const xs = (U.pastItems || []).filter((i) => i.part === n).map((x) => Object.assign({}, x, { code: x.code || A.brandCode(bName(x.brand_id)), brand_name: bName(x.brand_id) }))
+    const d = new Date(Date.parse(p.day + 'T12:00:00Z')).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+    return A.planText(xs, Object.assign({}, set(), { notes: [] }), 'Work for ' + d + ' — part ' + n)
+  }
+  async function pastView(id) {
+    if (U.pastId === id) { U.pastId = null; return redraw() }
+    U.pastId = id; U.pastItems = null; redraw()
+    const r = await sb.from('acc_items').select('*').eq('plan_id', id).order('pos'); U.pastItems = (r.data || []).map(fromRow); redraw()
+  }
+  async function pastDel(id) {
+    const p = (U.past || []).find((x) => x.id === id); if (!p) return
+    if (!confirm('Delete the plan for ' + p.day + ' (' + (p.n_items || 0) + ' items)? The tasks themselves stay; only this day\'s plan is removed.')) return
+    let r = await sb.from('acc_items').delete().eq('plan_id', id); if (!r.error) r = await sb.from('acc_plans').delete().eq('id', id)
+    if (r.error) return alert('Could not delete the plan: ' + r.error.message)
+    U.past = U.past.filter((x) => x.id !== id); if (U.pastId === id) U.pastId = null; redraw()
+  }
+  function planSetCard() {
+    const c = A.choicesOf((U.data.settings || {}).plan_choices || {}), names = {}
+    planBrands().forEach((b) => { names[b.id] = b.name })
+    const T = (a) => (a || ALLT).map((k) => TL[k]).join(', ')
+    const lines = c.brands ? Object.keys(c.brands).filter((id) => names[id]).map((id) => { const x = c.brands[id]; return '<li><b>' + h(names[id]) + '</b>: ' + h(T(x.types || c.types)) + (x.max ? ', max ' + x.max + ' a day' : '') + (x.min ? ', at least ' + x.min : '') + '</li>' }) : []
+    return '<div class="cb acc-setcard"><div class="row" style="margin:0;align-items:center"><b>Daily plan settings</b><span class="s">which brands, which types and how many go into each day\'s plan</span><span style="flex:1"></span>' + (admin() ? '<button class="p" onclick="ACU.chooser(\'set\')">Change settings</button>' : '') + '</div>'
+      + '<p class="s" style="margin:6px 0 0">' + (c.brands ? 'Only the brands below.' : 'All live brands.') + ' Types: ' + h(T(c.types)) + '.' + (c.max_brand ? ' Max ' + c.max_brand + ' per brand.' : '') + (c.min_brand ? ' At least ' + c.min_brand + ' per brand.' : '') + (c.max_total ? ' Max ' + c.max_total + ' in total.' : '') + '</p>'
+      + (lines.length ? '<ul class="acc-setlist" style="margin:6px 0 0 18px;padding:0">' + lines.join('') + '</ul>' : '')
+      + '<details style="margin-top:8px"' + (U.kOpen ? ' open' : '') + ' ontoggle="ACU.kOpen=this.open"><summary class="s"><b>What each brand has</b> (targets and drafts ready)</summary><ul style="margin:6px 0 0 18px;padding:0">' + planBrands().map((b) => '<li><b>' + h(b.name) + '</b>: ' + h(kindOf(b, tmap()[b.id])) + '</li>').join('') + '</ul></details></div>' + (U.chOpen && U.chSet ? choicesHtml() : '')
+  }
   function planHtml(p, r) {
+    try { fitParts(true) } catch (e) {}
     const byId = piecesById(), s = set()
     let o = '<div class="cb" id="acc_plan"><div class="row" style="margin:0;align-items:center"><b>Today\'s plan</b><span class="s">' + (p ? (p.status === 'pushed' ? 'pushed ' + new Date(p.pushed_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : p.status === 'closed' ? 'closed for today' : 'not pushed yet') + ' · made by ' + h(p.built_by || '') + '</span>' : '') + '<span style="flex:1"></span>'
     if (!p || p.status === 'ready') o += '<button class="' + (p ? '' : 'p') + '" onclick="ACU.chooser()">' + (p ? 'Make today\'s plan again' : 'Make today\'s plan') + '</button>'
     if (p) o += mnuAcc('Plan options', [p.status === 'ready' ? '<button onclick="ACU.dismiss()">Dismiss today\'s plan</button>' : '', '<button onclick="ACU.trashPlan()">Trash this plan and make a new one</button>', '<button onclick="ACU.trashPlan(1)">Trash this plan (no plan today)</button>'])
     o += '<button onclick="ACU.chooser(1)" title="See the plan for the next working day (nothing is saved or pushed)">Preview next day</button>'
+    if (U.items.length) o += '<button onclick="ACU.nextBatch()" title="Adds a new plan below today\'s, with work that is not in it yet">Make another plan for today</button>'
     if (U.items.length) o += '<button onclick="ACU.copy()">Copy all</button>' + '<button onclick="ACU.dl(\'txt\')">Text</button><button onclick="ACU.dl(\'doc\')">Word</button><button onclick="ACU.dl(\'pdf\')">PDF</button>'
     o += '</div>'
-    if (U.chOpen) o += choicesHtml()
-    if (U.items.length && p && p.status !== 'ready') o += '<details class="acc-pl"' + (U.plOpen ? ' open' : '') + ' ontoggle="ACU.plOpen=this.open"><summary><b>Paste all of today\'s links at once</b> <span class="s">each link finds its plan item by itself</span></summary><textarea id="acc_pl" rows="5" style="width:100%" placeholder="Paste the links of everything published today, in any order, one per line"></textarea><div class="row" style="margin:6px 0 0"><button class="p" onclick="ACU.pasteLinks()">Match and save</button></div></details>'
+    if (U.chOpen && !U.chSet) o += choicesHtml()
+    if (U.items.length && p) o += readerHtml()
     if (U.pv) o += '<div class="acc-pv"><div class="row" style="margin:0"><b>Preview of ' + h(fmtD(U.pv.day)) + ': ' + U.pv.n + ' items</b><span class="s">nothing saved or pushed</span><span style="flex:1"></span><button class="sm" onclick="ACU.cpPv()">Copy</button><button class="sm" onclick="ACU.pv=null;draw()">Close</button></div><pre>' + h(U.pv.text) + '</pre></div>'
     if (!p) return o + '<p class="s">No plan yet for today. It is made by itself at 07:00 Nairobi once a brand has targets, or press <b>Make today\'s plan</b>.</p></div>'
     const sm = p.summary || {}
@@ -499,15 +855,29 @@
     if (sm.choices || (sm.leftText || []).length) o += '<div class="acc-notes acc-left">' + (sm.choices ? '<b>Made with your choices:</b> ' + h(sm.choices) + '. ' : '') + ((sm.leftText || []).length ? '<b>Left out:</b><ul>' + sm.leftText.map((t) => '<li>' + h(t) + '</li>').join('') + '</ul>' : '') + '</div>'
     if ((sm.notes || []).length) o += '<div class="acc-notes"><b>Notes for the team:</b> ' + sm.notes.map(h).join(' · ') + '</div>'
     const ev = p.evening; if (ev) o += '<div class="acc-msg"><b>Evening summary:</b> ' + h(ev.text) + '</div>'
+    const FIN = ['published', 'live', 'deleted', 'fix', 'moved', 'dropped']
+    const sts = U.items.map((it) => A.itemState(it, byId)), nFin = sts.filter((x) => FIN.includes(x)).length
+    if (U.items.length && nFin === U.items.length) {
+      const c = (k) => sts.filter((x) => x === k).length
+      o += '<div class="acc-batch" role="status"><div class="acc-batch-t">Batch done ✓</div><div>All ' + U.items.length + ' items are finished: ' + [[c('live'), 'live'], [c('published'), 'being confirmed'], [c('deleted'), 'deleted'], [c('fix'), 'sent back for changes'], [c('moved'), 'moved']].filter((x) => x[0]).map((x) => x[0] + ' ' + x[1]).join(', ') + '. Ready for the next one? A new plan is added below this one as new parts, using only work that is not done yet.</div><div class="row" style="margin:10px 0 0"><button class="p" onclick="ACU.nextBatch()">Make another plan for today</button><button onclick="ACU.chooser(\'batch\')">Choose what goes in it first</button><button onclick="ACU.bsToggle()" aria-expanded="' + !!U.bsOpen + '">' + (U.bsOpen ? 'Hide the batch report' : 'See how this batch did') + '</button></div></div>' + (U.bsOpen ? batchReport(byId) : '')
+    } else if (U.items.length) {
+      const c = (k) => sts.filter((x) => x === k).length, nx = U.items.filter((it, i) => !FIN.includes(sts[i])).sort((a, b) => (a.at || 0) - (b.at || 0))[0]
+      const seg = [[c('live'), '#1E8E52', 'live'], [c('published'), '#3D63DD', 'being confirmed'], [c('deleted'), '#CF3A48', 'deleted'], [c('fix'), '#B7791F', 'sent back'], [c('moved'), '#8A8F98', 'moved'], [U.items.length - nFin, '#D0D5DB', 'to do']]
+      o += '<div class="acc-prog"><div class="row" style="margin:0 0 6px;align-items:center"><b>Batch in progress: ' + nFin + ' of ' + U.items.length + ' done</b><span class="s">' + seg.filter((x) => x[0] && x[2] !== 'to do').map((x) => x[0] + ' ' + x[2]).join(', ') + (nx ? ' · next: item ' + nx.pos + (nx.at ? ' at ' + A.hhmm(nx.at, set().tz_min) : '') : '') + '</span><span style="flex:1"></span><button class="sm" onclick="ACU.bsToggle()" aria-expanded="' + !!U.bsOpen + '">' + (U.bsOpen ? 'Hide the report' : 'How is it going?') + '</button></div>'
+        + '<div class="acc-bar" role="img" aria-label="' + nFin + ' of ' + U.items.length + ' done">' + seg.map((x) => x[0] ? '<i style="width:' + (x[0] / U.items.length * 100) + '%;background:' + x[1] + '" title="' + x[2] + ': ' + x[0] + '"></i>' : '').join('') + '</div></div>' + (U.bsOpen ? batchReport(byId) : '')
+    }
     let part = 0
     U.items.forEach((it) => {
       if (it.part !== part) { part = it.part; const xs = U.items.filter((x) => x.part === part); const who = xs[0].assignee && xs.every((x) => x.assignee === xs[0].assignee) ? xs[0].assignee : '', ppl = ((U.data && U.data.profiles) || []).filter((x) => x.status === 'active')
-        o += '<div class="acc-part"><span>PART ' + part + ' — items ' + xs[0].pos + '-' + xs[xs.length - 1].pos + '. ' + s.gap_min + '-' + s.gap_max + ' min gap between each publication.</span><span class="acc-partb"><label><span class="sr">Who publishes part ' + part + '</span><select aria-label="Who publishes part ' + part + '" onchange="ACU.assign(' + part + ',this.value)"><option value="">Hand to…</option>' + ppl.map((x) => '<option value="' + x.id + '"' + (x.id === who ? ' selected' : '') + '>' + h(x.name || x.email || 'member') + '</option>').join('') + '</select></label><button class="sm" onclick="ACU.cpPart(' + part + ')">Copy part</button><button class="sm" onclick="ACU.waPart(' + part + ')" title="Open WhatsApp with this part ready to send">WhatsApp</button></span></div>' }
+        const pDone = xs.every((x) => FIN.includes(A.itemState(x, byId)))
+        o += '<div class="acc-part' + (pDone ? ' acc-pdone' : '') + '"><span>' + (pDone ? '✓ ' : '') + 'PART ' + part + ' — items ' + xs[0].pos + '-' + xs[xs.length - 1].pos + '. ' + s.gap_min + '-' + s.gap_max + ' min gap between each publication.</span><span class="acc-partb"><label><span class="sr">Who publishes part ' + part + '</span><select aria-label="Who publishes part ' + part + '" onchange="ACU.assign(' + part + ',this.value)"><option value="">Hand to…</option>' + ppl.map((x) => '<option value="' + x.id + '"' + (x.id === who ? ' selected' : '') + '>' + h(x.name || x.email || 'member') + '</option>').join('') + '</select></label><button class="sm" onclick="ACU.cpPart(' + part + ')">Copy part</button><button class="sm" onclick="ACU.waPart(' + part + ')" title="Open WhatsApp with this part ready to send">WhatsApp</button></span></div>' }
       const stt = A.itemState(it, byId), ch = ST_CH[stt] || [stt, 'mut'], needLink = (stt === 'planned' || stt === 'pushed') && it.piece_id, L = Object.assign({}, it, { code: it.code || A.brandCode(bName(it.brand_id)), brand_name: bName(it.brand_id) }), open = U.open[it.id]
       o += '<div class="acc-it acc-ty-' + it.type + '" draggable="true" data-id="' + it.id + '" ondragstart="ACU.dragS(event)" ondragover="event.preventDefault()" ondrop="ACU.dragD(event)">'
         + '<div class="row" style="margin:0;align-items:flex-start;gap:8px"><span class="acc-grip" aria-hidden="true" title="Drag to move">&#8942;&#8942;</span><div style="flex:1;min-width:0"><div><b>' + it.pos + '. ' + h(A.head(L)) + '</b></div><div class="s">~' + A.hhmm(it.at, s.tz_min) + ' · ' + h(bName(it.brand_id)) + (it.src === 'draft' && !it.task_id ? ' · approved draft (becomes a task when pushed)' : '') + '</div></div><span class="chip ' + ch[1] + '">' + ch[0] + '</span></div>'
         + '<div class="acc-body' + (open ? ' on' : '') + '" onclick="ACU.open[\'' + it.id + '\']=!ACU.open[\'' + it.id + '\'];draw(true)">' + h(A.itemText(Object.assign({}, L, { at: null }), s.tz_min).split('\n').slice(1).join('\n').trim()) + '</div>'
-        + (needLink ? '<div class="row acc-link"><input id="accl_' + it.id + '" type="url" inputmode="url" placeholder="Published? Paste the Reddit link here" aria-label="Reddit link of item ' + it.pos + '" onkeydown="if(event.key===\'Enter\')ACU.linkIn(\'' + it.id + '\')"><button class="sm p" id="acclb_' + it.id + '" onclick="ACU.linkIn(\'' + it.id + '\')">Done</button></div>' : '')
+        + (needLink ? '<div class="row acc-link"><input id="accl_' + it.id + '" type="url" inputmode="url" placeholder="Published? Paste the Reddit link here" aria-label="Reddit link of item ' + it.pos + '" onkeydown="if(event.key===\'Enter\')ACU.linkIn(\'' + it.id + '\')"><button class="sm p" id="acclb_' + it.id + '" onclick="ACU.linkIn(\'' + it.id + '\')">Done</button><button class="sm" onclick="ACU.delIn(\'' + it.id + '\')" title="Published, but Reddit removed it. Counts as deleted, never planned again. No link needed.">Posted, but deleted</button><button class="sm" onclick="ACU.fixIn(\'' + it.id + '\')" title="Back to drafts with a red note. Not planned again until someone presses Resolve.">Needs changes</button><button class="sm" onclick="ACU.skipIn(\'' + it.id + '\')" title="Not done today. It leaves today\'s plan and goes back in the queue for another day.">Skipped</button></div>' : '')
+        + ((stt === 'planned' || stt === 'pushed') && !it.piece_id && it.draft_id ? '<div class="row acc-link"><button class="sm" onclick="ACU.fixIn(\'' + it.id + '\')" title="Back to drafts with a red note. Not planned again until someone presses Resolve.">Needs changes</button><button class="sm" onclick="ACU.skipIn(\'' + it.id + '\')" title="Not done today. It leaves today\'s plan and goes back in the queue for another day.">Skipped</button></div>' : '')
+        + (it.piece_id && ['published', 'live', 'deleted'].includes(stt) ? '<div class="row acc-link"><span class="s" style="flex:1">Wrong? You can undo it or change the link.</span><button class="sm" onclick="ACU.undoIn(\'' + it.id + '\')" title="Removes the link and puts it back to not published, as if Done was never pressed">Undo</button><button class="sm" onclick="ACU.chLink(\'' + it.id + '\')" title="Paste the correct link">Change link</button></div>' : '')
         + '<div class="row acc-btns"><button class="sm" title="Move up" aria-label="Move item ' + it.pos + ' up" onclick="ACU.mv(\'' + it.id + '\',-1)">&uarr;</button><button class="sm" title="Move down" aria-label="Move item ' + it.pos + ' down" onclick="ACU.mv(\'' + it.id + '\',1)">&darr;</button><button class="sm" onclick="ACU.swap(\'' + it.id + '\')">Swap</button><button class="sm" onclick="ACU.rm(\'' + it.id + '\')">Remove</button><button class="sm" onclick="ACU.cp1(\'' + it.id + '\')">Copy</button>' + (stt === 'planned' || stt === 'pushed' ? '<button class="sm" onclick="ACU.edit(\'' + it.id + '\')">' + (U.ed === it.id ? 'Close' : 'Edit text') + '</button>' : '') + '</div>'
         + (U.ed === it.id ? '<div class="acc-ed">' + (it.type === 'post' ? '<label><span class="s">Post title</span><input id="acce_title" value="' + h(it.title || '') + '" style="width:100%"></label>' : '') + '<label><span class="s">' + (it.type === 'post' ? 'Post text' : 'Comment text') + '</span><textarea id="acce_body" rows="5" style="width:100%">' + h(it.body || '') + '</textarea></label><div class="row" style="margin:6px 0 0"><button class="p sm" onclick="ACU.saveEd(\'' + it.id + '\')">Save</button><span class="s">Also changes the task' + (it.draft_id && !it.task_id ? ' (approved draft)' : '') + ', so the team publishes this text.</span></div></div>' : '') + '</div>'
     })
@@ -645,7 +1015,11 @@
   function brandBox(bid) {
     if (!staff()) return ''
     if (!U.data) { if (U.err) return ''; loadAll().then(() => { if (ST.bid === bid) redraw() }); return '<div class="cb acc-box"><b>Accountability</b> <span class="s">loading…</span></div>' }
-    const w = (U.res && U.res.brands || []).find((b) => b.brand.id === bid)
+    // fresh numbers while the brand page is open (links pasted by the team show up here)
+    if (Date.now() - (U.bbAt || 0) > 60000 && !U.bbBusy) { U.bbAt = Date.now(); U.bbBusy = true; loadAll(true).then(() => { U.bbBusy = false; U.resAll = null; if (ST.bid === bid && ST.tab === 'brands' && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))) draw(true) }, () => { U.bbBusy = false }) }
+    // progress is shown for every brand with targets, also brands left out of the daily plan (e.g. a team member works it from the brand page)
+    if (!U.resAll || U.resAllFor !== U.data) { try { const inp = input(); inp.choices = null; inp.set = Object.assign({}, inp.set, { plan_choices: null }); U.resAll = A.build(inp); U.resAllFor = U.data } catch (e) { U.resAll = U.res } }
+    const w = (U.resAll && U.resAll.brands || []).find((b) => b.brand.id === bid) || (U.res && U.res.brands || []).find((b) => b.brand.id === bid)
     if (!w) return ''
     let o = '<div class="cb acc-box"><div class="row" style="margin:0;align-items:center">' + dot(w.none ? 'none' : w.status) + '<b>Accountability</b><span class="s">' + h(w.reason) + '</span><span style="flex:1"></span><button class="sm" onclick="ACU.editT(\'' + bid + '\',1)">' + (w.none ? 'Set weekly targets' : 'Edit targets') + '</button><button class="sm" onclick="ST.tab=\'acc\';ST.bid=null;draw()">Open Accountability partner</button></div>'
     if (!w.none) o += '<div class="acc-gs">' + A.TYPES.filter((k) => w.q[k].target).map((k) => bar(w.q[k], TL[k], '')).join('') + '</div>'
@@ -892,7 +1266,7 @@
     'html[data-theme=dark] .acc-al-problem{background:#3b1820;color:#f6c9d0;border-color:#6d2a36}html[data-theme=dark] .acc-al-warning,html[data-theme=dark] .acc-notes{background:#3a2f16;color:#f2dab3;border-color:#715e35}html[data-theme=dark] .acc-msg,html[data-theme=dark] .acc-al-info{background:#16383D;color:#d5ecee}',
     'html[data-theme=dark] .acc-part{color:#ff9a6a}html[data-theme=dark] .acc-light{border-color:#3d4543}',
     '@media (max-width:640px){.acc-lights{grid-template-columns:1fr}.acc-ty-post_comment{margin-left:8px}.acc-push{font-size:14px}}',
-    '.acc-chbs{display:grid;gap:10px;margin-top:12px}.acc-chbs.all .acc-chb{display:none}.acc-chb{border:1px solid var(--ln,#d7e2e1);border-radius:12px;padding:12px 14px}.acc-chb.on{border-color:var(--bl)}.acc-chb-more{display:none;margin-top:6px}.acc-chb.on .acc-chb-more{display:block}.acc-chb-lim{display:flex;flex-wrap:wrap;gap:12px;margin-top:10px}.acc-chb-lim label{display:flex;flex-direction:column;gap:4px}.acc-chb-lim input{width:110px;min-height:44px}.acc-left ul{margin:6px 0 0 18px;padding:0}.acc-left li{margin:2px 0}#acc_ch .acc-efoot{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}@media (max-width:640px){.acc-chb-lim input{width:96px}#acc_ch .acc-efoot .row{width:100%}#acc_ch .acc-efoot .row button{flex:1}}html[data-theme=dark] .acc-chb{border-color:#2a3b3e}',
+    '.acc-who.all{display:none}.acc-chbs{display:grid;gap:10px;margin-top:12px}.acc-chbs.all .acc-chb{display:none}.acc-chb{border:1px solid var(--ln,#d7e2e1);border-radius:12px;padding:12px 14px}.acc-chb.on{border-color:var(--bl)}.acc-chb-more{display:none;margin-top:6px}.acc-chb.on .acc-chb-more{display:block}.acc-chb-lim{display:flex;flex-wrap:wrap;gap:12px;margin-top:10px}.acc-chb-lim label{display:flex;flex-direction:column;gap:4px}.acc-chb-lim input{width:110px;min-height:44px}.acc-left ul{margin:6px 0 0 18px;padding:0}.acc-left li{margin:2px 0}#acc_ch .acc-efoot{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}@media (max-width:640px){.acc-chb-lim input{width:96px}#acc_ch .acc-efoot .row{width:100%}#acc_ch .acc-efoot .row button{flex:1}}html[data-theme=dark] .acc-chb{border-color:#2a3b3e}',
     '.acc-bplan{margin-top:10px;padding-top:10px;border-top:1px solid var(--ln,#e3ebea)}.acc-bpl{margin:6px 0 0 18px;padding:0}.acc-bpl li{margin:3px 0;font-size:14px}html[data-theme=dark] .acc-bplan{border-color:#2a3b3e}',
     '.acc-link{margin:8px 0 0;gap:6px;flex-wrap:nowrap}.acc-link input{flex:1;min-width:0;min-height:40px}.acc-undo{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:9998;background:#0E2A2E;color:#fff;border-radius:12px;padding:10px 12px;display:flex;gap:10px;align-items:center;box-shadow:0 10px 30px rgba(0,0,0,.3);max-width:calc(100% - 24px)}.acc-undo button{background:#fff;color:#0E2A2E}',
     '.acc-part{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}.acc-partb{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.acc-partb select{min-height:36px;font-size:14px}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}',
@@ -905,12 +1279,15 @@
   /* ---------- buttons ---------- */
   let dragId = null
   Object.assign(U, {
-    view, brandBox, reload: async () => { U.data = null; U.err = ''; await loadAll(true); redraw() }, make: () => makePlan(false), chooser, chGo, pasteLinks, matchLinks, linkIn, undoRm, undoBar, assign, startDay, todayBox, workLeft, cpPart: (n) => copy(partText(n), 'Part ' + n + ' copied'), waPart: (n) => { window.open('https://wa.me/?text=' + encodeURIComponent(partText(n)).slice(0, 7000), '_blank', 'noopener') }, addTasks, addItems, brandPlan, addBrandPlan, chAll: (on) => { const e = document.getElementById('acc_chbs'); if (e) { e.classList.toggle('all', on); if (!on) e.querySelectorAll('.acc-chb-on').forEach((x) => { x.checked = true; x.closest('.acc-chb').classList.add('on') }) } }, chReset: () => { U.chDraft = A.choicesOf({}); U.choices = null; redraw() }, push: pushToday, snooze, mv: move, rm: removeItem, swap: swapItem, dl,
+    delIn, fixIn, skipIn, undoIn, chLink, nextBatch, whoPick, bsToggle: () => { U.bsOpen = !U.bsOpen; redraw() }, ruleTxt: async (t) => { if (!confirm('Tell the planner: "' + t + '"?')) return false; await addRule(t); toast('The planner will ' + t); redraw(); return true }, RD, rdFile, rdRead, rdSet, rdApply, rdClear: () => { RD.rows = null; RD.text = ''; RD.loose = []; RD.err = ''; redraw() },
+    pastToggle: () => { U.pastOpen = !U.pastOpen; if (U.pastOpen) U.past = null; redraw() }, pastView, pastDel, pastCopy: (n) => { const p = (U.past || []).find((x) => x.id === U.pastId); if (p) copy(pastPart(p, n), 'Part ' + n + ' copied') },
+    view, brandBox, reload: async () => { U.data = null; U.err = ''; await loadAll(true); redraw() }, make: () => makePlan(false), chooser, chGo, pasteLinks, matchLinks, linkIn, undoRm, undoBar, assign, startDay, todayBox, workLeft, cpPart: (n) => copy(partText(n), 'Part ' + n + ' copied'), waPart: (n) => { window.open('https://wa.me/?text=' + encodeURIComponent(partText(n)).slice(0, 7000), '_blank', 'noopener') }, addTasks, addItems, brandPlan, addBrandPlan, chAll: (on) => { const w = document.getElementById('acc_who'); if (w) w.classList.toggle('all', on); const e = document.getElementById('acc_chbs'); if (e) { e.classList.toggle('all', on); if (!on) e.querySelectorAll('.acc-chb-on').forEach((x) => { x.checked = true; x.closest('.acc-chb').classList.add('on') }) } }, chReset: () => { U.chDraft = A.choicesOf({}); U.choices = null; redraw() }, push: pushToday, snooze, mv: move, rm: removeItem, swap: swapItem, dl,
     copy: () => copy(text(), 'Today\'s plan copied'), cp1: (id) => { const it = itemsLabelled().find((x) => x.id === id); if (it) copy(A.itemText(it, set().tz_min), 'Item ' + it.pos + ' copied') },
-    editT: (bid, onBrand) => { U.tg = U.tg === bid ? null : bid; redraw(); setTimeout(() => { const e = document.getElementById('acc_tg'); if (e) e.scrollIntoView({ block: 'center', behavior: 'smooth' }) }, 60) },
+    editT: (bid, onBrand) => { U.tg = U.tg === bid ? null : bid; U.smode = null; redraw(); setTimeout(() => { const e = document.getElementById('acc_tg'); if (e) e.scrollIntoView({ block: 'center', behavior: 'smooth' }) }, 60) },
     preview: async (ch) => { U.msg = 'Making the preview…'; redraw(); try { await sb.functions.invoke('acc-plan', { body: { mode: 'preview', choices: ch || U.choices || null } }) } catch (e) {} const r = await sb.from('acc_settings').select('v').eq('k', 'preview').maybeSingle(); U.pv = r.data && r.data.v; U.msg = U.pv ? '' : 'Could not make the preview. Try again.'; redraw() },
     rep, rw: '', rb: '', rdel: false, dismiss, trashPlan, arrange: arrangePlan, saveEd: saveEdit, ed: null,
     edit: (id) => { U.ed = U.ed === id ? null : id; redraw() },
+    smChange: (v) => { const t = tmap()[U.tg]; const g = (k) => document.getElementById('acct_' + k); if (t) { ;['posts', 'cpp_min', 'cpp_max', 'comments', 'replies', 'buffer'].forEach((k) => { const e = g(k); if (e) t[k] = e.value === '' ? null : +e.value }); const e = g('end_on'); if (e) t.end_on = e.value || null } U.smode = v; redraw() },
     perChange: (v) => { // keep what was typed, switch the period, draw the form again
       let t = tmap()[U.tg]; if (!t) { t = { brand_id: U.tg, _new: true }; U.data.targets = (U.data.targets || []).concat([t]) }
       const g = (k) => document.getElementById('acct_' + k)
@@ -922,5 +1299,49 @@
     saveT: saveTarget, saveSet: saveSettings, rule: () => addRule(), dropRule, load: loadAll, popup, makePlan,
     dragS: (e) => { dragId = e.currentTarget.dataset.id; e.currentTarget.classList.add('drag'); try { e.dataTransfer.setData('text/plain', dragId) } catch (x) {} },
     dragD: (e) => { e.preventDefault(); const to = e.currentTarget.dataset.id; if (dragId && to) dropTo(dragId, to); dragId = null },
+  })
+
+  /* ---------- every button on this page: one press only, shows what it is doing, then what it did ---------- */
+  const BL = {
+    linkIn: ['Saving…', 'Saved ✓'], undoIn: ['Undoing…', 'Undone ✓'], nextBatch: ['Planning the next batch…', 'Added ✓'], ruleTxt: ['Saving…', 'Saved ✓'], chLink: [null, null], delIn: ['Marking…', 'Marked deleted ✓'], fixIn: ['Sending back…', 'Sent back ✓'], skipIn: ['Skipping…', 'Skipped ✓'],
+    swap: ['Swapping…', 'Swapped ✓'], rm: ['Removing…', 'Removed ✓'], undoRm: ['Bringing back…', 'Brought back ✓'], mv: [null, null], arrange: ['Arranging…', 'Arranged ✓'],
+    copy: [null, 'Copied ✓'], cp1: [null, 'Copied ✓'], cpPart: [null, 'Copied ✓'], cpPv: [null, 'Copied ✓'], pastCopy: [null, 'Copied ✓'], waPart: ['Opening…', 'Opened ✓'],
+    dl: ['Preparing…', 'Downloaded ✓'], make: ['Making the plan…', 'Plan made ✓'], makePlan: ['Making the plan…', 'Plan made ✓'], push: ['Pushing…', 'Pushed ✓'], startDay: ['Starting…', 'Started ✓'],
+    chGo: ['Saving…', 'Saved ✓'], chReset: [null, 'Reset ✓'], saveT: ['Saving…', 'Saved ✓'], saveSet: ['Saving…', 'Saved ✓'], saveEd: ['Saving…', 'Saved ✓'], rule: ['Adding…', 'Added ✓'], dropRule: ['Removing…', 'Removed ✓'],
+    assign: ['Handing over…', 'Handed over ✓'], dismiss: ['Dismissing…', 'Dismissed ✓'], snooze: ['Snoozing…', 'Snoozed ✓'], trashPlan: ['Removing the plan…', 'Removed ✓'], preview: ['Making the preview…', 'Preview ready ✓'],
+    reload: ['Refreshing…', 'Refreshed ✓'], rdRead: ['Reading…', 'Read ✓'], rdApply: ['Applying…', 'Applied ✓'], pasteLinks: ['Saving…', 'Saved ✓'], pastDel: ['Deleting…', 'Deleted ✓'], pastView: [null, null],
+    brandPlan: ['Making…', 'Done ✓'], addItems: ['Adding…', 'Added ✓'], addTasks: ['Adding…', 'Added ✓'], addBrandPlan: ['Adding…', 'Added ✓'], rep: ['Working…', 'Done ✓'], again: ['Working…', 'Done ✓'],
+  }
+  const running = new Set()
+  function flash(btn, txt, back) { if (!btn || !btn.isConnected) return; btn.textContent = txt; btn.classList.add('is-done'); setTimeout(() => { if (btn.isConnected) { btn.innerHTML = back; btn.classList.remove('is-done') } }, 1800) }
+  Object.keys(BL).forEach((k) => {
+    const fn = U[k]; if (typeof fn !== 'function' || fn._g) return
+    const g = function (...args) {
+      const ev = window.event, btn = ev && ev.target && ev.target.closest ? ev.target.closest('button,.btn') : null
+      const key = k + ':' + args.filter((a) => a == null || typeof a !== 'object').join(',')
+      if (running.has(key)) return // pressed again while still working: ignored
+      const [work, done] = BL[k], back = btn ? btn.innerHTML : ''
+      // watch for "cancel" in a question, or an error message, so "done" is only shown when it was really done
+      let stopped = false; const oc = window.confirm, op = window.prompt, oa = window.alert
+      window.confirm = (m) => { const r = oc.call(window, m); if (!r) stopped = true; return r }
+      window.prompt = (m, d) => { const r = op.call(window, m, d); if (r === null) stopped = true; return r }
+      window.alert = (m) => { stopped = true; return oa.call(window, m) }
+      const undo = () => { window.confirm = oc; window.prompt = op; window.alert = oa }
+      let res
+      try { res = fn.apply(this, args) } catch (e) { undo(); toast('Something went wrong: ' + (e.message || e)); return }
+      if (!res || typeof res.then !== 'function') { undo(); if (btn && done && !stopped && res !== false) flash(btn, done, back); return res }
+      running.add(key)
+      if (btn) { btn.disabled = true; btn.classList.add('is-busy'); btn.setAttribute('aria-busy', 'true'); if (work) btn.textContent = work }
+      return res.then((v) => {
+        undo(); running.delete(key)
+        if (btn && btn.isConnected) { btn.disabled = false; btn.classList.remove('is-busy'); btn.removeAttribute('aria-busy'); if (done && !stopped && v !== false) flash(btn, done, back); else btn.innerHTML = back }
+        return v
+      }, (e) => {
+        undo(); running.delete(key)
+        if (btn && btn.isConnected) { btn.disabled = false; btn.classList.remove('is-busy'); btn.removeAttribute('aria-busy'); btn.innerHTML = back }
+        toast('That did not work: ' + String((e && e.message) || e).slice(0, 140))
+      })
+    }
+    g._g = 1; U[k] = g
   })
 })()
