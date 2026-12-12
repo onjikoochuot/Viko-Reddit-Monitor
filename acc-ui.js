@@ -216,21 +216,31 @@
     const pc = (typeof pieceOf === 'function' && pieceOf(it.piece_id)) || { id: it.piece_id, kind: it.type === 'post' ? 'post' : 'comment' }
     if (typeof fullLink === 'function') v = fullLink(v)
     if (typeof linkOk === 'function') { v = await linkOk(pc, v); if (!v) return }
-    const btn = document.getElementById('acclb_' + id); if (btn) { btn.disabled = true; btn.textContent = 'Saving…' }
-    const r = await sb.rpc('submit_link', { pid: it.piece_id, u: v }); if (r.error) { if (btn) { btn.disabled = false; btn.textContent = 'Done' } return alert(r.error.message) }
-    try { await sb.rpc('acc_tick') } catch (e) {}
-    try { if (typeof load === 'function') await load() } catch (e) {}
-    await loadAll(true); toast('Item ' + it.pos + ': link saved. The checker confirms it is live.'); redraw()
+    const r = await sb.rpc('submit_link', { pid: it.piece_id, u: v }); if (r.error) return alert(r.error.message)
+    // fast: show it at once, then refresh quietly in the background (no whole-app reload)
+    localPiece(it.piece_id, { url: v, status: 'checking', published_at: new Date().toISOString() })
+    toast('Item ' + it.pos + ': link saved. The checker confirms it is live.'); redraw()
+    bgSync(it.piece_id)
+    return true
+  }
+  function localPiece(pid, ch) {
+    const ps = (U.data && U.data.pieces) || []; const p = ps.find((x) => x.id === pid); if (p) Object.assign(p, ch)
+    try { if (typeof pieceOf === 'function') { const g = pieceOf(pid); if (g) Object.assign(g, ch) } } catch (e) {}
+  }
+  let bgT = 0
+  function bgSync(pid) {
+    try { if (pid && typeof pieceSync === 'function') pieceSync(pid) } catch (e) {}
+    clearTimeout(bgT); bgT = setTimeout(async () => { try { await sb.rpc('acc_tick') } catch (e) {} try { await loadAll(true); redraw() } catch (e) {} }, 1500)
   }
   /* posted but deleted: counts as deleted, no link needed, never planned again */
   async function delIn(id) {
     const it = U.items.find((x) => x.id === id); if (!it || !it.piece_id) return
     const why = prompt('Item ' + it.pos + ': mark as posted, but deleted by Reddit?\n\nIt counts as deleted and is never planned again. No link needed.\n\nOptional: what happened (removed by mods, spam filter...)?', ''); if (why === null) return
     const r = await sb.rpc('piece_mark_deleted', { pid: it.piece_id, note: why || null }); if (r.error) return alert(r.error.message)
-    try { await sb.rpc('acc_tick') } catch (e) {}
-    await sb.from('acc_items').update({ status: 'deleted' }).eq('id', it.id)
-    try { if (typeof pieceSync === 'function') pieceSync(it.piece_id) } catch (e) {}
-    await loadAll(true); toast('Item ' + it.pos + ': marked as posted, but deleted'); redraw()
+    await sb.from('acc_items').update({ status: 'deleted' }).eq('id', it.id); it.status = 'deleted'
+    localPiece(it.piece_id, { status: 'removed', url: (piecesById()[it.piece_id] || {}).url || ((it.thread || 'https://www.reddit.com/') + '#marked-deleted'), published_at: new Date().toISOString() })
+    toast('Item ' + it.pos + ': marked as posted, but deleted'); redraw(); bgSync(it.piece_id)
+    return true
   }
   /* needs changes: back to drafts with a red note; the planner skips it until Resolve is pressed */
   async function fixIn(id) {
@@ -241,8 +251,8 @@
     const kids = it.type === 'post' ? U.items.filter((x) => x.parent_pos === it.pos) : [], gone = [it].concat(kids)
     const d = await sb.from('acc_items').delete().in('id', gone.map((x) => x.id)); if (d.error) return alert(d.error.message)
     U.items = U.items.filter((x) => !gone.includes(x)); try { await saveOrder() } catch (e) {}
-    try { if (it.piece_id && typeof pieceSync === 'function') pieceSync(it.piece_id) } catch (e) {}
-    await loadAll(true); toast('Item ' + it.pos + ': sent back for changes' + (kids.length ? ' (with its ' + kids.length + ' comment' + (kids.length > 1 ? 's' : '') + ')' : '')); redraw()
+    if (it.piece_id) localPiece(it.piece_id, { fix_at: new Date().toISOString(), fix_note: why || 'Needs changes' })
+    bgSync(it.piece_id); toast('Item ' + it.pos + ': sent back for changes' + (kids.length ? ' (with its ' + kids.length + ' comment' + (kids.length > 1 ? 's' : '') + ')' : '')); redraw()
   }
   /* skipped: back in the queue for another day */
   async function skipIn(id, quiet) {
@@ -1154,5 +1164,49 @@
     saveT: saveTarget, saveSet: saveSettings, rule: () => addRule(), dropRule, load: loadAll, popup, makePlan,
     dragS: (e) => { dragId = e.currentTarget.dataset.id; e.currentTarget.classList.add('drag'); try { e.dataTransfer.setData('text/plain', dragId) } catch (x) {} },
     dragD: (e) => { e.preventDefault(); const to = e.currentTarget.dataset.id; if (dragId && to) dropTo(dragId, to); dragId = null },
+  })
+
+  /* ---------- every button on this page: one press only, shows what it is doing, then what it did ---------- */
+  const BL = {
+    linkIn: ['Saving…', 'Saved ✓'], delIn: ['Marking…', 'Marked deleted ✓'], fixIn: ['Sending back…', 'Sent back ✓'], skipIn: ['Skipping…', 'Skipped ✓'],
+    swap: ['Swapping…', 'Swapped ✓'], rm: ['Removing…', 'Removed ✓'], undoRm: ['Bringing back…', 'Brought back ✓'], mv: [null, null], arrange: ['Arranging…', 'Arranged ✓'],
+    copy: [null, 'Copied ✓'], cp1: [null, 'Copied ✓'], cpPart: [null, 'Copied ✓'], cpPv: [null, 'Copied ✓'], pastCopy: [null, 'Copied ✓'], waPart: ['Opening…', 'Opened ✓'],
+    dl: ['Preparing…', 'Downloaded ✓'], make: ['Making the plan…', 'Plan made ✓'], makePlan: ['Making the plan…', 'Plan made ✓'], push: ['Pushing…', 'Pushed ✓'], startDay: ['Starting…', 'Started ✓'],
+    chGo: ['Saving…', 'Saved ✓'], chReset: [null, 'Reset ✓'], saveT: ['Saving…', 'Saved ✓'], saveSet: ['Saving…', 'Saved ✓'], saveEd: ['Saving…', 'Saved ✓'], rule: ['Adding…', 'Added ✓'], dropRule: ['Removing…', 'Removed ✓'],
+    assign: ['Handing over…', 'Handed over ✓'], dismiss: ['Dismissing…', 'Dismissed ✓'], snooze: ['Snoozing…', 'Snoozed ✓'], trashPlan: ['Removing the plan…', 'Removed ✓'], preview: ['Making the preview…', 'Preview ready ✓'],
+    reload: ['Refreshing…', 'Refreshed ✓'], rdRead: ['Reading…', 'Read ✓'], rdApply: ['Applying…', 'Applied ✓'], pasteLinks: ['Saving…', 'Saved ✓'], pastDel: ['Deleting…', 'Deleted ✓'], pastView: [null, null],
+    brandPlan: ['Making…', 'Done ✓'], addItems: ['Adding…', 'Added ✓'], addTasks: ['Adding…', 'Added ✓'], addBrandPlan: ['Adding…', 'Added ✓'], rep: ['Working…', 'Done ✓'], again: ['Working…', 'Done ✓'],
+  }
+  const running = new Set()
+  function flash(btn, txt, back) { if (!btn || !btn.isConnected) return; btn.textContent = txt; btn.classList.add('is-done'); setTimeout(() => { if (btn.isConnected) { btn.innerHTML = back; btn.classList.remove('is-done') } }, 1800) }
+  Object.keys(BL).forEach((k) => {
+    const fn = U[k]; if (typeof fn !== 'function' || fn._g) return
+    const g = function (...args) {
+      const ev = window.event, btn = ev && ev.target && ev.target.closest ? ev.target.closest('button,.btn') : null
+      const key = k + ':' + args.filter((a) => a == null || typeof a !== 'object').join(',')
+      if (running.has(key)) return // pressed again while still working: ignored
+      const [work, done] = BL[k], back = btn ? btn.innerHTML : ''
+      // watch for "cancel" in a question, or an error message, so "done" is only shown when it was really done
+      let stopped = false; const oc = window.confirm, op = window.prompt, oa = window.alert
+      window.confirm = (m) => { const r = oc.call(window, m); if (!r) stopped = true; return r }
+      window.prompt = (m, d) => { const r = op.call(window, m, d); if (r === null) stopped = true; return r }
+      window.alert = (m) => { stopped = true; return oa.call(window, m) }
+      const undo = () => { window.confirm = oc; window.prompt = op; window.alert = oa }
+      let res
+      try { res = fn.apply(this, args) } catch (e) { undo(); toast('Something went wrong: ' + (e.message || e)); return }
+      if (!res || typeof res.then !== 'function') { undo(); if (btn && done && !stopped && res !== false) flash(btn, done, back); return res }
+      running.add(key)
+      if (btn) { btn.disabled = true; btn.classList.add('is-busy'); btn.setAttribute('aria-busy', 'true'); if (work) btn.textContent = work }
+      return res.then((v) => {
+        undo(); running.delete(key)
+        if (btn && btn.isConnected) { btn.disabled = false; btn.classList.remove('is-busy'); btn.removeAttribute('aria-busy'); if (done && !stopped && v !== false) flash(btn, done, back); else btn.innerHTML = back }
+        return v
+      }, (e) => {
+        undo(); running.delete(key)
+        if (btn && btn.isConnected) { btn.disabled = false; btn.classList.remove('is-busy'); btn.removeAttribute('aria-busy'); btn.innerHTML = back }
+        toast('That did not work: ' + String((e && e.message) || e).slice(0, 140))
+      })
+    }
+    g._g = 1; U[k] = g
   })
 })()
