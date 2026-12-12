@@ -3,7 +3,9 @@
   "private": true,
   "description": "Local test tools only. Not part of the website.",
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
     "@playwright/test": "1.55.1",
-    "deno": "2.1.4"
+    "deno": "2.1.4",
+    "esbuild": "^0.28.2"
   }
 }
