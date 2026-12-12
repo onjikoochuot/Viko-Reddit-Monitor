@@ -1015,7 +1015,11 @@
   function brandBox(bid) {
     if (!staff()) return ''
     if (!U.data) { if (U.err) return ''; loadAll().then(() => { if (ST.bid === bid) redraw() }); return '<div class="cb acc-box"><b>Accountability</b> <span class="s">loading…</span></div>' }
-    const w = (U.res && U.res.brands || []).find((b) => b.brand.id === bid)
+    // fresh numbers while the brand page is open (links pasted by the team show up here)
+    if (Date.now() - (U.bbAt || 0) > 60000 && !U.bbBusy) { U.bbAt = Date.now(); U.bbBusy = true; loadAll(true).then(() => { U.bbBusy = false; U.resAll = null; if (ST.bid === bid && ST.tab === 'brands' && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))) draw(true) }, () => { U.bbBusy = false }) }
+    // progress is shown for every brand with targets, also brands left out of the daily plan (e.g. a team member works it from the brand page)
+    if (!U.resAll || U.resAllFor !== U.data) { try { const inp = input(); inp.choices = null; inp.set = Object.assign({}, inp.set, { plan_choices: null }); U.resAll = A.build(inp); U.resAllFor = U.data } catch (e) { U.resAll = U.res } }
+    const w = (U.resAll && U.resAll.brands || []).find((b) => b.brand.id === bid) || (U.res && U.res.brands || []).find((b) => b.brand.id === bid)
     if (!w) return ''
     let o = '<div class="cb acc-box"><div class="row" style="margin:0;align-items:center">' + dot(w.none ? 'none' : w.status) + '<b>Accountability</b><span class="s">' + h(w.reason) + '</span><span style="flex:1"></span><button class="sm" onclick="ACU.editT(\'' + bid + '\',1)">' + (w.none ? 'Set weekly targets' : 'Edit targets') + '</button><button class="sm" onclick="ST.tab=\'acc\';ST.bid=null;draw()">Open Accountability partner</button></div>'
     if (!w.none) o += '<div class="acc-gs">' + A.TYPES.filter((k) => w.q[k].target).map((k) => bar(w.q[k], TL[k], '')).join('') + '</div>'
