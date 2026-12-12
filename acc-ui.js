@@ -244,6 +244,125 @@
     try { if (it.piece_id && typeof pieceSync === 'function') pieceSync(it.piece_id) } catch (e) {}
     await loadAll(true); toast('Item ' + it.pos + ': sent back for changes' + (kids.length ? ' (with its ' + kids.length + ' comment' + (kids.length > 1 ? 's' : '') + ')' : '')); redraw()
   }
+  /* skipped: back in the queue for another day */
+  async function skipIn(id, quiet) {
+    const it = U.items.find((x) => x.id === id); if (!it) return
+    const kids = it.type === 'post' ? U.items.filter((x) => x.parent_pos === it.pos) : [], gone = [it].concat(kids)
+    const d = await sb.from('acc_items').delete().in('id', gone.map((x) => x.id)); if (d.error) return alert(d.error.message)
+    U.items = U.items.filter((x) => !gone.includes(x)); try { await saveOrder() } catch (e) {}
+    if (!quiet) { toast('Item ' + it.pos + ' skipped: back in the queue for another day'); redraw() }
+  }
+
+  /* ---------- report reader: paste or upload what was done; it fills the plan by itself ---------- */
+  const RD = { text: '', rows: null, loose: [], busy: '', ai: true, err: '' }
+  function readerItems() {
+    const byId = piecesById()
+    return U.items.map((it) => {
+      const L = Object.assign({}, it, { code: it.code || A.brandCode(bName(it.brand_id)), brand_name: bName(it.brand_id) })
+      const par = it.parent_pos ? U.items.find((x) => x.pos === it.parent_pos) : null, pp = par && byId[par.piece_id]
+      const pc = it.piece_id && byId[it.piece_id]
+      return { key: it.id, pos: it.pos, label: String(A.head(L)).split(' — ')[0], type: it.type, sub: it.sub, title: it.title || '', thread: it.thread || '', parentPos: it.parent_pos, postUrl: (pp && pp.url) || it.thread || '', hasLink: !!(pc && pc.url), brand: bName(it.brand_id) }
+    })
+  }
+  const RD_ACT = { link: 'Save link (published)', deleted: 'Posted, but deleted', fix: 'Needs changes', skip: 'Skipped (back to queue)', none: 'Leave as it is' }
+  const RD_ST = { live: ['Published', 'ok'], deleted: ['Deleted', 'bad'], issue: ['Issue', 'warn'], skipped: ['Skipped', 'mut'], pending: ['Pending', 'mut'] }
+  function defAct(r, x) {
+    if (r.status === 'deleted') return x && !x.pieceOk ? 'fix' : 'deleted'
+    if (r.status === 'issue') return 'fix'
+    if (r.status === 'skipped') return 'skip'
+    if (r.status === 'live') return r.url && x && !x.hasLink ? 'link' : 'none'
+    return 'none'
+  }
+  const nAct = () => (RD.rows || []).filter((r) => r.on !== false && r.act !== 'none').length
+  function readerHtml() {
+    let o = '<details class="acc-pl acc-rd"' + (U.rdOpen ? ' open' : '') + ' ontoggle="ACU.rdOpen=this.open"><summary><b>Report what was done</b> <span class="s">paste a report, chat, table or list of links, or upload a Word, PDF or text file: it fills the plan by itself</span></summary>'
+    o += '<textarea id="acc_rd" rows="7" style="width:100%" placeholder="Paste anything: a WhatsApp message, a report from a team member or an AI, a table, a list of links. Messy is fine. Example: Item 4 removed by mods. Items 8 and 12 skipped. VRE C10 live https://reddit.com/...">' + h(RD.text) + '</textarea>'
+    o += '<div class="row" style="margin:8px 0 0;align-items:center"><label class="btn" style="cursor:pointer">Upload a file<input type="file" accept=".docx,.pdf,.txt,.md,.csv,.tsv,.html,.htm,.xlsx,.xls,.json,.rtf" style="display:none" onchange="ACU.rdFile(this)"></label>'
+      + '<label><input type="checkbox" id="acc_rd_ai"' + (RD.ai ? ' checked' : '') + ' onchange="ACU.RD.ai=this.checked"> Also read it with AI (a few cents)</label><span style="flex:1"></span>'
+      + '<button class="p" onclick="ACU.rdRead()"' + (RD.busy ? ' disabled' : '') + '>' + (RD.busy ? h(RD.busy) : 'Read it') + '</button></div>'
+    if (RD.err) o += '<div class="warn" style="margin-top:8px">' + h(RD.err) + '</div>'
+    if (RD.rows) {
+      const xs = readerItems(), byKey = {}; xs.forEach((x) => { byKey[x.key] = x })
+      if (!RD.rows.length) o += '<p class="s">The report did not clearly mention any item of today\'s plan. Nothing will change.</p>'
+      else {
+        o += '<p class="s" style="margin-top:12px"><b>' + RD.rows.length + ' item' + (RD.rows.length === 1 ? '' : 's') + ' found.</b> Check each line, change anything that is wrong, then press Apply. Items the report does not mention stay as they are.</p><div class="acc-rdt">'
+        RD.rows.forEach((r, i) => {
+          const x = byKey[r.key] || {}, st = RD_ST[r.status] || [r.status, 'mut'], it = U.items.find((y) => y.id === r.key) || {}
+          const acts = Object.keys(RD_ACT).filter((k) => (k !== 'link' && k !== 'deleted') || it.piece_id)
+          o += '<div class="acc-rdr"><label class="acc-rdc"><input type="checkbox" ' + (r.on !== false ? 'checked ' : '') + 'onchange="ACU.rdSet(' + i + ',\'on\',this.checked)" aria-label="Apply item ' + r.pos + '"></label>'
+            + '<div class="acc-rdm"><div><b>' + r.pos + '. ' + h(r.label) + '</b> <span class="s">' + h(x.brand || '') + '</span> <span class="chip ' + st[1] + '">' + st[0] + '</span>' + (r.ai && r.ai !== r.status ? ' <span class="chip warn" title="The AI read this item differently">AI says: ' + h((RD_ST[r.ai] || [r.ai])[0]) + '</span>' : '') + (r.sure === 'check' ? ' <span class="chip warn">check this</span>' : r.sure === 'ai' ? ' <span class="chip mut">found by AI</span>' : '') + (x.hasLink ? ' <span class="s">(already has its link)</span>' : '') + '</div>'
+            + (r.note ? '<div class="s acc-rdq">“' + h(r.note) + '”</div>' : '')
+            + '<div class="row" style="margin:6px 0 0"><select onchange="ACU.rdSet(' + i + ',\'act\',this.value)" aria-label="What to do with item ' + r.pos + '">' + acts.map((k) => '<option value="' + k + '"' + (r.act === k ? ' selected' : '') + '>' + RD_ACT[k] + '</option>').join('') + '</select>'
+            + (it.piece_id && !x.hasLink ? '<input value="' + h(r.url || '') + '" placeholder="Reddit link (needed to save as published)" style="flex:1;min-width:220px" onchange="ACU.rdSet(' + i + ',\'url\',this.value.trim())" aria-label="Link for item ' + r.pos + '">' : '') + '</div></div></div>'
+        })
+        o += '</div><div class="row" style="margin:10px 0 0"><button class="p" onclick="ACU.rdApply()"' + (RD.busy ? ' disabled' : '') + '>Apply ' + nAct() + ' change' + (nAct() === 1 ? '' : 's') + '</button><button onclick="ACU.rdClear()">Clear</button></div>'
+      }
+      if (RD.loose.length) o += '<div class="acc-notes" style="margin-top:10px"><b>Links that match no item of today\'s plan:</b><ul>' + RD.loose.slice(0, 15).map((l) => '<li>' + h(l.url) + '</li>').join('') + '</ul></div>'
+    }
+    return o + '</details>'
+  }
+  async function rdFile(inp) {
+    const f = inp.files && inp.files[0]; if (!f) return
+    RD.busy = 'Reading ' + f.name + '…'; RD.err = ''; redraw()
+    try {
+      const n = f.name.toLowerCase(), buf = await f.arrayBuffer(); let t = ''
+      if (/\.docx$/.test(n)) {
+        await lsc(MJ); t = (await mammoth.extractRawText({ arrayBuffer: buf })).value
+        try { const html = (await mammoth.convertToHtml({ arrayBuffer: buf })).value; const doc = new DOMParser().parseFromString(html, 'text/html'); const rows = [...doc.querySelectorAll('tr')].map((tr) => '| ' + [...tr.children].map((c) => c.textContent.trim()).join(' | ') + ' |'); const links = [...doc.querySelectorAll('a[href]')].map((a) => a.textContent.trim() + ' ' + a.href); if (rows.length) t += '\n\n' + rows.join('\n'); if (links.length) t += '\n\n' + links.join('\n') } catch (e) {}
+      } else if (/\.pdf$/.test(n)) t = await fqPdfText(buf)
+      else if (/\.xlsx?$/.test(n)) {
+        if (!window.XLSX) await new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'; sc.onload = res; sc.onerror = rej; document.head.appendChild(sc) })
+        const wb = XLSX.read(buf, { type: 'array' }); t = wb.SheetNames.map((sn) => XLSX.utils.sheet_to_csv(wb.Sheets[sn], { FS: ' | ' }).split('\n').map((l) => '| ' + l + ' |').join('\n')).join('\n')
+      } else if (/\.html?$/.test(n)) {
+        const doc = new DOMParser().parseFromString(new TextDecoder().decode(buf), 'text/html')
+        doc.querySelectorAll('a[href]').forEach((a) => { a.textContent = a.textContent + ' ' + a.href })
+        doc.querySelectorAll('tr').forEach((tr) => { tr.textContent = '| ' + [...tr.children].map((c) => c.textContent.trim()).join(' | ') + ' |\n' })
+        t = doc.body.textContent
+      } else { t = new TextDecoder().decode(buf); if (/\.rtf$/.test(n)) t = t.replace(/\\par[d]?/g, '\n').replace(/\\[a-z]+-?\d* ?|[{}]/g, '') }
+      RD.text = (RD.text ? RD.text + '\n\n' : '') + t; RD.busy = ''; inp.value = ''; U.rdOpen = true; redraw(); await rdRead()
+    } catch (e) { RD.busy = ''; RD.err = 'Could not read that file: ' + (e.message || e); redraw() }
+  }
+  async function rdAi(items, text) {
+    let eng = null; try { eng = await apiCall({ op: 'engines' }) } catch (e) {}
+    if (eng && eng.real) {
+      try { const d = await apiCall({ op: 'agent', sys: RREAD.aiPrompt(items, text.slice(0, 40000), false), msgs: [{ role: 'user', text: 'Read the report above and answer with the JSON only.' }], tools: [] }); if (d && d.ok !== false && d.text) return RREAD.aiParse(d.text, items) } catch (e) {}
+    }
+    const head = RREAD.aiPrompt(items, '', true), room = Math.max(500, 1950 - head.length), parts = RREAD.chunks(text, room).slice(0, 12), out = []
+    for (let i = 0; i < parts.length; i++) { RD.busy = 'AI is reading (' + (i + 1) + ' of ' + parts.length + ')…'; redraw(); try { const d = await apiCall({ op: 'ask', prompt: head + parts[i] }, null, { retry: 0 }); out.push(...RREAD.aiParse(d && d.answer, items)) } catch (e) {} }
+    return out
+  }
+  async function rdRead() {
+    const box = document.getElementById('acc_rd'); if (box) RD.text = box.value
+    if (!RD.text.trim()) return alert('Paste the report first, or upload a file.')
+    const items = readerItems(); RD.err = ''
+    let res = RREAD.read(RD.text, items)
+    if (RD.ai) { RD.busy = 'AI is reading…'; redraw(); try { const ai = await rdAi(items, RD.text); res = RREAD.merge(res, ai) } catch (e) { RD.err = 'The AI could not read it this time (' + (e.message || e) + '). The built-in reader\'s answer is shown.' } }
+    const byKey = {}; items.forEach((x) => { byKey[x.key] = x })
+    res.rows.forEach((r) => { const it = U.items.find((y) => y.id === r.key) || {}; if (byKey[r.key]) byKey[r.key].pieceOk = !!it.piece_id; r.act = defAct(r, byKey[r.key]); r.on = r.act !== 'none' })
+    RD.rows = res.rows; RD.loose = res.loose; RD.busy = ''; U.rdOpen = true; redraw()
+  }
+  function rdSet(i, k, v) { const r = RD.rows && RD.rows[i]; if (!r) return; r[k] = v; if (k === 'url' && v && r.act === 'none') { r.act = 'link'; r.on = true; redraw() } if (k !== 'url') redraw() }
+  async function rdApply() {
+    const todo = (RD.rows || []).filter((r) => r.on !== false && r.act !== 'none'); if (!todo.length) return alert('Nothing ticked to apply.')
+    if (!confirm('Apply ' + todo.length + ' change' + (todo.length === 1 ? '' : 's') + ' to today\'s plan?\n\n' + todo.map((r) => '#' + r.pos + ' ' + r.label + ': ' + RD_ACT[r.act]).join('\n').slice(0, 1500))) return
+    RD.busy = 'Applying…'; redraw()
+    const bad = []; let ok = 0
+    for (const r of todo) {
+      const it = U.items.find((y) => y.id === r.key); if (!it) continue
+      try {
+        const url = r.url ? (typeof fullLink === 'function' ? fullLink(r.url) : r.url) : ''
+        const pc = it.piece_id && piecesById()[it.piece_id]
+        if (r.act === 'link') { if (!url) { bad.push('#' + r.pos + ': no link to save'); continue } const x = await sb.rpc('submit_link', { pid: it.piece_id, u: url }); if (x.error) throw x.error }
+        else if (r.act === 'deleted') { if (url && !(pc && pc.url)) await sb.rpc('submit_link', { pid: it.piece_id, u: url }); const x = await sb.rpc('piece_mark_deleted', { pid: it.piece_id, note: r.note ? r.note.slice(0, 200) : null }); if (x.error) throw x.error; await sb.from('acc_items').update({ status: 'deleted' }).eq('id', it.id) }
+        else if (r.act === 'fix') { const x = it.piece_id ? await sb.rpc('piece_flag', { pid: it.piece_id, note: (r.note || 'Needs changes').slice(0, 300) }) : it.draft_id ? await sb.rpc('draft_flag', { did: it.draft_id, note: (r.note || 'Needs changes').slice(0, 300) }) : { error: { message: 'no draft to send back' } }; if (x.error) throw x.error; await skipIn(it.id, true) }
+        else if (r.act === 'skip') await skipIn(it.id, true)
+        ok++
+      } catch (e) { bad.push('#' + r.pos + ': ' + (e.message || e)) }
+    }
+    try { await sb.rpc('acc_tick') } catch (e) {} try { if (typeof load === 'function') await load() } catch (e) {}
+    RD.busy = ''; RD.rows = null; RD.text = ''; RD.loose = []; U.rdOpen = false; await loadAll(true); redraw(); toast(ok + ' change' + (ok === 1 ? '' : 's') + ' applied')
+    if (bad.length) alert('Some changes were not made:\n\n' + bad.join('\n').slice(0, 1500))
+  }
   /* swap: another piece of work of the same brand and type that is not in the plan yet */
   async function swapItem(id) {
     const it = U.items.find((x) => x.id === id); if (!it || !U.data) return
@@ -598,7 +717,7 @@
     if (U.items.length) o += '<button onclick="ACU.copy()">Copy all</button>' + '<button onclick="ACU.dl(\'txt\')">Text</button><button onclick="ACU.dl(\'doc\')">Word</button><button onclick="ACU.dl(\'pdf\')">PDF</button>'
     o += '</div>'
     if (U.chOpen && !U.chSet) o += choicesHtml()
-    if (U.items.length && p && p.status !== 'ready') o += '<details class="acc-pl"' + (U.plOpen ? ' open' : '') + ' ontoggle="ACU.plOpen=this.open"><summary><b>Paste all of today\'s links at once</b> <span class="s">each link finds its plan item by itself</span></summary><textarea id="acc_pl" rows="5" style="width:100%" placeholder="Paste the links of everything published today, in any order, one per line"></textarea><div class="row" style="margin:6px 0 0"><button class="p" onclick="ACU.pasteLinks()">Match and save</button></div></details>'
+    if (U.items.length && p) o += readerHtml()
     if (U.pv) o += '<div class="acc-pv"><div class="row" style="margin:0"><b>Preview of ' + h(fmtD(U.pv.day)) + ': ' + U.pv.n + ' items</b><span class="s">nothing saved or pushed</span><span style="flex:1"></span><button class="sm" onclick="ACU.cpPv()">Copy</button><button class="sm" onclick="ACU.pv=null;draw()">Close</button></div><pre>' + h(U.pv.text) + '</pre></div>'
     if (!p) return o + '<p class="s">No plan yet for today. It is made by itself at 07:00 Nairobi once a brand has targets, or press <b>Make today\'s plan</b>.</p></div>'
     const sm = p.summary || {}
@@ -617,8 +736,8 @@
       o += '<div class="acc-it acc-ty-' + it.type + '" draggable="true" data-id="' + it.id + '" ondragstart="ACU.dragS(event)" ondragover="event.preventDefault()" ondrop="ACU.dragD(event)">'
         + '<div class="row" style="margin:0;align-items:flex-start;gap:8px"><span class="acc-grip" aria-hidden="true" title="Drag to move">&#8942;&#8942;</span><div style="flex:1;min-width:0"><div><b>' + it.pos + '. ' + h(A.head(L)) + '</b></div><div class="s">~' + A.hhmm(it.at, s.tz_min) + ' · ' + h(bName(it.brand_id)) + (it.src === 'draft' && !it.task_id ? ' · approved draft (becomes a task when pushed)' : '') + '</div></div><span class="chip ' + ch[1] + '">' + ch[0] + '</span></div>'
         + '<div class="acc-body' + (open ? ' on' : '') + '" onclick="ACU.open[\'' + it.id + '\']=!ACU.open[\'' + it.id + '\'];draw(true)">' + h(A.itemText(Object.assign({}, L, { at: null }), s.tz_min).split('\n').slice(1).join('\n').trim()) + '</div>'
-        + (needLink ? '<div class="row acc-link"><input id="accl_' + it.id + '" type="url" inputmode="url" placeholder="Published? Paste the Reddit link here" aria-label="Reddit link of item ' + it.pos + '" onkeydown="if(event.key===\'Enter\')ACU.linkIn(\'' + it.id + '\')"><button class="sm p" id="acclb_' + it.id + '" onclick="ACU.linkIn(\'' + it.id + '\')">Done</button><button class="sm" onclick="ACU.delIn(\'' + it.id + '\')" title="Published, but Reddit removed it. Counts as deleted, never planned again. No link needed.">Posted, but deleted</button><button class="sm" onclick="ACU.fixIn(\'' + it.id + '\')" title="Back to drafts with a red note. Not planned again until someone presses Resolve.">Needs changes</button></div>' : '')
-        + ((stt === 'planned' || stt === 'pushed') && !it.piece_id && it.draft_id ? '<div class="row acc-link"><button class="sm" onclick="ACU.fixIn(\'' + it.id + '\')" title="Back to drafts with a red note. Not planned again until someone presses Resolve.">Needs changes</button></div>' : '')
+        + (needLink ? '<div class="row acc-link"><input id="accl_' + it.id + '" type="url" inputmode="url" placeholder="Published? Paste the Reddit link here" aria-label="Reddit link of item ' + it.pos + '" onkeydown="if(event.key===\'Enter\')ACU.linkIn(\'' + it.id + '\')"><button class="sm p" id="acclb_' + it.id + '" onclick="ACU.linkIn(\'' + it.id + '\')">Done</button><button class="sm" onclick="ACU.delIn(\'' + it.id + '\')" title="Published, but Reddit removed it. Counts as deleted, never planned again. No link needed.">Posted, but deleted</button><button class="sm" onclick="ACU.fixIn(\'' + it.id + '\')" title="Back to drafts with a red note. Not planned again until someone presses Resolve.">Needs changes</button><button class="sm" onclick="ACU.skipIn(\'' + it.id + '\')" title="Not done today. It leaves today\'s plan and goes back in the queue for another day.">Skipped</button></div>' : '')
+        + ((stt === 'planned' || stt === 'pushed') && !it.piece_id && it.draft_id ? '<div class="row acc-link"><button class="sm" onclick="ACU.fixIn(\'' + it.id + '\')" title="Back to drafts with a red note. Not planned again until someone presses Resolve.">Needs changes</button><button class="sm" onclick="ACU.skipIn(\'' + it.id + '\')" title="Not done today. It leaves today\'s plan and goes back in the queue for another day.">Skipped</button></div>' : '')
         + '<div class="row acc-btns"><button class="sm" title="Move up" aria-label="Move item ' + it.pos + ' up" onclick="ACU.mv(\'' + it.id + '\',-1)">&uarr;</button><button class="sm" title="Move down" aria-label="Move item ' + it.pos + ' down" onclick="ACU.mv(\'' + it.id + '\',1)">&darr;</button><button class="sm" onclick="ACU.swap(\'' + it.id + '\')">Swap</button><button class="sm" onclick="ACU.rm(\'' + it.id + '\')">Remove</button><button class="sm" onclick="ACU.cp1(\'' + it.id + '\')">Copy</button>' + (stt === 'planned' || stt === 'pushed' ? '<button class="sm" onclick="ACU.edit(\'' + it.id + '\')">' + (U.ed === it.id ? 'Close' : 'Edit text') + '</button>' : '') + '</div>'
         + (U.ed === it.id ? '<div class="acc-ed">' + (it.type === 'post' ? '<label><span class="s">Post title</span><input id="acce_title" value="' + h(it.title || '') + '" style="width:100%"></label>' : '') + '<label><span class="s">' + (it.type === 'post' ? 'Post text' : 'Comment text') + '</span><textarea id="acce_body" rows="5" style="width:100%">' + h(it.body || '') + '</textarea></label><div class="row" style="margin:6px 0 0"><button class="p sm" onclick="ACU.saveEd(\'' + it.id + '\')">Save</button><span class="s">Also changes the task' + (it.draft_id && !it.task_id ? ' (approved draft)' : '') + ', so the team publishes this text.</span></div></div>' : '') + '</div>'
     })
@@ -1016,7 +1135,7 @@
   /* ---------- buttons ---------- */
   let dragId = null
   Object.assign(U, {
-    delIn, fixIn,
+    delIn, fixIn, skipIn, RD, rdFile, rdRead, rdSet, rdApply, rdClear: () => { RD.rows = null; RD.text = ''; RD.loose = []; RD.err = ''; redraw() },
     pastToggle: () => { U.pastOpen = !U.pastOpen; if (U.pastOpen) U.past = null; redraw() }, pastView, pastDel, pastCopy: (n) => { const p = (U.past || []).find((x) => x.id === U.pastId); if (p) copy(pastPart(p, n), 'Part ' + n + ' copied') },
     view, brandBox, reload: async () => { U.data = null; U.err = ''; await loadAll(true); redraw() }, make: () => makePlan(false), chooser, chGo, pasteLinks, matchLinks, linkIn, undoRm, undoBar, assign, startDay, todayBox, workLeft, cpPart: (n) => copy(partText(n), 'Part ' + n + ' copied'), waPart: (n) => { window.open('https://wa.me/?text=' + encodeURIComponent(partText(n)).slice(0, 7000), '_blank', 'noopener') }, addTasks, addItems, brandPlan, addBrandPlan, chAll: (on) => { const e = document.getElementById('acc_chbs'); if (e) { e.classList.toggle('all', on); if (!on) e.querySelectorAll('.acc-chb-on').forEach((x) => { x.checked = true; x.closest('.acc-chb').classList.add('on') }) } }, chReset: () => { U.chDraft = A.choicesOf({}); U.choices = null; redraw() }, push: pushToday, snooze, mv: move, rm: removeItem, swap: swapItem, dl,
     copy: () => copy(text(), 'Today\'s plan copied'), cp1: (id) => { const it = itemsLabelled().find((x) => x.id === id); if (it) copy(A.itemText(it, set().tz_min), 'Item ' + it.pos + ' copied') },
