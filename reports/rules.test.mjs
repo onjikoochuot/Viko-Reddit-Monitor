@@ -163,3 +163,16 @@ test('retry rules: network, proxy, blocks and not-sure are retried; deleted and 
   for (const r of ['Comment is no longer live (removed or deleted)', 'No post link', 'Link is not a Reddit comment link', 'The comment is live, so it is not in a deleted-only report', 'Needs manual check: not proven deleted to a logged-out visitor, so it is not called deleted']) assert.ok(!R.retryable(r), r)
   assert.ok(R.isProxyError('net::ERR_SOCKS_CONNECTION_FAILED')); assert.ok(!R.isProxyError('Timeout 45000ms exceeded'))
 })
+
+test('a changed or undone link starts fresh: what was found for the old link does not count any more', () => {
+  const now = Date.parse('2026-12-12T10:00:00Z'), t = (d) => now - d * 864e5, old = { t: t(9), s: 'removed', m: 'marked by hand: posted but deleted' }, T = (h) => R.truthOf(h, new Date(now - 36e5).toISOString(), now).s
+  for (const m of ['link changed', 'link changed (share link)', 'link changed by the team member', 'undone by hand: back to not published', 'post is live again: back in the queue', 'post is live again: checking this comment', 'post undone: back in the queue']) {
+    assert.notEqual(T([old, { t: t(8), s: 'checking', m }]), 'removed', m)
+    assert.equal(T([old, { t: t(8), s: 'checking', m }, { t: t(1), s: 'live', m: 'page check: shown' }]), 'live', m)
+  }
+  assert.equal(T([old]), 'removed')
+})
+test('a comment under a removed post counts as deleted, as the app shows it', () => {
+  const now = Date.parse('2026-12-12T10:00:00Z'), c = { t: now - 2 * 864e5, s: 'removed', m: 'comment irrelevant as post was removed' }
+  assert.equal(R.truthOf([{ t: now - 9 * 864e5, s: 'live', m: 'page check: shown' }, c], null, now).s, 'removed')
+})
