@@ -2,6 +2,11 @@
   "name": "viko-dev-tools",
   "private": true,
   "description": "Local test tools only. Not part of the website.",
+  "scripts": {
+    "test": "npm run test:unit && npm run test:pages",
+    "test:unit": "node --test acc.test.mjs importer.test.mjs reader.test.mjs sql.test.mjs ../reports/",
+    "test:pages": "playwright test --workers=1"
+  },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.3",
     "@playwright/test": "1.55.1",
