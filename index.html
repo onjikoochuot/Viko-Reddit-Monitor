@@ -5607,7 +5607,7 @@ async function bootClient(tok){
   let m='';try{m=localStorage.getItem('rm_sbmin')||''}catch(e){}setMin(!!m);new MutationObserver(fix).observe(nv,{childList:true});fix()};
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go()})();
 </script>
-<script src="viko-agent.js?v=3"></script><script src="accountability.js?v=11"></script><script src="report-reader.js?v=1"></script><script src="acc-ui.js?v=22"></script><script src="pwa.js?v=1"></script><script src="ui.js?v=1"></script><script src="fixes.js?v=1">
+<script src="viko-agent.js?v=3"></script><script src="accountability.js?v=11"></script><script src="report-reader.js?v=1"></script><script src="acc-ui.js?v=23"></script><script src="pwa.js?v=1"></script><script src="ui.js?v=1"></script><script src="fixes.js?v=1">
 /* the import preview learns from the owner's corrections (brand, kind): saved as learned_rules for the next reading */
 ;['impBrand','impKind'].forEach(n=>{const f0=window[n];if(typeof f0!=='function')return;window[n]=function(i){let b=null;try{const t=impT(i);b=t?JSON.parse(JSON.stringify(t)):null}catch(e){}const r=f0.apply(this,arguments);try{const t2=impT(i);if(b&&t2&&IMPX.learnFix)IMPX.learnFix(b,t2).forEach(x=>lrSave(x.kind,x.key,x.rule))}catch(e){}return r}});
 </script><script src="ui-next-views.js?v=3"></script></body></html>

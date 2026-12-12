@@ -508,6 +508,24 @@
   }
 
   /* ---------- targets and settings ---------- */
+  /* where a target starts counting: the brand's own count, the last client report, or a date */
+  function startOf(b, mode, t) {
+    const rd = (typeof roundOf === 'function' && roundOf(b.id)) || null, fromR = rd && rd.from ? A.dayOf(Date.parse(rd.from)) : ''
+    const cr = ((ST.bmap && ST.bmap[b.id]) || b).created_at
+    if (mode === 'brand') return { d: fromR || (cr ? A.dayOf(Date.parse(cr)) : ''), why: fromR ? 'counting since ' + fdd(fromR) + ' (from "Start counting again" on the brand page)' : 'the brand has never restarted its count, so from when the brand was added' }
+    if (mode === 'report') { const lr = (U.lastRep || {})[b.id]; if (lr === undefined) { loadLastRep(b); return { d: '', why: 'looking up the last report…' } } return lr ? { d: A.dayOf(Date.parse(lr)), why: 'the last client report, made ' + fdd(A.dayOf(Date.parse(lr))) } : { d: fromR || '', why: 'no report made yet, so it follows the brand\'s own count' } }
+    return { d: (t && (t.start_fixed !== undefined ? t.start_fixed : t.start_on)) || '', why: '' }
+  }
+  const fdd = (d) => { try { return new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) } catch (e) { return d } }
+  async function loadLastRep(b) { U.lastRep = U.lastRep || {}; if (U.lastRep[b.id] !== undefined) return; U.lastRep[b.id] = null; try { const r = await sb.from('report_jobs').select('created_at').eq('brand_name', b.name).order('created_at', { ascending: false }).limit(1); U.lastRep[b.id] = (r.data && r.data[0] && r.data[0].created_at) || '' } catch (e) { U.lastRep[b.id] = '' } redraw() }
+  function startHtml(b, t, per) {
+    const mode = U.smode != null && U.tg === b.id ? U.smode : (t.start_mode || 'brand'), so = startOf(b, mode, t)
+    const opt = (k, l) => '<option value="' + k + '"' + (mode === k ? ' selected' : '') + '>' + l + '</option>'
+    return '<div class="acc-num acc-start"><span class="acc-lb">Count from' + (per === 'total' ? '' : ' <i>optional</i>') + '</span>'
+      + '<select id="acct_start_mode" onchange="ACU.smChange(this.value)">' + opt('brand', 'The brand\'s own count (follows Start counting again)') + opt('report', 'The day of the last client report') + opt('date', 'A date I choose') + '</select>'
+      + (mode === 'date' ? '<input id="acct_start_on" type="date" value="' + h(so.d) + '" aria-label="Start date">' : '<input id="acct_start_on" type="date" value="' + h(so.d) + '" disabled aria-label="Start date (automatic)">')
+      + (so.why ? '<span class="s">' + (so.d ? 'Starts ' + fdd(so.d) + ': ' + h(so.why) : h(so.why.charAt(0).toUpperCase() + so.why.slice(1))) + '. It moves by itself when that changes.</span>' : '<span class="s">Work published from this day counts toward the target.</span>') + '</div>'
+  }
   async function saveTarget(bid) {
     const g = (k) => document.getElementById('acct_' + k), n = (k) => Math.max(0, Math.round(+((g(k) || {}).value || 0)))
     const days = [...document.querySelectorAll('.acc-day input:checked')].map((x) => +x.value)
@@ -517,12 +535,13 @@
     if (bad.some(Boolean)) { const f = document.querySelector('.acc-err:not([hidden])'); if (f) f.scrollIntoView({ block: 'center', behavior: 'smooth' }); return }
     const btn = document.getElementById('acct_save'); if (btn) { btn.disabled = true; btn.textContent = 'Saving…' }
     const cmin = n('cpp_min'), cmax = Math.max(cmin, n('cpp_max'))
-    const period = (g('period') || {}).value || 'week'; let st0 = g('start_on').value || null, en0 = g('end_on').value || null
+    const period = (g('period') || {}).value || 'week', smode = (g('start_mode') || {}).value || 'date'; let st0 = g('start_on').value || null, en0 = g('end_on').value || null
+    const tOld = tmap()[bid] || {}; if (smode !== 'date') st0 = (tOld.start_fixed !== undefined ? tOld.start_fixed : tOld.start_on) || st0
     if (period === 'total' && !en0) { st0 = st0 || today(); en0 = A.addDays(st0, 29); toast('A total needs an end date: set to 30 days (' + st0 + ' to ' + en0 + '). Change it any time.') }
     const row = { brand_id: bid, period, on: g('on').checked, code: (g('code').value || '').trim().toUpperCase().slice(0, 8) || null, posts: n('posts'), cpp_min: cmin, cpp_max: cmax, comments: n('comments'), replies: n('replies'),
-      week_start: +g('week_start').value, days: days.length ? days : [1, 2, 3, 4, 5, 6], start_on: st0, end_on: en0, buffer: g('buffer').value === '' ? null : n('buffer'), updated_at: new Date().toISOString(), updated_by: me.id }
+      week_start: +g('week_start').value, days: days.length ? days : [1, 2, 3, 4, 5, 6], start_on: st0, start_mode: smode, end_on: en0, buffer: g('buffer').value === '' ? null : n('buffer'), updated_at: new Date().toISOString(), updated_by: me.id }
     const r = await sb.from('acc_targets').upsert(row); if (r.error) { if (btn) { btn.disabled = false; btn.textContent = 'Save targets' } return alert('Could not save the targets: ' + r.error.message) }
-    U.tg = null; await loadAll(true); toast('Targets saved'); redraw()
+    U.tg = null; U.smode = null; await loadAll(true); toast('Targets saved'); redraw()
   }
   async function saveSettings() {
     const g = (k) => (document.getElementById('accs_' + k) || {}).value
@@ -690,7 +709,7 @@
         + num('comments', 'Comments on existing threads', 0) + num('replies', 'Replies to comments', 0, 'optional') + '</div>')
       + sec(3, 'When to work', '<div class="acc-day" role="group" aria-labelledby="acct_days_lb" aria-describedby="acct_days_err"><span class="acc-lb" id="acct_days_lb">Working days</span><div class="acc-chips">' + [1, 2, 3, 4, 5, 6, 0].map((i) => '<label class="acc-chip"><input type="checkbox" value="' + i + '"' + (days.includes(i) ? ' checked' : '') + '><span>' + DN[i] + '</span></label>').join('') + '</div><p class="acc-err" id="acct_days_err" role="alert" hidden></p></div>'
         + '<div class="acc-tiles"><label class="acc-num"><span class="acc-lb">Week starts on</span><select id="acct_week_start">' + DN.map((d, i) => '<option value="' + i + '"' + (+v('week_start', 1) === i ? ' selected' : '') + '>' + d + '</option>').join('') + '</select></label>'
-        + '<label class="acc-num"><span class="acc-lb">Starts on' + (per === 'total' ? '' : ' <i>optional</i>') + '</span><input id="acct_start_on" type="date" value="' + (t.start_on || '') + '"></label><label class="acc-num"><span class="acc-lb">Ends on' + (per === 'total' ? ' <i>needed for a total</i>' : ' <i>optional</i>') + '</span><input id="acct_end_on" type="date" value="' + (t.end_on || '') + '"></label></div>')
+        + startHtml(b, t, per) + '<label class="acc-num"><span class="acc-lb">Ends on' + (per === 'total' ? ' <i>needed for a total</i>' : ' <i>optional</i>') + '</span><input id="acct_end_on" type="date" value="' + (t.end_on || '') + '"></label></div>')
       + sec(4, 'Extras', '<div class="acc-tiles"><label class="acc-num"><span class="acc-lb">Buffer %</span><input id="acct_buffer" type="number" min="0" inputmode="numeric" placeholder="' + s.buffer + '" value="' + (t.buffer == null ? '' : t.buffer) + '"><span class="s">Empty = default ' + s.buffer + '%</span></label>'
         + '<label class="acc-num"><span class="acc-lb">Short code in the plan</span><input id="acct_code" maxlength="8" value="' + h(t.code || A.brandCode(b.name)) + '"></label>'
         + '<label class="acc-on acc-switch"><input id="acct_on" type="checkbox"' + (t.on === false ? '' : ' checked') + '><span class="acc-knob" aria-hidden="true"></span><span><b>Plan this brand</b><span class="s">Off = left out of the daily plan</span></span></label></div>')
@@ -1217,10 +1236,11 @@
     pastToggle: () => { U.pastOpen = !U.pastOpen; if (U.pastOpen) U.past = null; redraw() }, pastView, pastDel, pastCopy: (n) => { const p = (U.past || []).find((x) => x.id === U.pastId); if (p) copy(pastPart(p, n), 'Part ' + n + ' copied') },
     view, brandBox, reload: async () => { U.data = null; U.err = ''; await loadAll(true); redraw() }, make: () => makePlan(false), chooser, chGo, pasteLinks, matchLinks, linkIn, undoRm, undoBar, assign, startDay, todayBox, workLeft, cpPart: (n) => copy(partText(n), 'Part ' + n + ' copied'), waPart: (n) => { window.open('https://wa.me/?text=' + encodeURIComponent(partText(n)).slice(0, 7000), '_blank', 'noopener') }, addTasks, addItems, brandPlan, addBrandPlan, chAll: (on) => { const e = document.getElementById('acc_chbs'); if (e) { e.classList.toggle('all', on); if (!on) e.querySelectorAll('.acc-chb-on').forEach((x) => { x.checked = true; x.closest('.acc-chb').classList.add('on') }) } }, chReset: () => { U.chDraft = A.choicesOf({}); U.choices = null; redraw() }, push: pushToday, snooze, mv: move, rm: removeItem, swap: swapItem, dl,
     copy: () => copy(text(), 'Today\'s plan copied'), cp1: (id) => { const it = itemsLabelled().find((x) => x.id === id); if (it) copy(A.itemText(it, set().tz_min), 'Item ' + it.pos + ' copied') },
-    editT: (bid, onBrand) => { U.tg = U.tg === bid ? null : bid; redraw(); setTimeout(() => { const e = document.getElementById('acc_tg'); if (e) e.scrollIntoView({ block: 'center', behavior: 'smooth' }) }, 60) },
+    editT: (bid, onBrand) => { U.tg = U.tg === bid ? null : bid; U.smode = null; redraw(); setTimeout(() => { const e = document.getElementById('acc_tg'); if (e) e.scrollIntoView({ block: 'center', behavior: 'smooth' }) }, 60) },
     preview: async (ch) => { U.msg = 'Making the preview…'; redraw(); try { await sb.functions.invoke('acc-plan', { body: { mode: 'preview', choices: ch || U.choices || null } }) } catch (e) {} const r = await sb.from('acc_settings').select('v').eq('k', 'preview').maybeSingle(); U.pv = r.data && r.data.v; U.msg = U.pv ? '' : 'Could not make the preview. Try again.'; redraw() },
     rep, rw: '', rb: '', rdel: false, dismiss, trashPlan, arrange: arrangePlan, saveEd: saveEdit, ed: null,
     edit: (id) => { U.ed = U.ed === id ? null : id; redraw() },
+    smChange: (v) => { const t = tmap()[U.tg]; const g = (k) => document.getElementById('acct_' + k); if (t) { ;['posts', 'cpp_min', 'cpp_max', 'comments', 'replies', 'buffer'].forEach((k) => { const e = g(k); if (e) t[k] = e.value === '' ? null : +e.value }); const e = g('end_on'); if (e) t.end_on = e.value || null } U.smode = v; redraw() },
     perChange: (v) => { // keep what was typed, switch the period, draw the form again
       let t = tmap()[U.tg]; if (!t) { t = { brand_id: U.tg, _new: true }; U.data.targets = (U.data.targets || []).concat([t]) }
       const g = (k) => document.getElementById('acct_' + k)
