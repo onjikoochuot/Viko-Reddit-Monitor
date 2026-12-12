@@ -34,16 +34,42 @@
     try { s.tab = st.tab; s.bid = st.bid; s.panel = st.panel; s.asUser = st.asUser; depth = Math.max(0, depth - 1); window.draw(); last = snap(s); setTimeout(() => window.scrollTo(0, st.y || 0), 30) } finally { restoring = false }
     btn()
   })
-  addEventListener('keydown', (e) => { if (e.altKey && e.key === 'ArrowLeft' && depth > 0) { e.preventDefault(); history.back() } })
+  // where Back goes when there is no earlier step: up one level (open panel -> brand -> Brands list -> Overview)
+  function upOf(s) {
+    if (s.asUser) return () => { s.asUser = null }
+    if (s.panel) return () => { s.panel = '' }
+    if (s.bid) return () => { s.bid = null }
+    if (s.tab && s.tab !== 'overview') return () => { s.tab = 'overview'; s.bid = null; s.panel = '' }
+    return null
+  }
+  function goBack() {
+    if (depth > 0) return history.back()
+    const s = S(); const up = s && upOf(s); if (!up) return
+    up(); window.draw(); window.scrollTo(0, 0)
+  }
+  window.rmBack = goBack
+  addEventListener('keydown', (e) => { if (e.altKey && e.key === 'ArrowLeft' && !/INPUT|TEXTAREA|SELECT/.test((e.target && e.target.tagName) || '')) { e.preventDefault(); goBack() } })
   function btn() {
+    if (token()) return // client and work-link pages have their own navigation
     const h = document.querySelector('header'); if (!h) return
     let b = document.getElementById('xback')
     if (!b) {
       b = document.createElement('button'); b.id = 'xback'; b.type = 'button'; b.title = 'Back (Alt+Left)'; b.setAttribute('aria-label', 'Back')
       b.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg><span>Back</span>'
-      b.onclick = () => history.back()
+      b.onclick = goBack
       const logo = h.querySelector('.logo'); h.insertBefore(b, logo || h.firstChild)
     }
-    b.hidden = depth <= 0
+    const s = S(); b.hidden = !(depth > 0 || (s && upOf(s)))
+    // a second Back at the top of the page itself, next to the title (in both designs)
+    const app = document.getElementById('app')
+    if (app && !b.hidden && !app.querySelector('.xback2')) {
+      const k = document.createElement('button'); k.type = 'button'; k.className = 'xback2 sm'; k.onclick = goBack
+      k.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>Back'
+      const ph = app.querySelector('.xph1'); if (ph) ph.insertBefore(k, ph.firstChild); else app.insertBefore(k, app.firstChild)
+    }
   }
+  // the page is redrawn often: put the in-page Back back whenever it disappears
+  const mo = new MutationObserver(() => { const app = document.getElementById('app'); if (app && !app.querySelector('.xback2')) { mo.disconnect(); try { btn() } catch (e) {} watch() } })
+  function watch() { const app = document.getElementById('app'); if (app) mo.observe(app, { childList: true }) }
+  setTimeout(() => { try { btn() } catch (e) {} watch() }, 300)
 })()
