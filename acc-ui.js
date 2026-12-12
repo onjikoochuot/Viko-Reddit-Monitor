@@ -43,51 +43,15 @@
     if (U.plan) { const it = await sb.from('acc_items').select('*').eq('plan_id', U.plan.id).order('pos'); U.items = (it.data || []).map(fromRow) } else U.items = []
   }
   const fromRow = (r) => Object.assign({}, r, { at: r.at ? Date.parse(r.at) : null })
-  const toRow = (it) => { const o = Object.assign({}, it, { at: it.at ? new Date(it.at).toISOString() : null }); delete o._tmp; delete o.updated_at; delete o.brand_name; return o } // brand_name is for the text only, not a column
+  const toRow = (it) => { const o = Object.assign({}, it, { at: it.at ? new Date(it.at).toISOString() : null }); delete o._tmp; delete o._par; delete o.not_before; delete o.updated_at; delete o.brand_name; return o } // brand_name is for the text only, not a column
   function input() {
     const D = U.data, s = Object.assign({}, D.settings || {})
-    if (s.plan_choices) s.plan_choices = resolveWho(s.plan_choices)
-    return { today: today(), now: Date.now(), brands: D.brands, targets: tmap(), tasks: D.tasks, pieces: D.pieces, drafts: D.drafts, waiting: D.waiting || {}, profiles: D.profiles, set: s, choices: U.choices ? resolveWho(U.choices) : null }
+    return { today: today(), now: Date.now(), brands: D.brands, targets: tmap(), tasks: D.tasks, pieces: D.pieces, drafts: D.drafts, waiting: D.waiting || {}, profiles: D.profiles, set: s, me: me && me.id, choices: U.choices || null }
   }
-  /* brands picked by who does the work and by client: worked out again each time, so newly assigned brands follow */
+  /* brands picked by who does the work and by client: worked out again each time (accountability.js, the same rule as the 07:00 plan) */
   const WHO = [['me', 'Me'], ['admins', 'Admins'], ['managers', 'Managers'], ['members', 'Team members'], ['none', 'Nobody yet']]
-  function whoFits(b, who) {
-    if (!who || !who.length) return true
-    // same meaning as "Done by" on the brand page: a brand not given to a team member is the admin's own
-    const ps = (U.data && U.data.profiles) || [], gb = (typeof ST !== 'undefined' && ST.bmap && ST.bmap[b.id]) || {}
-    const access = b.access || gb.access || 'admin', assignee = b.assignee !== undefined ? b.assignee : gb.assignee
-    const given = access === 'member' && !!assignee, u = given ? ps.find((x) => x.id === assignee) : null, role = u ? u.role || '' : ''
-    const meId = me && me.id, meAdmin = me && /admin/.test(me.role || '')
-    return who.some((w) => {
-      if (w === 'me') return (given && assignee === meId) || (!given && access !== 'open' && (meAdmin || assignee === meId))
-      if (w === 'admins') return (!given && access !== 'open') || /admin/.test(role)
-      if (w === 'managers') return /manager/.test(role)
-      if (w === 'members') return given && !!u && !/admin|manager/.test(role)
-      if (w === 'none') return !given && access !== 'open'
-      return given ? assignee === w : (assignee === w && access !== 'open')
-    })
-  }
-
-  const clientOf = (b) => b.client_id || ((typeof ST !== 'undefined' && ST.bmap && ST.bmap[b.id]) || {}).client_id || ''
-  function pickedByFilters(c) { return planBrands().filter((b) => whoFits(b, c.who) && (!c.clients || !c.clients.length || c.clients.includes(clientOf(b)) || (c.clients.includes('-') && !clientOf(b)))) }
-  function resolveWho(c) {
-    if (!c || !((c.who && c.who.length) || (c.clients && c.clients.length))) return c
-    const out = Object.assign({}, c), old = c.brands || {}, now = pickedByFilters(c).map((b) => b.id)
-    if (c.known && c.known.length && Object.keys(old).length) {
-      // your own ticks win; only brands that are new since you saved (and fit) join, and brands moved away from these people/clients leave
-      const known = new Set(c.known), fit = new Set(c.fit || []), nowS = new Set(now); out.brands = {}
-      Object.keys(old).forEach((id) => { if (!(fit.has(id) && !nowS.has(id))) out.brands[id] = old[id] })
-      now.forEach((id) => { if (!known.has(id) && !out.brands[id]) out.brands[id] = { types: null, max: 0, min: 0 } })
-    } else { out.brands = {}; now.forEach((id) => { out.brands[id] = old[id] || { types: null, max: 0, min: 0 } }) }
-    if (!Object.keys(out.brands).length) out.brands = { none: { types: null, max: 0, min: 0 } } // nobody fits: plan nothing rather than everything
-    return out
-  }
-  // keep the saved daily choices in step (the 07:00 plan on the server reads the saved brand list)
-  async function syncWho() {
-    const pc = U.data && U.data.settings && U.data.settings.plan_choices; if (!pc || !admin() || !((pc.who && pc.who.length) || (pc.clients && pc.clients.length))) return
-    const r = resolveWho(pc), a = Object.keys(pc.brands || {}).sort().join(','), b = Object.keys(r.brands || {}).sort().join(',')
-    if (a !== b) { try { await sb.from('acc_settings').upsert({ k: 'plan_choices', v: r, updated_at: new Date().toISOString() }); U.data.settings.plan_choices = r } catch (e) {} }
-  }
+  const whoCtx = () => ({ brands: planBrands().map((b) => Object.assign({}, (typeof ST !== 'undefined' && ST.bmap && ST.bmap[b.id]) || {}, b)), profiles: (U.data && U.data.profiles) || [], me: me && me.id })
+  const pickedByFilters = (c) => A.pickBrands(c, whoCtx()), resolveWho = (c) => A.resolveChoices(c, whoCtx())
   function compute() { if (!U.data) return; try { U.res = A.build(input()) } catch (e) { U.res = null; U.err = 'Could not work out the plan: ' + e.message } }
   const piecesById = () => { const m = {}; ((U.data && U.data.pieces) || []).forEach((p) => { m[p.id] = p }); (ST.pieces || []).forEach((p) => { m[p.id] = Object.assign({}, m[p.id] || {}, p) }); return m }
 
@@ -160,6 +124,7 @@
     const wt = (n) => [...box.querySelectorAll('input[name="' + n + '"]:checked')].map((x) => x.value)
     if (!(document.getElementById('acc_ch_all') || {}).checked) {
       const w = wt('acc_who'), cl = wt('acc_cl'); if (w.length) c.who = w; if (cl.length) c.clients = cl
+      if (w.length || cl.length) c.by = me && me.id // "Me" stays this person, also in the 07:00 plan
       if (w.length || cl.length) { c.known = planBrands().map((b) => b.id); c.fit = pickedByFilters({ who: w, clients: cl }).map((b) => b.id) }
       c.brands = {}; box.querySelectorAll('.acc-chb').forEach((row) => { if (!row.querySelector('.acc-chb-on').checked) return; const id = row.dataset.b, bt = ticks('acc_cht_' + id); c.brands[id] = { types: bt.length && bt.length < ALLT.length ? bt : null, max: +v('acc_chmax_' + id) || 0, min: +v('acc_chmin_' + id) || 0 } })
     }
@@ -195,11 +160,12 @@
       await loadPlan(); redraw(); return fresh.length
     }
     const base = Math.max(0, ...U.items.map((x) => x.pos || 0))
+    const from = Math.ceil((Date.now() + 10 * MIN) / (5 * MIN)) * 5 * MIN // never a time already past
     const pm = {}; fresh.forEach((x, k) => { pm[x.pos] = base + 1 + k }); fresh.forEach((x) => { x.pos = pm[x.pos]; if (x.parent_pos) x.parent_pos = pm[x.parent_pos] || null })
     const nb = (why === 'Next batch' || U.plan.status === 'pushed') ? lastB() + 1 : lastB()
     const rows = fresh.map((x) => { const r = Object.assign(toRow(x), { plan_id: U.plan.id, day: U.plan.day, status: 'planned', batch: nb }); delete r.id; return r })
     const ins = await sb.from('acc_items').insert(rows).select(); if (ins.error) { alert('Could not add to the plan: ' + ins.error.message); await loadPlan(); redraw(); return 0 }
-    ;(ins.data || []).map(fromRow).sort((a, b) => a.pos - b.pos).forEach((m) => U.items.push(m))
+    ;(ins.data || []).map(fromRow).sort((a, b) => a.pos - b.pos).forEach((m) => { m.not_before = from; U.items.push(m) })
     await saveOrder(); return fresh.length
   }
   function itemsOfUnits(us, bid) { // units -> plan items, a post followed by its comments
@@ -222,7 +188,7 @@
   // a plan for one brand with the same choices, ADDED to today's plan (the rest of the plan stays)
   async function addBrandPlan(c) {
     const ids = Object.keys((c && c.brands) || {}); if (!ids.length) return
-    await loadAll(true); const r = A.build(Object.assign(input(), { choices: resolveWho(c) })), used = new Set(U.items.map((x) => x.piece_id).filter(Boolean))
+    await loadAll(true); const r = A.build(Object.assign(A.withoutUsed(input(), U.items), { choices: c })), used = new Set(U.items.map((x) => x.piece_id).filter(Boolean))
     const fresh = freshOf(r.items, used).map((x) => Object.assign({}, x, { pos: 90000 + x.pos, parent_pos: x.parent_pos ? x.parent_pos + 90000 : null }))
     if (!fresh.length) return alert('Nothing new to add for ' + ids.map(bName).join(', ') + ": its work is already in today's plan, or no ready work fits the choices." + ((r.leftText || []).length ? '\n\n' + r.leftText.join('\n') : ''))
     const n = await addItems(fresh, 'Plan for ' + ids.map(bName).join(', ')); if (n) { U.msg = n + ' item' + (n === 1 ? '' : 's') + ' for ' + ids.map(bName).join(', ') + " added to today's plan." + ((r.leftText || []).length ? ' Left out: ' + r.leftText.join('; ') + '.' : ''); toast(U.msg) }
@@ -264,9 +230,9 @@
     const it = U.items.find((x) => x.id === id); if (!it) return
     const kids = it.type === 'post' ? U.items.filter((x) => x.parent_pos === it.pos) : []
     if (kids.length && !confirm('Take item ' + it.pos + ' out of today\'s plan?\n\nIts ' + kids.length + ' comment(s) under the post (items ' + kids.map((k) => k.pos).join(', ') + ') go too.\n\nThe task itself stays in the brand. You can undo this.')) return
-    const gone = [it].concat(kids), at = U.items.indexOf(it), ids = gone.map((x) => x.id); const r = await sb.from('acc_items').delete().in('id', ids); if (r.error) return alert(r.error.message)
+    const gone = [it].concat(kids), at = U.items.indexOf(it), kept = A.takeOut(U.items, gone), no = it.pos, ids = gone.map((x) => x.id); const r = await sb.from('acc_items').delete().in('id', ids); if (r.error) return alert(r.error.message)
     U.items = U.items.filter((x) => !ids.includes(x.id)); await saveOrder()
-    U.undo = { gone: gone.map((x) => Object.assign({}, x)), at, until: Date.now() + 15000 }; undoBar()
+    U.undo = { gone: kept, at, no, until: Date.now() + 15000 }; undoBar()
   }
   /* clear a finished batch away: hidden, nothing deleted; the next plan starts on a clean page */
   async function clearBatch() {
@@ -279,23 +245,24 @@
     const FIN0 = ['published', 'live', 'deleted', 'fix', 'moved', 'dropped'], bz = piecesById()
     const gone = U.items.filter((x) => x.brand_id === bid && !FIN0.includes(A.itemState(x, bz))); if (!gone.length) return
     if (!confirm('Take ' + bName(bid) + ' out of today\'s plan?\n\n' + gone.length + ' item' + (gone.length === 1 ? '' : 's') + ' not published yet go. Done work stays. The tasks stay in the brand.' + (U.plan && U.plan.status === 'pushed' ? '\n\nThe plan was already pushed: tell the team to skip ' + bName(bid) + '.' : '') + '\n\nYou can undo this.')) return
-    const at = U.items.indexOf(gone[0]), ids = gone.map((x) => x.id); const r = await sb.from('acc_items').delete().in('id', ids); if (r.error) return alert(r.error.message)
+    const at = U.items.indexOf(gone[0]), kept = A.takeOut(U.items, gone), ids = gone.map((x) => x.id); const r = await sb.from('acc_items').delete().in('id', ids); if (r.error) return alert(r.error.message)
     U.items = U.items.filter((x) => !ids.includes(x.id)); await saveOrder()
-    U.undo = { gone: gone.map((x) => Object.assign({}, x)), at, until: Date.now() + 15000, label: bName(bid) + ' taken out of today\'s plan (' + gone.length + ' item' + (gone.length === 1 ? '' : 's') + ').' }; undoBar()
+    U.undo = { gone: kept, at, until: Date.now() + 15000, label: bName(bid) + ' taken out of today\'s plan (' + gone.length + ' item' + (gone.length === 1 ? '' : 's') + ').' }; undoBar()
     return true
   }
   // undo the last removal (15 seconds): the items come back where they were
   function undoBar() {
     let el = document.getElementById('acc_undo'); if (!U.undo || Date.now() > U.undo.until) { if (el) el.remove(); return }
     if (!el) { el = document.createElement('div'); el.id = 'acc_undo'; el.className = 'acc-undo'; el.setAttribute('role', 'status'); document.body.appendChild(el) }
-    el.innerHTML = '<span>' + (U.undo.label ? h(U.undo.label) : 'Item ' + h(U.undo.gone[0].pos) + ' taken out of today\'s plan' + (U.undo.gone.length > 1 ? ' (with ' + (U.undo.gone.length - 1) + ' comment' + (U.undo.gone.length > 2 ? 's' : '') + ')' : '') + '.') + '</span><button class="sm" onclick="ACU.undoRm()">Undo</button><button class="sm" aria-label="Close" onclick="ACU.undo=null;ACU.undoBar()">&times;</button>'
+    el.innerHTML = '<span>' + (U.undo.label ? h(U.undo.label) : 'Item ' + h(U.undo.no) + ' taken out of today\'s plan' + (U.undo.gone.length > 1 ? ' (with ' + (U.undo.gone.length - 1) + ' comment' + (U.undo.gone.length > 2 ? 's' : '') + ')' : '') + '.') + '</span><button class="sm" onclick="ACU.undoRm()">Undo</button><button class="sm" aria-label="Close" onclick="ACU.undo=null;ACU.undoBar()">&times;</button>'
     clearTimeout(U.undoT); U.undoT = setTimeout(() => { U.undo = null; undoBar() }, Math.max(0, U.undo.until - Date.now()))
   }
   async function undoRm() {
     const u = U.undo; if (!u || !U.plan) return; U.undo = null; undoBar()
     const rows = u.gone.map((x) => { const r = Object.assign(toRow(x), { plan_id: U.plan.id, day: U.plan.day }); delete r.id; return r })
     const ins = await sb.from('acc_items').insert(rows).select(); if (ins.error) { alert('Could not bring it back: ' + ins.error.message); return }
-    const made = (ins.data || []).map(fromRow).sort((a, b) => a.pos - b.pos); U.items.splice(Math.min(u.at, U.items.length), 0, ...made); await saveOrder(); toast('Brought back')
+    const par = {}; u.gone.forEach((x) => { if (x._par) par[x.pos] = x._par })
+    const made = (ins.data || []).map(fromRow).sort((a, b) => a.pos - b.pos).map((x) => (par[x.pos] ? Object.assign(x, { _par: par[x.pos] }) : x)); U.items = A.bringBack(U.items, made, u.at); await saveOrder(); toast('Brought back')
   }
   // the team member pastes the live link right in the plan: saved on the task like "Done" on the brand page
   async function linkIn(id) {
@@ -353,7 +320,7 @@
   }
   /* the next batch: the same choices, only work that is not in today's plan yet, added after it */
   async function nextBatch(c) {
-    await loadAll(true); const r = A.build(Object.assign(input(), { choices: resolveWho((c && typeof c === 'object' && !c.target) ? c : (U.choices || null)) })), used = new Set(U.items.map((x) => x.piece_id).filter(Boolean))
+    await loadAll(true); const r = A.build(Object.assign(A.withoutUsed(input(), U.items), { choices: (c && typeof c === 'object' && !c.target) ? c : (U.choices || null) })), used = new Set(U.items.map((x) => x.piece_id).filter(Boolean))
     const fresh = freshOf(r.items, used).map((x) => Object.assign({}, x, { pos: 90000 + x.pos, parent_pos: x.parent_pos ? x.parent_pos + 90000 : null }))
     if (!fresh.length) { alert('There is no more ready work for today within your plan settings.' + ((r.leftText || []).length ? '\n\n' + r.leftText.join('\n') : '') + '\n\nAdd work (Find posts, Write a batch, Import) or change the plan settings.'); return false }
     const n = await addItems(fresh, 'Next batch'); if (n) { toast('Next batch: ' + n + ' item' + (n === 1 ? '' : 's') + ' added'); setTimeout(() => { const e = document.querySelector('.acc-it:not(.acc-fin)'); if (e) e.scrollIntoView({ block: 'center', behavior: 'smooth' }) }, 200) }
@@ -400,8 +367,8 @@
   function foldCards() {
     const app = document.getElementById('app'); if (!app || ST.tab !== 'acc') return
     app.querySelectorAll('.cb, .acc-whobar, .acc-prog, details.acc-rd').forEach((c) => {
-      if (c.dataset.fold || c.closest('.acc-it') || c.parentElement.closest('.cb')) return
-      const t = c.querySelector('h2, h3, b, summary'); const key = ((t && t.textContent) || '').trim().replace(/\s+/g, ' ').slice(0, 40); if (!key || c.tagName === 'DETAILS') return
+      if (c.dataset.fold || c.closest('.acc-it') || c.matches('.acc-edit, .acc-past') || c.parentElement.closest('.cb')) return
+      const t = c.querySelector('h2, h3, b, summary'); const key = ((t && t.textContent) || '').replace(/\d+/g, '').trim().replace(/\s+/g, ' ').slice(0, 40); if (!key || c.tagName === 'DETAILS') return
       c.dataset.fold = key; const head = c.firstElementChild; if (!head) return
       const bt = document.createElement('button'); bt.type = 'button'; bt.className = 'sm acc-foldb'; const on = !!folds()[key]
       bt.textContent = on ? 'Show' : 'Hide'; bt.title = on ? 'Show this section' : 'Hide this section (you can show it again any time)'
@@ -605,7 +572,7 @@
   }
   async function arrangePlan(how) {
     if (!how || !U.plan) return
-    U.items = A.arrange(U.items, how, set()); await saveOrder(); const e = document.getElementById('acc_arr'); if (e) e.value = ''
+    U.items = A.arrange(U.items, how, set(), null, lastB()); await saveOrder(); const e = document.getElementById('acc_arr'); if (e) e.value = ''
     toast('Plan arranged: ' + A.ARRANGE[how])
   }
   async function saveEdit(id) {
@@ -756,7 +723,7 @@
   function view() {
     if (!staff()) return '<div class="cb">Only admins and managers can open the Accountability partner.</div>'
     // work done on the brand pages (by you or the team) shows here: fresh data when the page opens, then every minute while it is open
-    if (U.data && Date.now() - (U.lastSync || 0) > 60000 && !U.syncing) { U.lastSync = Date.now(); U.syncing = true; (async () => { try { await sb.rpc('acc_tick') } catch (e) {} try { if (typeof load === 'function') await load() } catch (e) {} try { await loadAll(true); await syncWho() } catch (e) {} U.syncing = false; if (ST.tab === 'acc' && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))) redraw() })() }
+    if (U.data && Date.now() - (U.lastSync || 0) > 60000 && !U.syncing) { U.lastSync = Date.now(); U.syncing = true; (async () => { try { await sb.rpc('acc_tick') } catch (e) {} try { if (typeof load === 'function') await load() } catch (e) {} try { await loadAll(true) } catch (e) {} U.syncing = false; if (ST.tab === 'acc' && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))) redraw() })() }
     if (!U.data && !U.err) { loadAll().then(() => { autoPlan(); redraw() }); return '<h1>Accountability partner</h1><div class="cb">Loading this week\'s numbers…</div>' }
     if (U.err && !U.data) return '<h1>Accountability partner</h1><div class="warn">' + h(U.err) + ' <button onclick="ACU.reload()">Try again</button></div>'
     const r = U.res || { brands: [], short: [], items: [], capacity: { total: 0, rows: [] }, learned: { sub: {} } }, p = U.plan, s = set()
@@ -797,7 +764,7 @@
   }
   function progHtml(g) {
     const seg = (n, c, l) => (n ? '<i style="flex:' + n + ';background:' + c + '" title="' + l + ': ' + n + '"></i>' : '')
-    return '<div class="cb"><div class="row" style="margin:0;align-items:center"><b>Today\'s progress</b><span class="s">' + g.pct + '% published · checked by the link checker every few minutes</span><span style="flex:1"></span><button class="sm" onclick="ACU.reload()">Check now</button></div>'
+    return '<div class="cb"><div class="row" style="margin:0;align-items:center"><b>Today\'s progress</b><span class="s">' + g.pct + '% published · checked by the link checker every few minutes</span></div>'
       + '<div class="acc-bar">' + seg(g.live, '#1E8A5E', 'Live') + seg(g.published, '#1E6F78', 'Being confirmed') + seg(g.deleted, '#C23B4E', 'Deleted') + seg(g.open, '#BAC6C3', 'Still to publish') + seg(g.moved, '#E0A100', 'Moved to tomorrow') + '</div>'
       + '<div class="s"><b>' + g.live + '</b> live · <b>' + g.published + '</b> being confirmed · <b>' + g.deleted + '</b> deleted · <b>' + g.open + '</b> still to publish' + (g.late.length ? ' (<span class="acc-red">' + g.late.length + ' late</span>)' : '') + (g.moved ? ' · ' + g.moved + ' moved to tomorrow' : '') + ' — of ' + g.total + '</div>'
       + '<div class="acc-pb">' + Object.keys(g.byBrand).map((b) => { const x = g.byBrand[b]; return '<span><b>' + h(bName(b)) + '</b> ' + (x.live + x.published) + '/' + x.total + (x.deleted ? ' · ' + x.deleted + ' deleted' : '') + '</span>' }).join('') + '</div></div>'
@@ -876,7 +843,7 @@
     U.past = (r.data || []).filter((p) => p.day !== today()); U.pastErr = r.error ? r.error.message : ''; redraw()
   }
   function pastHtml() {
-    if (!U.pastOpen) return '<div class="cb"><div class="row" style="margin:0;align-items:center"><b style="flex:1">Past plans</b><button onclick="ACU.pastToggle()">Show past plans</button></div></div>'
+    if (!U.pastOpen) return '<div class="cb acc-past"><div class="row" style="margin:0;align-items:center"><b style="flex:1">Past plans</b><button onclick="ACU.pastToggle()">Show past plans</button></div></div>'
     if (!U.past) { pastLoad(); return '<div class="cb s">Loading past plans…</div>' }
     const S = set()
     const rows = U.past.map((p) => {
@@ -895,7 +862,7 @@
       }
       return x
     }).join('')
-    return '<div class="cb"><div class="row" style="margin:0;align-items:center"><b style="flex:1">Past plans (' + U.past.length + ')</b><button onclick="ACU.pastToggle()">Hide</button></div>'
+    return '<div class="cb acc-past"><div class="row" style="margin:0;align-items:center"><b style="flex:1">Past plans (' + U.past.length + ')</b><button onclick="ACU.pastToggle()">Hide</button></div>'
       + (U.pastErr ? '<div class="warn">' + esc(U.pastErr) + '</div>' : '') + (rows || '<p class="s">No past plans.</p>') + '</div>'
   }
   function pastPart(p, n) {
@@ -916,7 +883,7 @@
     U.past = U.past.filter((x) => x.id !== id); if (U.pastId === id) U.pastId = null; redraw()
   }
   function planSetCard() {
-    const c = A.choicesOf((U.data.settings || {}).plan_choices || {}), names = {}
+    const c = A.choicesOf(resolveWho((U.data.settings || {}).plan_choices) || {}), names = {}
     planBrands().forEach((b) => { names[b.id] = b.name })
     const T = (a) => (a || ALLT).map((k) => TL[k]).join(', ')
     const lines = c.brands ? Object.keys(c.brands).filter((id) => names[id]).map((id) => { const x = c.brands[id]; return '<li><b>' + h(names[id]) + '</b>: ' + h(T(x.types || c.types)) + (x.max ? ', max ' + x.max + ' a day' : '') + (x.min ? ', at least ' + x.min : '') + '</li>' }) : []
@@ -935,10 +902,10 @@
     const byId = piecesById(), s = set()
     let o = '<div class="cb" id="acc_plan"><div class="row" style="margin:0;align-items:center"><b>Today\'s plan</b><span class="s">' + (p ? (p.status === 'pushed' ? 'pushed ' + new Date(p.pushed_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : p.status === 'closed' ? 'closed for today' : 'not pushed yet') + ' · made by ' + h(p.built_by || '') + '</span>' : '') + '<span style="flex:1"></span>'
     if (!p || p.status === 'ready') o += '<button class="' + (p ? '' : 'p') + '" onclick="ACU.chooser()">' + (p ? 'Make today\'s plan again' : 'Make today\'s plan') + '</button>'
-    const nbB = lastB(), CI = curItems()
+    const nbB = lastB(), CI = curItems(), FIN9 = ['published', 'live', 'deleted', 'fix', 'moved', 'dropped'], over = ((p && p.summary && p.summary.cleared) || []).includes(nbB) || (CI.length > 0 && CI.every((x) => FIN9.includes(A.itemState(x, byId)))) // then the card below has the "another plan" button
     if (p) o += mnuAcc('Plan options', [nbB > 1 ? '<button onclick="ACU.all=!ACU.all;ACU.copy();ACU.all=false">Copy all of today (every plan)</button>' : '', p.status === 'ready' ? '<button onclick="ACU.dismiss()">Dismiss today\'s plan</button>' : '', '<button onclick="ACU.trashPlan()">Trash this plan and make a new one</button>', '<button onclick="ACU.trashPlan(1)">Trash this plan (no plan today)</button>'])
     o += '<button onclick="ACU.chooser(1)" title="See the plan for the next working day (nothing is saved or pushed)">Preview next day</button>'
-    if (U.items.length) o += '<button onclick="ACU.nextBatch()" title="Adds a new plan below today\'s, with work that is not in it yet">Make another plan for today</button>'
+    if (U.items.length && !over) o += '<button onclick="ACU.nextBatch()" title="Adds a new plan below today\'s, with work that is not in it yet">Make another plan for today</button>'
     if (U.items.length) o += '<button onclick="ACU.copy()" title="' + (nbB > 1 ? 'Copies only the newest plan (plan ' + nbB + '). Plan options has Copy all of today.' : 'Copies the whole plan') + '">' + (nbB > 1 ? 'Copy plan ' + nbB : 'Copy all') + '</button>' + '<button onclick="ACU.dl(\'txt\')">Text</button><button onclick="ACU.dl(\'doc\')">Word</button><button onclick="ACU.dl(\'pdf\')">PDF</button>'
     o += '</div>'
     if (U.chOpen && !U.chSet) o += choicesHtml()
@@ -978,7 +945,7 @@
         const pDone = xs.every((x) => FIN.includes(A.itemState(x, byId)))
         o += '<div class="acc-part' + (pDone ? ' acc-pdone' : '') + '"><span>' + (pDone ? '✓ ' : '') + 'PART ' + part + ' — items ' + xs[0].pos + '-' + xs[xs.length - 1].pos + '. ' + s.gap_min + '-' + s.gap_max + ' min gap between each publication.</span><span class="acc-partb"><label><span class="sr">Who publishes part ' + part + '</span><select aria-label="Who publishes part ' + part + '" onchange="ACU.assign(' + part + ',this.value)"><option value="">Hand to…</option>' + ppl.map((x) => '<option value="' + x.id + '"' + (x.id === who ? ' selected' : '') + '>' + h(x.name || x.email || 'member') + '</option>').join('') + '</select></label><button class="sm" onclick="ACU.cpPart(' + part + ')">Copy part</button><button class="sm" onclick="ACU.waPart(' + part + ')" title="Open WhatsApp with this part ready to send">WhatsApp</button></span></div>' }
       const stt = A.itemState(it, byId), ch = ST_CH[stt] || [stt, 'mut'], needLink = (stt === 'planned' || stt === 'pushed') && it.piece_id, L = Object.assign({}, it, { code: it.code || A.brandCode(bName(it.brand_id)), brand_name: bName(it.brand_id) }), open = U.open[it.id]
-      o += '<div class="acc-it acc-ty-' + it.type + '" draggable="true" data-id="' + it.id + '" ondragstart="ACU.dragS(event)" ondragover="event.preventDefault()" ondrop="ACU.dragD(event)">'
+      o += '<div class="acc-it acc-ty-' + it.type + '" draggable="true" data-id="' + it.id + '" ondragstart="ACU.dragS(event)" ondragover="event.preventDefault()" ondrop="ACU.dragD(event)" ondragend="ACU.dragE(event)">'
         + '<div class="row" style="margin:0;align-items:flex-start;gap:8px"><span class="acc-grip" aria-hidden="true" title="Drag to move">&#8942;&#8942;</span><div style="flex:1;min-width:0"><div><b>' + it.pos + '. ' + h(A.head(L)) + '</b></div><div class="s">~' + A.hhmm(it.at, s.tz_min) + ' · ' + h(bName(it.brand_id)) + (it.src === 'draft' && !it.task_id ? ' · approved draft (becomes a task when pushed)' : '') + '</div></div><span class="chip ' + ch[1] + '">' + ch[0] + '</span></div>'
         + '<div class="acc-body' + (open ? ' on' : '') + '" onclick="ACU.open[\'' + it.id + '\']=!ACU.open[\'' + it.id + '\'];draw(true)">' + h(A.itemText(Object.assign({}, L, { at: null }), s.tz_min).split('\n').slice(1).join('\n').trim()) + '</div>'
         + (needLink ? '<div class="row acc-link"><input id="accl_' + it.id + '" type="url" inputmode="url" placeholder="Published? Paste the Reddit link here" aria-label="Reddit link of item ' + it.pos + '" onkeydown="if(event.key===\'Enter\')ACU.linkIn(\'' + it.id + '\')"><button class="sm p" id="acclb_' + it.id + '" onclick="ACU.linkIn(\'' + it.id + '\')">Done</button><button class="sm" onclick="ACU.cp1(\'' + it.id + '\')">Copy</button>' + moreMenu(it, stt, true) + '</div>' : '')
@@ -1176,7 +1143,7 @@
     try { const bp = (typeof BELLS !== 'undefined' && BELLS.rows || []).filter((a) => !a.resolved_at && a.level === 'problem' && !/^acc_/.test(a.key)); if (bp.length) add('problem', bp.length + ' problem' + (bp.length === 1 ? '' : 's') + ' in the bell: ' + bp.slice(0, 2).map((a) => h(a.title)).join('; '), go('Open the bell', 'bellOpen()')) } catch (e) {}
     try { const fx = typeof fixList === 'function' ? fixList().length : 0; if (fx) add('warning', fx + ' link' + (fx === 1 ? ' needs' : 's need') + ' fixing (broken, share link not opened, or wrong kind)', go('Fix links', 'ST.fixOpen=true;draw()')) } catch (e) {}
     try { if (typeof BAL !== 'undefined' && BAL.usd != null && BAL.usd < BAL_LOW) add('problem', 'AnyAPI balance is low: $' + BAL.usd.toFixed(2), go('Check', 'bellOpen()')) } catch (e) {}
-    return '<section class="cb acc-today" aria-labelledby="acc_today_t"><div class="row" style="margin:0;align-items:center"><h3 id="acc_today_t" style="margin:0">What needs you today</h3><span style="flex:1"></span>' + (p ? '' : go('Start my day', 'ACU.startDay()', 1)) + '</div>'
+    return '<section class="cb acc-today" aria-labelledby="acc_today_t"><div class="row" style="margin:0;align-items:center"><h3 id="acc_today_t" style="margin:0">What needs you today</h3></div>'
       + (rows.length ? '<ul class="acc-tdl">' + rows.join('') + '</ul>' : '<p class="s" style="margin:8px 0 0">All clear. Nothing needs you right now.</p>') + '</section>'
   }
   // one click in the morning: the plan with your saved choices, then the plan opens with part 1 ready to copy
@@ -1294,7 +1261,7 @@
         run: async (a) => { await loadAll(true); if (!U.plan || !U.items.length) return { error: "There is no plan for today yet. Say \"make today's plan\" first." }
           const fb = a.brand_first ? brandBy(a.brand_first) : null; if (a.brand_first && !fb) return { error: 'I could not find the brand "' + a.brand_first + '".' }
           const how = A.ARRANGE[a.how] ? a.how : (fb ? 'keep' : 'mix')
-          U.items = A.arrange(U.items, how, set(), fb ? fb.id : null)
+          U.items = A.arrange(U.items, how, set(), fb ? fb.id : null, lastB())
           await saveOrder(); redraw()
           return { done: "Today's plan is arranged: " + (A.ARRANGE[how] || 'same order') + (fb ? ', ' + fb.name + ' first' : '') + '. ' + U.items.length + ' items, the gaps between them are kept. Open Accountability partner to see it.' } } })
     ;(VIKO.plans = VIKO.plans || []).push((q) => {
@@ -1405,6 +1372,7 @@
     cpPv: () => U.pv && copy(U.pv.text, 'Preview copied'),
     saveT: saveTarget, saveSet: saveSettings, rule: () => addRule(), dropRule, load: loadAll, popup, makePlan,
     dragS: (e) => { dragId = e.currentTarget.dataset.id; e.currentTarget.classList.add('drag'); try { e.dataTransfer.setData('text/plain', dragId) } catch (x) {} },
+    dragE: (e) => { dragId = null; e.currentTarget.classList.remove('drag') },
     dragD: (e) => { e.preventDefault(); const to = e.currentTarget.dataset.id; if (dragId && to) dropTo(dragId, to); dragId = null },
   })
 
@@ -1419,7 +1387,11 @@
     reload: ['Refreshing…', 'Refreshed ✓'], rdRead: ['Reading…', 'Read ✓'], rdApply: ['Applying…', 'Applied ✓'], pasteLinks: ['Saving…', 'Saved ✓'], pastDel: ['Deleting…', 'Deleted ✓'], pastView: [null, null],
     brandPlan: ['Making…', 'Done ✓'], addItems: ['Adding…', 'Added ✓'], addTasks: ['Adding…', 'Added ✓'], addBrandPlan: ['Adding…', 'Added ✓'], rep: ['Working…', 'Done ✓'], again: ['Working…', 'Done ✓'],
   }
-  const running = new Set()
+  const running = new Set(), runs = new Set(), stopAll = () => runs.forEach((r) => { r.stopped = true })
+  { const oc = window.confirm, op = window.prompt, oa = window.alert
+    window.confirm = (m) => { const r = oc.call(window, m); if (!r) stopAll(); return r }
+    window.prompt = (m, d) => { const r = op.call(window, m, d); if (r === null) stopAll(); return r }
+    window.alert = (m) => { stopAll(); return oa.call(window, m) } }
   function flash(btn, txt, back) { if (!btn || !btn.isConnected) return; btn.textContent = txt; btn.classList.add('is-done'); setTimeout(() => { if (btn.isConnected) { btn.innerHTML = back; btn.classList.remove('is-done') } }, 1800) }
   Object.keys(BL).forEach((k) => {
     const fn = U[k]; if (typeof fn !== 'function' || fn._g) return
@@ -1429,19 +1401,15 @@
       if (running.has(key)) return // pressed again while still working: ignored
       const [work, done] = BL[k], back = btn ? btn.innerHTML : ''
       // watch for "cancel" in a question, or an error message, so "done" is only shown when it was really done
-      let stopped = false; const oc = window.confirm, op = window.prompt, oa = window.alert
-      window.confirm = (m) => { const r = oc.call(window, m); if (!r) stopped = true; return r }
-      window.prompt = (m, d) => { const r = op.call(window, m, d); if (r === null) stopped = true; return r }
-      window.alert = (m) => { stopped = true; return oa.call(window, m) }
-      const undo = () => { window.confirm = oc; window.prompt = op; window.alert = oa }
+      const run = { stopped: false }, undo = () => runs.delete(run); runs.add(run)
       let res
       try { res = fn.apply(this, args) } catch (e) { undo(); toast('Something went wrong: ' + (e.message || e)); return }
-      if (!res || typeof res.then !== 'function') { undo(); if (btn && done && !stopped && res !== false) flash(btn, done, back); return res }
+      if (!res || typeof res.then !== 'function') { undo(); if (btn && done && !run.stopped && res !== false) flash(btn, done, back); return res }
       running.add(key)
       if (btn) { btn.disabled = true; btn.classList.add('is-busy'); btn.setAttribute('aria-busy', 'true'); if (work) btn.textContent = work }
       return res.then((v) => {
         undo(); running.delete(key)
-        if (btn && btn.isConnected) { btn.disabled = false; btn.classList.remove('is-busy'); btn.removeAttribute('aria-busy'); if (done && !stopped && v !== false) flash(btn, done, back); else btn.innerHTML = back }
+        if (btn && btn.isConnected) { btn.disabled = false; btn.classList.remove('is-busy'); btn.removeAttribute('aria-busy'); if (done && !run.stopped && v !== false) flash(btn, done, back); else btn.innerHTML = back }
         return v
       }, (e) => {
         undo(); running.delete(key)

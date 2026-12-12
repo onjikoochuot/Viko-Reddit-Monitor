@@ -54,9 +54,8 @@
   function xArr(k) { const s = ST(), v = s[k]; if (Array.isArray(v)) return v; if (v) { s[k] = [v]; return s[k] } if (v == null) { try { const j = JSON.parse(localStorage.getItem('rm_' + k) || '[]'); s[k] = Array.isArray(j) ? j : [] } catch (e) { s[k] = [] } return s[k] } return [] }
   function whoOk(b, who) {
     if (!who.length) return true
-    const s = ST(), me0 = G('typeof me!=="undefined"?me:null'), u = (s.profiles || []).find((x) => x.id === b.assignee), role = (u && u.role) || ''
-    const mine = b.access !== 'member' || !b.assignee // brands not given to anyone are the admin's own
-    return who.some((w) => (w === 'me' && me0 && (b.assignee === me0.id || (mine && b.access !== 'open' && /admin/.test(me0.role || '')))) || (w === 'admins' && (/admin/.test(role) || (mine && b.access !== 'open'))) || (w === 'managers' && /manager/.test(role)) || (w === 'members' && u && !/admin|manager/.test(role)) || (w === 'open' && b.access === 'open') || (w === '-' && mine) || w === b.assignee)
+    const me0 = G('typeof me!=="undefined"?me:null') // one rule for this filter, the planner and the 07:00 plan
+    return window.ACC.whoFits(b, who, { profiles: ST().profiles || [], me: me0 && me0.id })
   }
   window.xMulti = (k, v, on) => { const a = xArr(k).slice(), i = a.indexOf(v); if (on && i < 0) a.push(v); if (!on && i >= 0) a.splice(i, 1); ST()[k] = a; try { localStorage.setItem('rm_' + k, JSON.stringify(a)) } catch (e) {} const e = document.getElementById('bgl'); if (e) e.innerHTML = window.brandsList(); const lb = document.getElementById('xml_' + k); if (lb) lb.textContent = xLbl(k); const w = document.getElementById('xmw_' + k); if (w) w.classList.toggle('on', a.length > 0) }
   window.xClear = () => { const s = ST(); s.xcl = []; s.xas = []; try { localStorage.removeItem('rm_xcl'); localStorage.removeItem('rm_xas') } catch (e) {} G('draw')() }
