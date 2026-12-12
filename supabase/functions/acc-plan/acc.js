@@ -288,6 +288,9 @@
     c = c || {}; const ok = (a) => (Array.isArray(a) ? a.filter((k) => TYPES.includes(k)) : null), num = (v) => (v === '' || v == null || !isFinite(+v) || +v <= 0 ? 0 : Math.round(+v))
     const o = { types: ok(c.types), brands: null, max_brand: num(c.max_brand), max_total: num(c.max_total), min_brand: num(c.min_brand) }
     if (o.types && !o.types.length) o.types = null
+    const strs = (a) => (Array.isArray(a) ? a.map(String).filter(Boolean).slice(0, 200) : null)
+    if (strs(c.who) && strs(c.who).length) o.who = strs(c.who) // brands chosen by who does the work: me, admins, managers, members, none, or user ids
+    if (strs(c.clients) && strs(c.clients).length) o.clients = strs(c.clients) // brands chosen by client
     if (c.brands && typeof c.brands === 'object' && Object.keys(c.brands).length) { o.brands = {}; Object.keys(c.brands).forEach((id) => { const b = c.brands[id] || {}; const t = ok(b.types); o.brands[id] = { types: t && t.length ? t : null, max: num(b.max), min: num(b.min) } }) }
     return o
   }
