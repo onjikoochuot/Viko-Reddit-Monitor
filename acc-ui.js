@@ -182,7 +182,7 @@
   /* ---------- adding work to today's plan (from Reddit search, a brand page, or a one-brand plan) ---------- */
   async function addItems(fresh, why) { // fresh: plan items (A.toItem); appended at the end of today's plan, or a new plan if there is none
     if (!fresh.length) return 0
-    if (U.plan && U.plan.status === 'pushed' && !confirm("Today's work was already pushed. Add " + fresh.length + ' item' + (fresh.length === 1 ? '' : 's') + ' at the end anyway? Tell the team about them.')) return 0
+    if (U.plan && U.plan.status === 'pushed' && why !== 'Next batch' && !confirm("Today's work was already pushed. Add " + fresh.length + ' item' + (fresh.length === 1 ? '' : 's') + ' at the end anyway? Tell the team about them.')) return 0
     if (!U.plan) {
       A.renumber(fresh, set(), Math.ceil((Date.now() + 10 * MIN) / (5 * MIN)) * 5 * MIN)
       const sv = await sb.rpc('acc_save', { p_day: today(), p_summary: { brands: [], short: [], notes: [why || 'Added by hand'], left: [], leftText: [] }, p_items: fresh.map(toRow), p_by: null })
@@ -191,7 +191,8 @@
     }
     const base = Math.max(0, ...U.items.map((x) => x.pos || 0))
     const pm = {}; fresh.forEach((x, k) => { pm[x.pos] = base + 1 + k }); fresh.forEach((x) => { x.pos = pm[x.pos]; if (x.parent_pos) x.parent_pos = pm[x.parent_pos] || null })
-    const rows = fresh.map((x) => { const r = Object.assign(toRow(x), { plan_id: U.plan.id, day: U.plan.day, status: 'planned' }); delete r.id; return r })
+    const nb = (why === 'Next batch' || U.plan.status === 'pushed') ? lastB() + 1 : lastB()
+    const rows = fresh.map((x) => { const r = Object.assign(toRow(x), { plan_id: U.plan.id, day: U.plan.day, status: 'planned', batch: nb }); delete r.id; return r })
     const ins = await sb.from('acc_items').insert(rows).select(); if (ins.error) { alert('Could not add to the plan: ' + ins.error.message); await loadPlan(); redraw(); return 0 }
     ;(ins.data || []).map(fromRow).sort((a, b) => a.pos - b.pos).forEach((m) => U.items.push(m))
     await saveOrder(); return fresh.length
@@ -262,11 +263,21 @@
     U.items = U.items.filter((x) => !ids.includes(x.id)); await saveOrder()
     U.undo = { gone: gone.map((x) => Object.assign({}, x)), at, until: Date.now() + 15000 }; undoBar()
   }
+  /* take a whole brand out of today's plan (pushed or not): only work not published yet */
+  async function rmBrand(bid) {
+    const FIN0 = ['published', 'live', 'deleted', 'fix', 'moved', 'dropped'], bz = piecesById()
+    const gone = U.items.filter((x) => x.brand_id === bid && !FIN0.includes(A.itemState(x, bz))); if (!gone.length) return
+    if (!confirm('Take ' + bName(bid) + ' out of today\'s plan?\n\n' + gone.length + ' item' + (gone.length === 1 ? '' : 's') + ' not published yet go. Done work stays. The tasks stay in the brand.' + (U.plan && U.plan.status === 'pushed' ? '\n\nThe plan was already pushed: tell the team to skip ' + bName(bid) + '.' : '') + '\n\nYou can undo this.')) return
+    const at = U.items.indexOf(gone[0]), ids = gone.map((x) => x.id); const r = await sb.from('acc_items').delete().in('id', ids); if (r.error) return alert(r.error.message)
+    U.items = U.items.filter((x) => !ids.includes(x.id)); await saveOrder()
+    U.undo = { gone: gone.map((x) => Object.assign({}, x)), at, until: Date.now() + 15000, label: bName(bid) + ' taken out of today\'s plan (' + gone.length + ' item' + (gone.length === 1 ? '' : 's') + ').' }; undoBar()
+    return true
+  }
   // undo the last removal (15 seconds): the items come back where they were
   function undoBar() {
     let el = document.getElementById('acc_undo'); if (!U.undo || Date.now() > U.undo.until) { if (el) el.remove(); return }
     if (!el) { el = document.createElement('div'); el.id = 'acc_undo'; el.className = 'acc-undo'; el.setAttribute('role', 'status'); document.body.appendChild(el) }
-    el.innerHTML = '<span>Item ' + h(U.undo.gone[0].pos) + ' taken out of today\'s plan' + (U.undo.gone.length > 1 ? ' (with ' + (U.undo.gone.length - 1) + ' comment' + (U.undo.gone.length > 2 ? 's' : '') + ')' : '') + '.</span><button class="sm" onclick="ACU.undoRm()">Undo</button><button class="sm" aria-label="Close" onclick="ACU.undo=null;ACU.undoBar()">&times;</button>'
+    el.innerHTML = '<span>' + (U.undo.label ? h(U.undo.label) : 'Item ' + h(U.undo.gone[0].pos) + ' taken out of today\'s plan' + (U.undo.gone.length > 1 ? ' (with ' + (U.undo.gone.length - 1) + ' comment' + (U.undo.gone.length > 2 ? 's' : '') + ')' : '') + '.') + '</span><button class="sm" onclick="ACU.undoRm()">Undo</button><button class="sm" aria-label="Close" onclick="ACU.undo=null;ACU.undoBar()">&times;</button>'
     clearTimeout(U.undoT); U.undoT = setTimeout(() => { U.undo = null; undoBar() }, Math.max(0, U.undo.until - Date.now()))
   }
   async function undoRm() {
@@ -549,7 +560,14 @@
   }
   async function pushToday() {
     if (!U.plan) return alert('There is no plan for today yet. Press "Make today\'s plan" first.')
-    if (U.plan.status === 'pushed') return alert('Already pushed today.')
+    const again = U.plan.status === 'pushed', newer = U.items.filter((x) => x.status === 'planned')
+    if (again && !newer.length) return alert('Already pushed today. Nothing new to push.')
+    if (again) { const nd2 = new Set(newer.filter((x) => x.draft_id && !x.task_id).map((x) => x.draft_id)).size
+      if (!confirm('Push the new plan to the team?\n\n' + newer.length + ' new item' + (newer.length === 1 ? '' : 's') + (nd2 ? '; ' + nd2 + ' approved draft(s) become brand tasks now' : '') + '. What was pushed before stays as it is.')) return
+      const r2 = await sb.rpc('acc_push', { p_plan: U.plan.id }); if (r2.error) return alert('Could not push: ' + r2.error.message)
+      U.msg = 'New plan pushed. Press Copy plan ' + lastB() + ' to share only the new tasks.'
+      try { if (typeof load === 'function') await load() } catch (e) {}
+      await loadAll(true); await loadPlan(); redraw(); return true }
     const nd = new Set(U.items.filter((x) => x.draft_id && !x.task_id).map((x) => x.draft_id)).size
     if (!confirm('Push today\'s work to the team?\n\n' + U.items.length + ' items' + (nd ? '; ' + nd + ' approved draft(s) become brand tasks now (like "Push to brand tasks")' : '') + '. They are not planned twice. Links that come in tick the items off by themselves.')) return
     const r = await sb.rpc('acc_push', { p_plan: U.plan.id }); if (r.error) return alert('Could not push: ' + r.error.message)
@@ -674,18 +692,24 @@
   }
 
   /* ---------- the text, Word and PDF ---------- */
-  function planTitle() { return "Today's work — " + new Date(Date.parse(today() + 'T12:00:00Z')).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + ' (' + U.items.length + ' items)' }
-  function itemsLabelled() { return U.items.map((x) => Object.assign({}, x, { code: x.code || A.brandCode(bName(x.brand_id)), brand_name: bName(x.brand_id) })) }
+  /* plans of today: a new plan made after the first one (or added after the push) is its own batch; Copy and downloads give only the newest */
+  const bOf = (x) => x.batch || 1
+  const lastB = () => Math.max(1, ...U.items.map(bOf))
+  const curItems = () => { const b = lastB(); return U.all ? U.items : U.items.filter((x) => bOf(x) === b) }
+  function planTitle() { const b = lastB(), xs = curItems(); return "Today's work — " + new Date(Date.parse(today() + 'T12:00:00Z')).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + (b > 1 && !U.all ? ' — plan ' + b : '') + ' (' + xs.length + ' items)' }
+  function itemsAll() { return U.items.map((x) => Object.assign({}, x, { code: x.code || A.brandCode(bName(x.brand_id)), brand_name: bName(x.brand_id) })) }
+  function itemsLabelled() { const ids = new Set(curItems().map((x) => x.id)); return itemsAll().filter((x) => ids.has(x.id)) }
   /* parts: at most set().part items, and the exact text Copy gives for a part (title, notes, PART line, items) at most PART_MAX characters */
   const PART_MAX = 5900
   function fitParts(save) {
     if (!U.items || !U.items.length) return
-    const S = set(), L = itemsLabelled(), max = S.part || 10, old = U.items.map((x) => x.part)
-    let part = 1, cur = []
-    const len = (xs, p) => A.planText(xs, Object.assign({}, S, { notes: p === 1 ? notes() : [] }), planTitle() + ' — part ' + p).length
+    const S = set(), L = itemsAll(), max = S.part || 10, old = U.items.map((x) => x.part)
+    let part = 1, cur = [], first = 1, bb = L.length ? bOf(L[0]) : 1
+    const len = (xs, p) => A.planText(xs, Object.assign({}, S, { notes: p === first ? notes() : [] }), planTitle() + ' — part ' + p).length
     L.forEach((x, i) => {
       x.part = part
-      if (cur.length && (cur.length >= max || len(cur.concat([x]), part) > PART_MAX)) { part++; cur = []; x.part = part }
+      if (cur.length && bOf(x) !== bb) { part++; cur = []; x.part = part; first = part; bb = bOf(x) }
+      else if (cur.length && (cur.length >= max || len(cur.concat([x]), part) > PART_MAX)) { part++; cur = []; x.part = part }
       cur.push(x); U.items[i].part = x.part
     })
     const ch = U.items.filter((x, i) => x.part !== old[i] && x.id)
@@ -731,6 +755,8 @@
     if (U.msg) o += '<div class="acc-msg" role="status">' + h(U.msg) + ' <button class="sm" onclick="ACU.msg=\'\';draw()">OK</button></div>'
     if (U.setOpen && admin()) o += settingsHtml(s)
     // push banner
+    { const nw = p && p.status === 'pushed' ? U.items.filter((x) => x.status === 'planned') : []
+      if (nw.length) o += '<div class="acc-push"><div><b>New plan ' + lastB() + ': ' + nw.length + ' item' + (nw.length === 1 ? '' : 's') + ' not pushed yet.</b> Push them to the team, then Copy plan ' + lastB() + ' to share only these.</div><button class="p" onclick="ACU.push()">Push the new plan</button></div>' }
     if (p && p.status === 'ready' && U.items.length) o += '<div class="acc-push"><div><b>Today\'s work is ready: ' + U.items.length + ' item' + (U.items.length === 1 ? '' : 's') + ' across ' + nB + ' brand' + (nB === 1 ? '' : 's') + '.</b> Check it below, share it with the team, then press the button.</div><button class="p" onclick="ACU.push()">I\'ve pushed today\'s work</button></div>'
     // act now and today's progress
     const prog = U.items.length ? A.progress(itemsLabelled(), piecesById(), Date.now(), s) : null
@@ -898,11 +924,16 @@
     const byId = piecesById(), s = set()
     let o = '<div class="cb" id="acc_plan"><div class="row" style="margin:0;align-items:center"><b>Today\'s plan</b><span class="s">' + (p ? (p.status === 'pushed' ? 'pushed ' + new Date(p.pushed_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : p.status === 'closed' ? 'closed for today' : 'not pushed yet') + ' · made by ' + h(p.built_by || '') + '</span>' : '') + '<span style="flex:1"></span>'
     if (!p || p.status === 'ready') o += '<button class="' + (p ? '' : 'p') + '" onclick="ACU.chooser()">' + (p ? 'Make today\'s plan again' : 'Make today\'s plan') + '</button>'
-    if (p) o += mnuAcc('Plan options', [p.status === 'ready' ? '<button onclick="ACU.dismiss()">Dismiss today\'s plan</button>' : '', '<button onclick="ACU.trashPlan()">Trash this plan and make a new one</button>', '<button onclick="ACU.trashPlan(1)">Trash this plan (no plan today)</button>'])
+    const nbB = lastB(), CI = curItems()
+    if (p) o += mnuAcc('Plan options', [nbB > 1 ? '<button onclick="ACU.all=!ACU.all;ACU.copy();ACU.all=false">Copy all of today (every plan)</button>' : '', '<button onclick="ACU.rbOpen=!ACU.rbOpen;draw()">Take a brand out of the plan</button>', p.status === 'ready' ? '<button onclick="ACU.dismiss()">Dismiss today\'s plan</button>' : '', '<button onclick="ACU.trashPlan()">Trash this plan and make a new one</button>', '<button onclick="ACU.trashPlan(1)">Trash this plan (no plan today)</button>'])
     o += '<button onclick="ACU.chooser(1)" title="See the plan for the next working day (nothing is saved or pushed)">Preview next day</button>'
     if (U.items.length) o += '<button onclick="ACU.nextBatch()" title="Adds a new plan below today\'s, with work that is not in it yet">Make another plan for today</button>'
-    if (U.items.length) o += '<button onclick="ACU.copy()">Copy all</button>' + '<button onclick="ACU.dl(\'txt\')">Text</button><button onclick="ACU.dl(\'doc\')">Word</button><button onclick="ACU.dl(\'pdf\')">PDF</button>'
+    if (U.items.length) o += '<button onclick="ACU.copy()" title="' + (nbB > 1 ? 'Copies only the newest plan (plan ' + nbB + '). Plan options has Copy all of today.' : 'Copies the whole plan') + '">' + (nbB > 1 ? 'Copy plan ' + nbB : 'Copy all') + '</button>' + '<button onclick="ACU.dl(\'txt\')">Text</button><button onclick="ACU.dl(\'doc\')">Word</button><button onclick="ACU.dl(\'pdf\')">PDF</button>'
     o += '</div>'
+    if (U.rbOpen && U.items.length) { const FIN0 = ['published', 'live', 'deleted', 'fix', 'moved', 'dropped'], bz0 = piecesById(), cnt = {}
+      U.items.forEach((x) => { if (!FIN0.includes(A.itemState(x, bz0))) cnt[x.brand_id] = (cnt[x.brand_id] || 0) + 1 })
+      const ks = Object.keys(cnt).sort((a, b) => bName(a).localeCompare(bName(b)))
+      o += '<div class="acc-notes" id="acc_rb"><b>Take a brand out of today\'s plan</b> <span class="s">Only work not published yet goes. Done work stays and keeps counting. The tasks stay in the brand.</span><div class="row" style="margin:8px 0 0;flex-wrap:wrap;gap:6px">' + (ks.length ? ks.map((b) => '<button class="sm dng" onclick="ACU.rmBrand(\'' + b + '\')">' + h(bName(b)) + ' (' + cnt[b] + ')</button>').join('') : '<span class="s">Nothing left to take out: everything is done.</span>') + '<button class="sm" onclick="ACU.rbOpen=false;draw()">Close</button></div></div>' }
     if (U.chOpen && !U.chSet) o += choicesHtml()
     if (U.items.length && p) o += readerHtml()
     if (U.pv) o += '<div class="acc-pv"><div class="row" style="margin:0"><b>Preview of ' + h(fmtD(U.pv.day)) + ': ' + U.pv.n + ' items</b><span class="s">nothing saved or pushed</span><span style="flex:1"></span><button class="sm" onclick="ACU.cpPv()">Copy</button><button class="sm" onclick="ACU.pv=null;draw()">Close</button></div><pre>' + h(U.pv.text) + '</pre></div>'
@@ -916,18 +947,22 @@
     if ((sm.notes || []).length) o += '<div class="acc-notes"><b>Notes for the team:</b> ' + sm.notes.map(h).join(' · ') + '</div>'
     const ev = p.evening; if (ev) o += '<div class="acc-msg"><b>Evening summary:</b> ' + h(ev.text) + '</div>'
     const FIN = ['published', 'live', 'deleted', 'fix', 'moved', 'dropped']
-    const sts = U.items.map((it) => A.itemState(it, byId)), nFin = sts.filter((x) => FIN.includes(x)).length
-    if (U.items.length && nFin === U.items.length) {
+    const sts = CI.map((it) => A.itemState(it, byId)), nFin = sts.filter((x) => FIN.includes(x)).length
+    const OLD = U.items.filter((x) => bOf(x) !== nbB)
+    if (OLD.length) { const oF = OLD.filter((x) => FIN.includes(A.itemState(x, byId))).length
+      o += '<div class="acc-old row" style="margin:10px 0 0;align-items:center"><span><b>Earlier plan' + (nbB > 2 ? 's' : '') + ' today:</b> items ' + OLD[0].pos + '-' + OLD[OLD.length - 1].pos + ', ' + oF + ' of ' + OLD.length + ' done.</span><span class="s">Below is only the new plan ' + nbB + ', so Copy gives only the new tasks.</span><span style="flex:1"></span><button class="sm" onclick="ACU.oldOpen=!ACU.oldOpen;draw()" aria-expanded="' + !!U.oldOpen + '">' + (U.oldOpen ? 'Hide earlier' : 'Show earlier') + '</button></div>' }
+    if (CI.length && nFin === CI.length) {
       const c = (k) => sts.filter((x) => x === k).length
-      o += '<div class="acc-batch" role="status"><div class="acc-batch-t">Batch done ✓</div><div>All ' + U.items.length + ' items are finished: ' + [[c('live'), 'live'], [c('published'), 'being confirmed'], [c('deleted'), 'deleted'], [c('fix'), 'sent back for changes'], [c('moved'), 'moved']].filter((x) => x[0]).map((x) => x[0] + ' ' + x[1]).join(', ') + '. Ready for the next one? A new plan is added below this one as new parts, using only work that is not done yet.</div><div class="row" style="margin:10px 0 0"><button class="p" onclick="ACU.nextBatch()">Make another plan for today</button><button onclick="ACU.chooser(\'batch\')">Choose what goes in it first</button><button onclick="ACU.bsToggle()" aria-expanded="' + !!U.bsOpen + '">' + (U.bsOpen ? 'Hide the batch report' : 'See how this batch did') + '</button></div></div>' + (U.bsOpen ? batchReport(byId) : '')
-    } else if (U.items.length) {
-      const c = (k) => sts.filter((x) => x === k).length, nx = U.items.filter((it, i) => !FIN.includes(sts[i])).sort((a, b) => (a.at || 0) - (b.at || 0))[0]
-      const seg = [[c('live'), '#1E8E52', 'live'], [c('published'), '#3D63DD', 'being confirmed'], [c('deleted'), '#CF3A48', 'deleted'], [c('fix'), '#B7791F', 'sent back'], [c('moved'), '#8A8F98', 'moved'], [U.items.length - nFin, '#D0D5DB', 'to do']]
-      o += '<div class="acc-prog"><div class="row" style="margin:0 0 6px;align-items:center"><b>Batch in progress: ' + nFin + ' of ' + U.items.length + ' done</b><span class="s">' + seg.filter((x) => x[0] && x[2] !== 'to do').map((x) => x[0] + ' ' + x[2]).join(', ') + (nx ? ' · next: item ' + nx.pos + (nx.at ? ' at ' + A.hhmm(nx.at, set().tz_min) : '') : '') + '</span><span style="flex:1"></span><button class="sm" onclick="ACU.bsToggle()" aria-expanded="' + !!U.bsOpen + '">' + (U.bsOpen ? 'Hide the report' : 'How is it going?') + '</button></div>'
-        + '<div class="acc-bar" role="img" aria-label="' + nFin + ' of ' + U.items.length + ' done">' + seg.map((x) => x[0] ? '<i style="width:' + (x[0] / U.items.length * 100) + '%;background:' + x[1] + '" title="' + x[2] + ': ' + x[0] + '"></i>' : '').join('') + '</div></div>' + (U.bsOpen ? batchReport(byId) : '')
+      o += '<div class="acc-batch" role="status"><div class="acc-batch-t">Batch done ✓</div><div>All ' + CI.length + ' items are finished: ' + [[c('live'), 'live'], [c('published'), 'being confirmed'], [c('deleted'), 'deleted'], [c('fix'), 'sent back for changes'], [c('moved'), 'moved']].filter((x) => x[0]).map((x) => x[0] + ' ' + x[1]).join(', ') + '. Ready for the next one? A new plan is added below this one as new parts, using only work that is not done yet.</div><div class="row" style="margin:10px 0 0"><button class="p" onclick="ACU.nextBatch()">Make another plan for today</button><button onclick="ACU.chooser(\'batch\')">Choose what goes in it first</button><button onclick="ACU.bsToggle()" aria-expanded="' + !!U.bsOpen + '">' + (U.bsOpen ? 'Hide the batch report' : 'See how this batch did') + '</button></div></div>' + (U.bsOpen ? batchReport(byId) : '')
+    } else if (CI.length) {
+      const c = (k) => sts.filter((x) => x === k).length, nx = CI.filter((it, i) => !FIN.includes(sts[i])).sort((a, b) => (a.at || 0) - (b.at || 0))[0]
+      const seg = [[c('live'), '#1E8E52', 'live'], [c('published'), '#3D63DD', 'being confirmed'], [c('deleted'), '#CF3A48', 'deleted'], [c('fix'), '#B7791F', 'sent back'], [c('moved'), '#8A8F98', 'moved'], [CI.length - nFin, '#D0D5DB', 'to do']]
+      o += '<div class="acc-prog"><div class="row" style="margin:0 0 6px;align-items:center"><b>Batch in progress: ' + nFin + ' of ' + CI.length + ' done</b><span class="s">' + seg.filter((x) => x[0] && x[2] !== 'to do').map((x) => x[0] + ' ' + x[2]).join(', ') + (nx ? ' · next: item ' + nx.pos + (nx.at ? ' at ' + A.hhmm(nx.at, set().tz_min) : '') : '') + '</span><span style="flex:1"></span><button class="sm" onclick="ACU.bsToggle()" aria-expanded="' + !!U.bsOpen + '">' + (U.bsOpen ? 'Hide the report' : 'How is it going?') + '</button></div>'
+        + '<div class="acc-bar" role="img" aria-label="' + nFin + ' of ' + CI.length + ' done">' + seg.map((x) => x[0] ? '<i style="width:' + (x[0] / CI.length * 100) + '%;background:' + x[1] + '" title="' + x[2] + ': ' + x[0] + '"></i>' : '').join('') + '</div></div>' + (U.bsOpen ? batchReport(byId) : '')
     }
     let part = 0
     U.items.forEach((it) => {
+      if (bOf(it) !== nbB && !U.oldOpen) return
       if (it.part !== part) { part = it.part; const xs = U.items.filter((x) => x.part === part); const who = xs[0].assignee && xs.every((x) => x.assignee === xs[0].assignee) ? xs[0].assignee : '', ppl = ((U.data && U.data.profiles) || []).filter((x) => x.status === 'active')
         const pDone = xs.every((x) => FIN.includes(A.itemState(x, byId)))
         o += '<div class="acc-part' + (pDone ? ' acc-pdone' : '') + '"><span>' + (pDone ? '✓ ' : '') + 'PART ' + part + ' — items ' + xs[0].pos + '-' + xs[xs.length - 1].pos + '. ' + s.gap_min + '-' + s.gap_max + ' min gap between each publication.</span><span class="acc-partb"><label><span class="sr">Who publishes part ' + part + '</span><select aria-label="Who publishes part ' + part + '" onchange="ACU.assign(' + part + ',this.value)"><option value="">Hand to…</option>' + ppl.map((x) => '<option value="' + x.id + '"' + (x.id === who ? ' selected' : '') + '>' + h(x.name || x.email || 'member') + '</option>').join('') + '</select></label><button class="sm" onclick="ACU.cpPart(' + part + ')">Copy part</button><button class="sm" onclick="ACU.waPart(' + part + ')" title="Open WhatsApp with this part ready to send">WhatsApp</button></span></div>' }
@@ -1100,7 +1135,7 @@
     const pn = (((U.data && U.data.profiles) || []).find((x) => x.id === uid) || {}).name
     toast(uid ? 'Part ' + part + ' handed to ' + (pn || 'the team member') + '. They see it on their page.' : 'Part ' + part + ' is not handed to anyone now'); redraw()
   }
-  const partText = (part) => { const xs = itemsLabelled().filter((x) => x.part === part); return A.planText(xs, Object.assign({}, set(), { notes: part === 1 ? notes() : [] }), planTitle() + ' — part ' + part) }
+  const partText = (part) => { const L = itemsAll(), xs = L.filter((x) => x.part === part), f = xs.length ? L.find((x) => bOf(x) === bOf(xs[0])) : null; return A.planText(xs, Object.assign({}, set(), { notes: f && f.part === part ? notes() : [] }), planTitle() + ' — part ' + part) }
   /* ---------- how long each brand's ready work lasts at today's pace ---------- */
   function workLeft() {
     const D = U.data, r = U.res; if (!D || !r) return []
@@ -1116,7 +1151,7 @@
   function todayBox() {
     if (!staff()) return ''
     if (!U.data) { if (!U.err) loadAll().then(redraw); return '<div class="cb acc-today"><b>Today</b> <span class="s">loading…</span></div>' }
-    const p = U.plan, r = U.res, its = itemsLabelled(), rows = []
+    const p = U.plan, r = U.res, its = itemsAll(), rows = []
     const prog = its.length ? A.progress(its, piecesById(), Date.now(), set()) : null
     const add = (lvl, txt, btn) => rows.push('<li class="acc-td acc-td-' + lvl + '"><span>' + txt + '</span>' + (btn || '') + '</li>')
     const go = (label, js, p1) => '<button class="sm' + (p1 ? ' p' : '') + '" onclick="' + js + '">' + label + '</button>'
@@ -1342,8 +1377,8 @@
     delIn, fixIn, skipIn, undoIn, chLink, nextBatch, whoPick, mvUp: (id) => U.mv(id, -1), mvDown: (id) => U.mv(id, 1),
     whoOpen: () => { chooser('set'); setTimeout(() => { const al = document.getElementById('acc_ch_all'); const w = document.getElementById('acc_who'); if (w) { w.scrollIntoView({ block: 'center', behavior: 'smooth' }); w.classList.add('acc-flash'); setTimeout(() => w.classList.remove('acc-flash'), 1600) } }, 150) }, bsToggle: () => { U.bsOpen = !U.bsOpen; redraw() }, ruleTxt: async (t) => { if (!confirm('Tell the planner: "' + t + '"?')) return false; await addRule(t); toast('The planner will ' + t); redraw(); return true }, RD, rdFile, rdRead, rdSet, rdApply, rdClear: () => { RD.rows = null; RD.text = ''; RD.loose = []; RD.err = ''; redraw() },
     pastToggle: () => { U.pastOpen = !U.pastOpen; if (U.pastOpen) U.past = null; redraw() }, pastView, pastDel, pastCopy: (n) => { const p = (U.past || []).find((x) => x.id === U.pastId); if (p) copy(pastPart(p, n), 'Part ' + n + ' copied') },
-    view, brandBox, reload: async () => { U.data = null; U.err = ''; await loadAll(true); redraw() }, make: () => makePlan(false), chooser, chGo, pasteLinks, matchLinks, linkIn, undoRm, undoBar, assign, startDay, todayBox, workLeft, cpPart: (n) => copy(partText(n), 'Part ' + n + ' copied'), waPart: (n) => { window.open('https://wa.me/?text=' + encodeURIComponent(partText(n)).slice(0, 7000), '_blank', 'noopener') }, addTasks, addItems, brandPlan, addBrandPlan, chAll: (on) => { const w = document.getElementById('acc_who'); if (w) w.classList.toggle('all', on); const e = document.getElementById('acc_chbs'); if (e) { e.classList.toggle('all', on); if (!on) { const qp = document.querySelectorAll('#acc_ch input[name="acc_who"]:checked, #acc_ch input[name="acc_cl"]:checked').length; if (qp) U.whoPick(); else e.querySelectorAll('.acc-chb-on').forEach((x) => { x.checked = false; x.closest('.acc-chb').classList.remove('on') }); const n = document.getElementById('acc_who_n'); if (n && !qp) n.textContent = 'Tick the brands you want below, or use the quick pick above.' } } }, chReset: () => { U.chDraft = A.choicesOf({}); U.choices = null; redraw() }, push: pushToday, snooze, mv: move, rm: removeItem, swap: swapItem, dl,
-    copy: () => copy(text(), 'Today\'s plan copied'), cp1: (id) => { const it = itemsLabelled().find((x) => x.id === id); if (it) copy(A.itemText(it, set().tz_min), 'Item ' + it.pos + ' copied') },
+    view, brandBox, reload: async () => { U.data = null; U.err = ''; await loadAll(true); redraw() }, make: () => makePlan(false), chooser, chGo, rmBrand, pasteLinks, matchLinks, linkIn, undoRm, undoBar, assign, startDay, todayBox, workLeft, cpPart: (n) => copy(partText(n), 'Part ' + n + ' copied'), waPart: (n) => { window.open('https://wa.me/?text=' + encodeURIComponent(partText(n)).slice(0, 7000), '_blank', 'noopener') }, addTasks, addItems, brandPlan, addBrandPlan, chAll: (on) => { const w = document.getElementById('acc_who'); if (w) w.classList.toggle('all', on); const e = document.getElementById('acc_chbs'); if (e) { e.classList.toggle('all', on); if (!on) { const qp = document.querySelectorAll('#acc_ch input[name="acc_who"]:checked, #acc_ch input[name="acc_cl"]:checked').length; if (qp) U.whoPick(); else e.querySelectorAll('.acc-chb-on').forEach((x) => { x.checked = false; x.closest('.acc-chb').classList.remove('on') }); const n = document.getElementById('acc_who_n'); if (n && !qp) n.textContent = 'Tick the brands you want below, or use the quick pick above.' } } }, chReset: () => { U.chDraft = A.choicesOf({}); U.choices = null; redraw() }, push: pushToday, snooze, mv: move, rm: removeItem, swap: swapItem, dl,
+    copy: () => copy(text(), 'Today\'s plan copied'), cp1: (id) => { const it = itemsAll().find((x) => x.id === id); if (it) copy(A.itemText(it, set().tz_min), 'Item ' + it.pos + ' copied') },
     editT: (bid, onBrand) => { U.tg = U.tg === bid ? null : bid; U.smode = null; redraw(); setTimeout(() => { const e = document.getElementById('acc_tg'); if (e) e.scrollIntoView({ block: 'center', behavior: 'smooth' }) }, 60) },
     preview: async (ch) => { U.msg = 'Making the preview…'; redraw(); try { await sb.functions.invoke('acc-plan', { body: { mode: 'preview', choices: ch || U.choices || null } }) } catch (e) {} const r = await sb.from('acc_settings').select('v').eq('k', 'preview').maybeSingle(); U.pv = r.data && r.data.v; U.msg = U.pv ? '' : 'Could not make the preview. Try again.'; redraw() },
     rep, rw: '', rb: '', rdel: false, dismiss, trashPlan, arrange: arrangePlan, saveEd: saveEdit, ed: null,
@@ -1365,7 +1400,7 @@
   /* ---------- every button on this page: one press only, shows what it is doing, then what it did ---------- */
   const BL = {
     linkIn: ['Saving…', 'Saved ✓'], undoIn: ['Undoing…', 'Undone ✓'], nextBatch: ['Planning the next batch…', 'Added ✓'], ruleTxt: ['Saving…', 'Saved ✓'], chLink: [null, null], delIn: ['Marking…', 'Marked deleted ✓'], fixIn: ['Sending back…', 'Sent back ✓'], skipIn: ['Skipping…', 'Skipped ✓'],
-    swap: ['Swapping…', 'Swapped ✓'], rm: ['Removing…', 'Removed ✓'], undoRm: ['Bringing back…', 'Brought back ✓'], mv: [null, null], arrange: ['Arranging…', 'Arranged ✓'],
+    swap: ['Swapping…', 'Swapped ✓'], rm: ['Removing…', 'Removed ✓'], rmBrand: ['Taking out…', 'Taken out ✓'], undoRm: ['Bringing back…', 'Brought back ✓'], mv: [null, null], arrange: ['Arranging…', 'Arranged ✓'],
     copy: [null, 'Copied ✓'], cp1: [null, 'Copied ✓'], cpPart: [null, 'Copied ✓'], cpPv: [null, 'Copied ✓'], pastCopy: [null, 'Copied ✓'], waPart: ['Opening…', 'Opened ✓'],
     dl: ['Preparing…', 'Downloaded ✓'], make: ['Making the plan…', 'Plan made ✓'], makePlan: ['Making the plan…', 'Plan made ✓'], push: ['Pushing…', 'Pushed ✓'], startDay: ['Starting…', 'Started ✓'],
     chGo: ['Saving…', 'Saved ✓'], chReset: [null, 'Reset ✓'], saveT: ['Saving…', 'Saved ✓'], saveSet: ['Saving…', 'Saved ✓'], saveEd: ['Saving…', 'Saved ✓'], rule: ['Adding…', 'Added ✓'], dropRule: ['Removing…', 'Removed ✓'],
