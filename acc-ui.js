@@ -212,7 +212,11 @@
   /* ---------- making, changing and pushing the plan ---------- */
   async function makePlan(silent) {
     if (!U.data) await loadAll()
-    if (U.plan && U.plan.status === 'pushed') return alert("Today's work was already pushed, so the plan stays as it is.")
+    if (U.plan && U.plan.status === 'pushed') {
+      // already pushed: the pushed plan stays as it is, but an additional plan can be added below it
+      if (!confirm("Today's plan was already pushed to the team, so it stays as it is.\n\nMake an additional plan for today? It is added below as new parts, with your current choices and only work that is not in today's plan yet.\n\nOK = make the additional plan\nCancel = leave it")) return false
+      return nextBatch(U.choices || null)
+    }
     if (!silent && U.plan && U.items.length && !confirm("Make today's plan again? Your changes to the current plan (order, removed items) are replaced.")) return
     await loadAll(true); compute(); const r = U.res; if (!r) return
     const items = r.items.map((x) => toRow(x))
