@@ -53,9 +53,21 @@
   const WHO = [['me', 'Me'], ['admins', 'Admins'], ['managers', 'Managers'], ['members', 'Team members'], ['none', 'Nobody yet']]
   function whoFits(b, who) {
     if (!who || !who.length) return true
-    const ps = (U.data && U.data.profiles) || [], u = ps.find((x) => x.id === b.assignee), role = u ? u.role : ''
-    return who.some((w) => (w === 'me' && me && b.assignee === me.id) || (w === 'admins' && /admin/.test(role)) || (w === 'managers' && /manager/.test(role)) || (w === 'members' && u && !/admin|manager/.test(role)) || (w === 'none' && !b.assignee) || w === b.assignee)
+    // same meaning as "Done by" on the brand page: a brand not given to a team member is the admin's own
+    const ps = (U.data && U.data.profiles) || [], gb = (typeof ST !== 'undefined' && ST.bmap && ST.bmap[b.id]) || {}
+    const access = b.access || gb.access || 'admin', assignee = b.assignee !== undefined ? b.assignee : gb.assignee
+    const given = access === 'member' && !!assignee, u = given ? ps.find((x) => x.id === assignee) : null, role = u ? u.role || '' : ''
+    const meId = me && me.id, meAdmin = me && /admin/.test(me.role || '')
+    return who.some((w) => {
+      if (w === 'me') return (given && assignee === meId) || (!given && access !== 'open' && (meAdmin || assignee === meId))
+      if (w === 'admins') return (!given && access !== 'open') || /admin/.test(role)
+      if (w === 'managers') return /manager/.test(role)
+      if (w === 'members') return given && !!u && !/admin|manager/.test(role)
+      if (w === 'none') return !given && access !== 'open'
+      return given ? assignee === w : (assignee === w && access !== 'open')
+    })
   }
+
   const clientOf = (b) => b.client_id || ((typeof ST !== 'undefined' && ST.bmap && ST.bmap[b.id]) || {}).client_id || ''
   function pickedByFilters(c) { return planBrands().filter((b) => whoFits(b, c.who) && (!c.clients || !c.clients.length || c.clients.includes(clientOf(b)) || (c.clients.includes('-') && !clientOf(b)))) }
   function resolveWho(c) {
@@ -1330,7 +1342,7 @@
     delIn, fixIn, skipIn, undoIn, chLink, nextBatch, whoPick, mvUp: (id) => U.mv(id, -1), mvDown: (id) => U.mv(id, 1),
     whoOpen: () => { chooser('set'); setTimeout(() => { const al = document.getElementById('acc_ch_all'); const w = document.getElementById('acc_who'); if (w) { w.scrollIntoView({ block: 'center', behavior: 'smooth' }); w.classList.add('acc-flash'); setTimeout(() => w.classList.remove('acc-flash'), 1600) } }, 150) }, bsToggle: () => { U.bsOpen = !U.bsOpen; redraw() }, ruleTxt: async (t) => { if (!confirm('Tell the planner: "' + t + '"?')) return false; await addRule(t); toast('The planner will ' + t); redraw(); return true }, RD, rdFile, rdRead, rdSet, rdApply, rdClear: () => { RD.rows = null; RD.text = ''; RD.loose = []; RD.err = ''; redraw() },
     pastToggle: () => { U.pastOpen = !U.pastOpen; if (U.pastOpen) U.past = null; redraw() }, pastView, pastDel, pastCopy: (n) => { const p = (U.past || []).find((x) => x.id === U.pastId); if (p) copy(pastPart(p, n), 'Part ' + n + ' copied') },
-    view, brandBox, reload: async () => { U.data = null; U.err = ''; await loadAll(true); redraw() }, make: () => makePlan(false), chooser, chGo, pasteLinks, matchLinks, linkIn, undoRm, undoBar, assign, startDay, todayBox, workLeft, cpPart: (n) => copy(partText(n), 'Part ' + n + ' copied'), waPart: (n) => { window.open('https://wa.me/?text=' + encodeURIComponent(partText(n)).slice(0, 7000), '_blank', 'noopener') }, addTasks, addItems, brandPlan, addBrandPlan, chAll: (on) => { const w = document.getElementById('acc_who'); if (w) w.classList.toggle('all', on); const e = document.getElementById('acc_chbs'); if (e) { e.classList.toggle('all', on); if (!on) e.querySelectorAll('.acc-chb-on').forEach((x) => { x.checked = true; x.closest('.acc-chb').classList.add('on') }) } }, chReset: () => { U.chDraft = A.choicesOf({}); U.choices = null; redraw() }, push: pushToday, snooze, mv: move, rm: removeItem, swap: swapItem, dl,
+    view, brandBox, reload: async () => { U.data = null; U.err = ''; await loadAll(true); redraw() }, make: () => makePlan(false), chooser, chGo, pasteLinks, matchLinks, linkIn, undoRm, undoBar, assign, startDay, todayBox, workLeft, cpPart: (n) => copy(partText(n), 'Part ' + n + ' copied'), waPart: (n) => { window.open('https://wa.me/?text=' + encodeURIComponent(partText(n)).slice(0, 7000), '_blank', 'noopener') }, addTasks, addItems, brandPlan, addBrandPlan, chAll: (on) => { const w = document.getElementById('acc_who'); if (w) w.classList.toggle('all', on); const e = document.getElementById('acc_chbs'); if (e) { e.classList.toggle('all', on); if (!on) { const qp = document.querySelectorAll('#acc_ch input[name="acc_who"]:checked, #acc_ch input[name="acc_cl"]:checked').length; if (qp) U.whoPick(); else e.querySelectorAll('.acc-chb-on').forEach((x) => { x.checked = false; x.closest('.acc-chb').classList.remove('on') }); const n = document.getElementById('acc_who_n'); if (n && !qp) n.textContent = 'Tick the brands you want below, or use the quick pick above.' } } }, chReset: () => { U.chDraft = A.choicesOf({}); U.choices = null; redraw() }, push: pushToday, snooze, mv: move, rm: removeItem, swap: swapItem, dl,
     copy: () => copy(text(), 'Today\'s plan copied'), cp1: (id) => { const it = itemsLabelled().find((x) => x.id === id); if (it) copy(A.itemText(it, set().tz_min), 'Item ' + it.pos + ' copied') },
     editT: (bid, onBrand) => { U.tg = U.tg === bid ? null : bid; U.smode = null; redraw(); setTimeout(() => { const e = document.getElementById('acc_tg'); if (e) e.scrollIntoView({ block: 'center', behavior: 'smooth' }) }, 60) },
     preview: async (ch) => { U.msg = 'Making the preview…'; redraw(); try { await sb.functions.invoke('acc-plan', { body: { mode: 'preview', choices: ch || U.choices || null } }) } catch (e) {} const r = await sb.from('acc_settings').select('v').eq('k', 'preview').maybeSingle(); U.pv = r.data && r.data.v; U.msg = U.pv ? '' : 'Could not make the preview. Try again.'; redraw() },
