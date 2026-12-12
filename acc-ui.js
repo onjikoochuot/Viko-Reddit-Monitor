@@ -233,6 +233,36 @@
     try { if (pid && typeof pieceSync === 'function') pieceSync(pid) } catch (e) {}
     clearTimeout(bgT); bgT = setTimeout(async () => { try { await sb.rpc('acc_tick') } catch (e) {} try { await loadAll(true); redraw() } catch (e) {} }, 1500)
   }
+  /* ---------- how this batch did: bars per brand, per type, problem subreddits, and what to do next ---------- */
+  function batchReport(byId) {
+    const C = { live: ['Live', '#1E8E52'], published: ['Being confirmed', '#3D63DD'], deleted: ['Deleted', '#CF3A48'], fix: ['Sent back', '#B7791F'], moved: ['Moved', '#8A8F98'], open: ['Still to do', '#D0D5DB'] }
+    const rows = U.items.map((it) => { let st = A.itemState(it, byId); if (!C[st]) st = 'open'; return { it, st, brand: bName(it.brand_id) || '?', type: it.type === 'post' ? 'Posts' : it.type === 'reply' ? 'Replies' : 'Comments', sub: String(it.sub || '').replace(/^r\//i, '').split(/[ ,]+/)[0] || '?' } })
+    const group = (k) => { const g = {}; rows.forEach((r) => { (g[r[k]] = g[r[k]] || []).push(r) }); return g }
+    const cnt = (xs) => { const n = {}; Object.keys(C).forEach((k) => { n[k] = xs.filter((r) => r.st === k).length }); return n }
+    const kept = (n) => (n.live + n.deleted ? Math.round(n.live / (n.live + n.deleted) * 100) : null)
+    const bar = (n, tot) => '<div class="acc-bar" role="img" aria-label="' + Object.keys(C).filter((k) => n[k]).map((k) => n[k] + ' ' + C[k][0].toLowerCase()).join(', ') + '">' + Object.keys(C).map((k) => n[k] ? '<i style="width:' + (n[k] / tot * 100) + '%;background:' + C[k][1] + '" title="' + C[k][0] + ': ' + n[k] + '"></i>' : '').join('') + '</div>'
+    const all = cnt(rows), k0 = kept(all)
+    let o = '<div class="acc-bs"><div class="row" style="margin:0;align-items:center"><h3 style="margin:0;flex:1">How this batch did</h3><button class="sm" onclick="ACU.bsToggle()">Close</button></div>'
+    o += '<div class="acc-bs-top"><div class="acc-bs-big"><b>' + (k0 == null ? '–' : k0 + '%') + '</b><span>still live of what was published</span></div><div class="acc-bs-big"><b>' + all.live + '</b><span>live</span></div><div class="acc-bs-big"><b style="color:#CF3A48">' + all.deleted + '</b><span>deleted</span></div><div class="acc-bs-big"><b style="color:#B7791F">' + all.fix + '</b><span>sent back</span></div><div class="acc-bs-big"><b>' + (all.open + all.published) + '</b><span>open or confirming</span></div></div>'
+    o += bar(all, rows.length) + '<div class="acc-leg">' + Object.keys(C).filter((k) => all[k]).map((k) => '<span><i style="background:' + C[k][1] + '"></i>' + C[k][0] + ' ' + all[k] + '</span>').join('') + '</div>'
+    const sec = (title, g, sortKept) => { const ks = Object.keys(g).sort((a, b) => { const ka = kept(cnt(g[a])), kb = kept(cnt(g[b])); return sortKept ? (ka == null ? 101 : ka) - (kb == null ? 101 : kb) : g[b].length - g[a].length }); return '<h4>' + title + '</h4>' + ks.map((k) => { const n = cnt(g[k]), kp = kept(n); return '<div class="acc-bs-row"><span class="acc-bs-n">' + h(k) + '</span>' + bar(n, g[k].length) + '<span class="acc-bs-k' + (kp != null && kp < 60 ? ' bad' : kp === 100 ? ' good' : '') + '">' + (kp == null ? g[k].length + ' item' + (g[k].length === 1 ? '' : 's') : kp + '% kept') + '</span></div>' }).join('') }
+    o += sec('By brand (worst first)', group('brand'), true) + sec('By type', group('type'), false)
+    // what to do next
+    const tips = [], bb = group('brand')
+    Object.keys(bb).forEach((b) => { const n = cnt(bb[b]), kp = kept(n), bid = bb[b][0].it.brand_id, subs = [...new Set(bb[b].filter((r) => r.st === 'deleted').map((r) => 'r/' + r.sub))]
+      if (n.deleted >= 2 || (kp != null && kp < 60 && n.deleted)) tips.push({ bad: 1, t: '<b>' + h(b) + '</b>: ' + n.deleted + ' of ' + (n.live + n.deleted) + ' published were removed' + (subs.length ? ' (' + h(subs.join(', ')) + ')' : '') + '. Check its drafts before the next batch: wording, links and how promotional they sound.', btn: '<button class="sm" onclick="ST.tab=\'brands\';ST.bid=\'' + bid + '\';ST.panel=\'drafts\';draw()">Open its drafts</button>' })
+      else if (kp === 100 && n.live >= 2) tips.push({ t: '<b>' + h(b) + '</b> did well: all ' + n.live + ' published are live. Keep the same style and subreddits.' })
+      if (n.fix) tips.push({ t: '<b>' + h(b) + '</b>: ' + n.fix + ' sent back for changes. Edit them and press Resolve so they can be planned again.', btn: '<button class="sm" onclick="ST.tab=\'brands\';ST.bid=\'' + bid + '\';ST.panel=\'\';draw()">Open the brand</button>' })
+    })
+    const sg = {}; rows.filter((r) => r.st === 'deleted' || r.st === 'live').forEach((r) => { const k = r.brand + '|' + r.sub; (sg[k] = sg[k] || { b: r.brand, s: r.sub, d: 0, n: 0 }); sg[k].n++; if (r.st === 'deleted') sg[k].d++ })
+    Object.values(sg).filter((x) => x.d >= 2).forEach((x) => { const rule = 'avoid r/' + x.s + ' for ' + x.b; tips.push({ bad: 1, t: '<b>r/' + h(x.s) + '</b> removed ' + x.d + ' of ' + x.n + ' for ' + h(x.b) + '. Consider leaving it out for a while.', btn: '<button class="sm" onclick="ACU.ruleTxt(\'' + h(rule).replace(/'/g, '') + '\')">Tell the planner: ' + h(rule) + '</button>' }) })
+    const dp = rows.filter((r) => r.st === 'deleted' && r.it.type === 'post').length; if (dp) tips.push({ t: dp + ' post' + (dp === 1 ? ' was' : 's were') + ' removed: the comments planned under ' + (dp === 1 ? 'it are' : 'them are') + ' marked "irrelevant as post was removed" and count as deleted.' })
+    if (all.published) tips.push({ t: all.published + ' link' + (all.published === 1 ? ' is' : 's are') + ' still being confirmed by the checker. The numbers above update by themselves.' })
+    if (all.open) tips.push({ t: all.open + ' item' + (all.open === 1 ? ' is' : 's are') + ' not done yet.' })
+    if (!tips.length) tips.push({ t: 'Nothing worrying in this batch.' })
+    o += '<h4>What to do next</h4><ul class="acc-tips">' + tips.sort((a, b) => (b.bad || 0) - (a.bad || 0)).map((x) => '<li class="' + (x.bad ? 'bad' : '') + '"><span>' + x.t + '</span>' + (x.btn || '') + '</li>').join('') + '</ul>'
+    return o + '</div>'
+  }
   /* the next batch: the same choices, only work that is not in today's plan yet, added after it */
   async function nextBatch(c) {
     await loadAll(true); const r = A.build(Object.assign(input(), { choices: (c && typeof c === 'object' && !c.target) ? c : (U.choices || null) })), used = new Set(U.items.map((x) => x.piece_id).filter(Boolean))
@@ -767,8 +797,8 @@
     const sts = U.items.map((it) => A.itemState(it, byId)), nFin = sts.filter((x) => FIN.includes(x)).length
     if (U.items.length && nFin === U.items.length) {
       const c = (k) => sts.filter((x) => x === k).length
-      o += '<div class="acc-batch" role="status"><div class="acc-batch-t">Batch done ✓</div><div>All ' + U.items.length + ' items are finished: ' + [[c('live'), 'live'], [c('published'), 'being confirmed'], [c('deleted'), 'deleted'], [c('fix'), 'sent back for changes'], [c('moved'), 'moved']].filter((x) => x[0]).map((x) => x[0] + ' ' + x[1]).join(', ') + '. Ready for the next one? A new plan is added below this one as new parts, using only work that is not done yet.</div><div class="row" style="margin:10px 0 0"><button class="p" onclick="ACU.nextBatch()">Make another plan for today</button><button onclick="ACU.chooser(\'batch\')">Choose what goes in it first</button></div></div>'
-    } else if (nFin) o += '<p class="s"><b>' + nFin + ' of ' + U.items.length + ' done.</b> ' + (U.items.length - nFin) + ' to go.</p>'
+      o += '<div class="acc-batch" role="status"><div class="acc-batch-t">Batch done ✓</div><div>All ' + U.items.length + ' items are finished: ' + [[c('live'), 'live'], [c('published'), 'being confirmed'], [c('deleted'), 'deleted'], [c('fix'), 'sent back for changes'], [c('moved'), 'moved']].filter((x) => x[0]).map((x) => x[0] + ' ' + x[1]).join(', ') + '. Ready for the next one? A new plan is added below this one as new parts, using only work that is not done yet.</div><div class="row" style="margin:10px 0 0"><button class="p" onclick="ACU.nextBatch()">Make another plan for today</button><button onclick="ACU.chooser(\'batch\')">Choose what goes in it first</button><button onclick="ACU.bsToggle()" aria-expanded="' + !!U.bsOpen + '">' + (U.bsOpen ? 'Hide the batch report' : 'See how this batch did') + '</button></div></div>' + (U.bsOpen ? batchReport(byId) : '')
+    } else if (nFin) o += '<div class="row" style="align-items:center;margin:8px 0"><span class="s"><b>' + nFin + ' of ' + U.items.length + ' done.</b> ' + (U.items.length - nFin) + ' to go.</span><button class="sm" onclick="ACU.bsToggle()" aria-expanded="' + !!U.bsOpen + '">' + (U.bsOpen ? 'Hide the report' : 'How is it going?') + '</button></div>' + (U.bsOpen ? batchReport(byId) : '')
     let part = 0
     U.items.forEach((it) => {
       if (it.part !== part) { part = it.part; const xs = U.items.filter((x) => x.part === part); const who = xs[0].assignee && xs.every((x) => x.assignee === xs[0].assignee) ? xs[0].assignee : '', ppl = ((U.data && U.data.profiles) || []).filter((x) => x.status === 'active')
@@ -1178,7 +1208,7 @@
   /* ---------- buttons ---------- */
   let dragId = null
   Object.assign(U, {
-    delIn, fixIn, skipIn, undoIn, chLink, nextBatch, RD, rdFile, rdRead, rdSet, rdApply, rdClear: () => { RD.rows = null; RD.text = ''; RD.loose = []; RD.err = ''; redraw() },
+    delIn, fixIn, skipIn, undoIn, chLink, nextBatch, bsToggle: () => { U.bsOpen = !U.bsOpen; redraw() }, ruleTxt: async (t) => { if (!confirm('Tell the planner: "' + t + '"?')) return false; await addRule(t); toast('The planner will ' + t); redraw(); return true }, RD, rdFile, rdRead, rdSet, rdApply, rdClear: () => { RD.rows = null; RD.text = ''; RD.loose = []; RD.err = ''; redraw() },
     pastToggle: () => { U.pastOpen = !U.pastOpen; if (U.pastOpen) U.past = null; redraw() }, pastView, pastDel, pastCopy: (n) => { const p = (U.past || []).find((x) => x.id === U.pastId); if (p) copy(pastPart(p, n), 'Part ' + n + ' copied') },
     view, brandBox, reload: async () => { U.data = null; U.err = ''; await loadAll(true); redraw() }, make: () => makePlan(false), chooser, chGo, pasteLinks, matchLinks, linkIn, undoRm, undoBar, assign, startDay, todayBox, workLeft, cpPart: (n) => copy(partText(n), 'Part ' + n + ' copied'), waPart: (n) => { window.open('https://wa.me/?text=' + encodeURIComponent(partText(n)).slice(0, 7000), '_blank', 'noopener') }, addTasks, addItems, brandPlan, addBrandPlan, chAll: (on) => { const e = document.getElementById('acc_chbs'); if (e) { e.classList.toggle('all', on); if (!on) e.querySelectorAll('.acc-chb-on').forEach((x) => { x.checked = true; x.closest('.acc-chb').classList.add('on') }) } }, chReset: () => { U.chDraft = A.choicesOf({}); U.choices = null; redraw() }, push: pushToday, snooze, mv: move, rm: removeItem, swap: swapItem, dl,
     copy: () => copy(text(), 'Today\'s plan copied'), cp1: (id) => { const it = itemsLabelled().find((x) => x.id === id); if (it) copy(A.itemText(it, set().tz_min), 'Item ' + it.pos + ' copied') },
@@ -1201,7 +1231,7 @@
 
   /* ---------- every button on this page: one press only, shows what it is doing, then what it did ---------- */
   const BL = {
-    linkIn: ['Saving…', 'Saved ✓'], undoIn: ['Undoing…', 'Undone ✓'], nextBatch: ['Planning the next batch…', 'Added ✓'], chLink: [null, null], delIn: ['Marking…', 'Marked deleted ✓'], fixIn: ['Sending back…', 'Sent back ✓'], skipIn: ['Skipping…', 'Skipped ✓'],
+    linkIn: ['Saving…', 'Saved ✓'], undoIn: ['Undoing…', 'Undone ✓'], nextBatch: ['Planning the next batch…', 'Added ✓'], ruleTxt: ['Saving…', 'Saved ✓'], chLink: [null, null], delIn: ['Marking…', 'Marked deleted ✓'], fixIn: ['Sending back…', 'Sent back ✓'], skipIn: ['Skipping…', 'Skipped ✓'],
     swap: ['Swapping…', 'Swapped ✓'], rm: ['Removing…', 'Removed ✓'], undoRm: ['Bringing back…', 'Brought back ✓'], mv: [null, null], arrange: ['Arranging…', 'Arranged ✓'],
     copy: [null, 'Copied ✓'], cp1: [null, 'Copied ✓'], cpPart: [null, 'Copied ✓'], cpPv: [null, 'Copied ✓'], pastCopy: [null, 'Copied ✓'], waPart: ['Opening…', 'Opened ✓'],
     dl: ['Preparing…', 'Downloaded ✓'], make: ['Making the plan…', 'Plan made ✓'], makePlan: ['Making the plan…', 'Plan made ✓'], push: ['Pushing…', 'Pushed ✓'], startDay: ['Starting…', 'Started ✓'],
