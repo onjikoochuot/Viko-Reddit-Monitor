@@ -294,9 +294,49 @@
     const strs = (a) => (Array.isArray(a) ? a.map(String).filter(Boolean).slice(0, 200) : null)
     if (strs(c.who) && strs(c.who).length) o.who = strs(c.who) // brands chosen by who does the work: me, admins, managers, members, none, or user ids
     if (strs(c.clients) && strs(c.clients).length) o.clients = strs(c.clients) // brands chosen by client
+    if ((o.who || o.clients) && c.by) o.by = String(c.by)
     if (o.who || o.clients) { const k = strs(c.known), f = strs(c.fit); if (k) o.known = k.slice(0, 500); if (f) o.fit = f.slice(0, 500) } // brand ids known and fitting when saved
     if (c.brands && typeof c.brands === 'object' && Object.keys(c.brands).length) { o.brands = {}; Object.keys(c.brands).forEach((id) => { const b = c.brands[id] || {}; const t = ok(b.types); o.brands[id] = { types: t && t.length ? t : null, max: num(b.max), min: num(b.min) } }) }
     return o
+  }
+  /* who does a brand's work. A brand not given to a team member is the admin's own; one open to anyone with the link is nobody's.
+     who: me, admins, managers, members, none, open, or user ids; o: {profiles, me (user id)} */
+  function whoFits(b, who, o) {
+    if (!who || !who.length) return true
+    const ps = (o && o.profiles) || [], role = (id) => { const u = ps.find((x) => x.id === id); return (u && u.role) || '' }
+    const given = b.access === 'member' && !!b.assignee, open = b.access === 'open', own = !given && !open, r = given ? role(b.assignee) : '', meId = o && o.me
+    return who.some((w) => {
+      if (w === 'me') return !!meId && ((given && b.assignee === meId) || (own && (/admin/.test(role(meId)) || b.assignee === meId)))
+      if (w === 'admins') return own || /admin/.test(r)
+      if (w === 'managers') return /manager/.test(r)
+      if (w === 'members') return given && !!r && !/admin|manager/.test(r)
+      if (w === 'none' || w === '-') return own
+      if (w === 'open') return open
+      return !open && b.assignee === w
+    })
+  }
+  const pickBrands = (c, o) => ((o && o.brands) || []).filter((b) => whoFits(b, c.who, o) && (!c.clients || !c.clients.length || c.clients.includes(b.client_id || '-')))
+  /* brands picked by who does the work and by client are worked out again each time, so newly assigned brands follow.
+     "me" is the person who saved the choices (c.by). o: {brands: the ones that can be planned, profiles, me} */
+  function resolveChoices(c, o) {
+    if (!c || !((c.who && c.who.length) || (c.clients && c.clients.length))) return c
+    const adm = ((o && o.profiles) || []).filter((x) => /admin/.test(x.role || '') && (!x.status || x.status === 'active')), me = c.by || (o && o.me) || (adm.length === 1 ? adm[0].id : null)
+    if (!me && (c.who || []).includes('me')) return c
+    const out = Object.assign({}, c), old = c.brands || {}, now = pickBrands(c, Object.assign({}, o, { me })).map((b) => b.id)
+    if (c.known && c.known.length && Object.keys(old).length) {
+      // your own ticks win; only brands that are new since you saved (and fit) join, and brands moved away from these people/clients leave
+      const known = new Set(c.known), fit = new Set(c.fit || []), nowS = new Set(now); out.brands = {}
+      Object.keys(old).forEach((id) => { if (!(fit.has(id) && !nowS.has(id))) out.brands[id] = old[id] })
+      now.forEach((id) => { if (!known.has(id) && !out.brands[id]) out.brands[id] = { types: null, max: 0, min: 0 } })
+    } else { out.brands = {}; now.forEach((id) => { out.brands[id] = old[id] || { types: null, max: 0, min: 0 } }) }
+    if (!Object.keys(out.brands).length) out.brands = { none: { types: null, max: 0, min: 0 } } // nobody fits: plan nothing rather than everything
+    return out
+  }
+  /* the same input without the work that is already in today's plan, so another plan for today finds the rest */
+  function withoutUsed(o, items) {
+    const ps = new Set(items.map((x) => x.piece_id).filter(Boolean)), ds = new Set(items.map((x) => x.draft_id).filter(Boolean)), posts = new Set()
+    ;(o.pieces || []).forEach((p) => { if (p.kind === 'post' && !p.url && ps.has(p.id)) posts.add(p.task_id) }) // its other comments wait until the post is live
+    return Object.assign({}, o, { pieces: (o.pieces || []).filter((p) => p.url || !(ps.has(p.id) || posts.has(p.task_id))), drafts: (o.drafts || []).filter((d) => !ds.has(d.id)) })
   }
   const unitN = (u) => 1 + (u.type === 'post' ? (u.plannedComs || []).length : 0)
   function trimTo(list, mx) { // drops work from the end until the count fits; returns how many items went
@@ -342,7 +382,7 @@
     const L = learn(o.pieces, tm, now, 60), taken = new Set()
     const live = (o.brands || []).filter((b) => b.status === 'live' && !b.paused_at && !b.trashed_at && !b.archived_at)
     const rows = [], groups = [], short = [], left = []
-    const CH = choicesOf(o.choices || set0.plan_choices), why = (b, n, of, w) => left.push({ brand_id: b.id, name: b.name, n, of, why: w })
+    const CH = choicesOf(resolveChoices(o.choices || set0.plan_choices, { brands: live, profiles: o.profiles, me: o.me })), why = (b, n, of, w) => left.push({ brand_id: b.id, name: b.name, n, of, why: w })
     const recentSubs = {}; (o.pieces || []).forEach((p) => { if (p.url && p.published_at && now - Date.parse(p.published_at) < DAY && tm[p.task_id]) (recentSubs[p.brand_id] = recentSubs[p.brand_id] || new Set()).add(String(tm[p.task_id].sub || '').toLowerCase()) })
     live.slice().sort((a, b) => String(a.name).localeCompare(String(b.name))).forEach((b) => {
       const tg = (o.targets || {})[b.id]; const code = (tg && tg.code) || brandCode(b.name, taken); if (tg && tg.code) taken.add(tg.code)
@@ -502,19 +542,49 @@
     })
     return out.join('\n').trim() + '\n'
   }
+  const batchOf = (x) => x.batch || 1
+  /* the order of a day: each plan's items stay together (first plan first), and a comment always comes after its post */
+  function tidy(items) {
+    const at = new Map(items.map((x, i) => [x, i])), pos = {}, done = new Set(), wait = new Map(), out = []
+    items.forEach((x) => { pos[x.pos] = x })
+    const put = (x) => { if (done.has(x)) return; done.add(x); out.push(x); (wait.get(x) || []).forEach(put) }
+    items.slice().sort((x, y) => batchOf(x) - batchOf(y) || at.get(x) - at.get(y)).forEach((x) => {
+      const par = x.parent_pos ? pos[x.parent_pos] : null
+      if (par && par !== x && !done.has(par)) { if (!wait.has(par)) wait.set(par, []); wait.get(par).push(x) } else put(x)
+    })
+    items.forEach(put)
+    items.splice(0, items.length, ...out)
+    return items
+  }
   /* renumber after a drag, a removal or a swap: positions, parts, times and "item N" references */
   function renumber(items, set, start) {
     set = settings(set)
-    const old = {}; items.forEach((it, i) => { old[it.pos] = it; it._new = i + 1 })
+    const old = {}, floor = {}; items.forEach((it) => { old[it.pos] = it; if (it.at) floor[batchOf(it)] = Math.min(floor[batchOf(it)] || Infinity, it.at) })
+    tidy(items)
     let t = start != null ? start : items.length ? Math.min(...items.map((x) => x.at || Infinity)) : 0
     if (!isFinite(t)) t = 0
-    items.forEach((it, i) => { it.pos = i + 1; if (t) { it.at = t; t += (set.gap_min + (i % (set.gap_max - set.gap_min + 1))) * MIN } })
+    items.forEach((it, i) => {
+      it.pos = i + 1
+      const par = it.parent_pos ? old[it.parent_pos] : null
+      if (i && batchOf(it) !== batchOf(items[i - 1])) t = Math.max(t, floor[batchOf(it)] || 0) // a later plan of the day keeps its own start
+      t = Math.max(t, it.not_before || 0); delete it.not_before
+      if (t && par && par.at && items.includes(par)) t = Math.max(t, par.at + set.warm_min * MIN)
+      if (t) { it.at = t; t += (set.gap_min + (i % (set.gap_max - set.gap_min + 1))) * MIN }
+    })
     items.forEach((it) => {
       if (it.parent_pos) { const par = old[it.parent_pos]; if (par && items.includes(par)) { it.parent_pos = par.pos; const sib = items.filter((x) => x !== it && x.parent_pos === par.pos && x.pos < it.pos).map((x) => x.pos); it.account = 'use a different account from item ' + par.pos + (sib.length ? ' and item' + (sib.length > 1 ? 's ' : ' ') + sib.join(', ') : '') } else { it.parent_pos = null; it.account = '' } }
-      delete it._new
     })
     assignParts(items, set)
     return items
+  }
+  /* items taken out, ready to be brought back: numbers no other item can have, and which post (by id) a comment belongs to */
+  function takeOut(items, gone) {
+    const pos = new Set(gone.map((x) => x.pos))
+    return gone.map((x) => { const o = Object.assign({}, x, { pos: x.pos + 80000 }); if (x.parent_pos) { if (pos.has(x.parent_pos)) o.parent_pos = x.parent_pos + 80000; else { const p = items.find((y) => y.pos === x.parent_pos); o._par = p ? p.id : null; o.parent_pos = null } } return o })
+  }
+  function bringBack(items, gone, at) {
+    const back = gone.map((x) => { const o = Object.assign({}, x); if (o._par) { const p = items.find((y) => y.id === o._par); if (p) o.parent_pos = p.pos } delete o._par; return o })
+    const out = items.slice(); out.splice(Math.max(0, Math.min(at, out.length)), 0, ...back); return out
   }
   /* checks a plan keeps the rules: gaps, comments after their post, different accounts */
   function check(items, set) {
@@ -528,7 +598,13 @@
 
   /* ---------- arrange a plan a certain way; a post keeps its comments after it ---------- */
   const ARRANGE = { mix: 'Brands mixed', brand: 'Grouped by brand', posts: 'Posts first', comments: 'Comments first', sub: 'By subreddit' }
-  function arrange(items, how, set, firstBrand) { // firstBrand: this brand's work goes to the top (optional)
+  function arrange(items, how, set, firstBrand, batch) { // firstBrand: this brand's work goes to the top (optional); batch: only this plan of the day changes (optional)
+    const start = items.length ? Math.min(...items.map((x) => x.at || Infinity)) : null, g = {}
+    items.forEach((x) => { (g[batchOf(x)] = g[batchOf(x)] || []).push(x) })
+    const out = [].concat(...Object.keys(g).sort((a, b) => a - b).map((k) => (batch && +k !== +batch ? g[k] : arrangeOne(g[k], how, firstBrand))))
+    return renumber(out, set, start)
+  }
+  function arrangeOne(items, how, firstBrand) {
     const kids = {}, blocks = []
     items.forEach((it) => { if (it.parent_pos) (kids[it.parent_pos] = kids[it.parent_pos] || []).push(it) })
     items.forEach((it) => { if (!it.parent_pos || !items.some((x) => x.pos === it.parent_pos)) blocks.push({ head: it, kids: (kids[it.pos] || []).slice() }) })
@@ -553,7 +629,7 @@
     if (firstBrand) order = order.filter((b) => b.head.brand_id === firstBrand).concat(order.filter((b) => b.head.brand_id !== firstBrand))
     const out = []
     order.forEach((b) => { out.push(b.head); b.kids.forEach((k) => out.push(k)) })
-    return renumber(out, set, items.length ? Math.min(...items.map((x) => x.at || Infinity)) : null)
+    return out
   }
 
   /* "Dripify 20 comments a month", "set AMPM to 3 posts and 2-3 comments per post a week", "Linguaschools 40 comments total until 31 Dec" */
@@ -786,7 +862,7 @@
   }
 
   const ACC = { parseTarget, dayFromWords, targetText, ARRANGE, arrange, periodOf, targetShare, PNAME, MONTHS, weekReport, reportText, metBrands, problems, progress, actNow, countRange, past7, weeksBack, parseRule, activeRules, ruleText, applyRules, findBrandIn, summary, choicesOf, choicesText, parseChoices, trimTo, leftLine, TYPES, TNAME, TONE, DEF, MIN_GAP, assignParts, PART_CHARS, settings, dayOf, dayMs, addDays, dow, atTime, hhmm, weekOf, workDays, isReplyLink, typeOf, stateOf, taskMap, weekCount, targetsOf, quota, brandWeek, bufferFor, statusOf,
-    learn, capacity, units, mediaOf, anchors, order, pick, sequence, brandCode, build, spreadSubs, toItem, taskLabel, head, itemText, planText, renumber, check, itemState, needsPopup, snoozeUntil, alerts, evening, comsOf }
+    learn, capacity, units, mediaOf, anchors, order, pick, sequence, brandCode, build, spreadSubs, whoFits, pickBrands, resolveChoices, withoutUsed, takeOut, bringBack, toItem, taskLabel, head, itemText, planText, renumber, check, itemState, needsPopup, snoozeUntil, alerts, evening, comsOf }
   root.ACC = ACC
   if (typeof module !== 'undefined' && module.exports) module.exports = ACC
 })(typeof window !== 'undefined' ? window : globalThis)
