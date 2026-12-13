@@ -1247,8 +1247,22 @@ async function addTask(){
   const lab=$('lb').value.trim();let nT=0,nC=0;for(const g of order){const G=groups[g];const{data:t,error}=await insTask({brand_id:ST.bid,label:order.length>1?'':lab,sub:(order.length>1?'':sub)||info(G.u).sub,thread:G.u},'comment');if(error){alert(error.message);break}
    const{error:e2}=await sb.from('pieces').insert(G.pcs.map((p,i)=>Object.assign({task_id:t.id,brand_id:ST.bid,sort:i},p)));if(e2){await sb.from('tasks').delete().eq('id',t.id);alert(e2.message);break}nT++;nC+=G.pcs.length}
   CB=[{t:'',l:'',u:'',att:[]}];delete ST.attBrands[ST.bid];await load();draw();toast(nC+' comment'+(nC==1?'':'s')+' added as '+nT+' task'+(nT==1?'':'s')+(nT>1?' (one per post)':'')+(skip?'. '+skip+' were already in this brand and were skipped':'')+'. You can add more.');return}
- if(k==='track'){const us=$('tk').value.split(/\s+/).filter(x=>/reddit\.com/i.test(x)).map(norm);if(!us.length)return alert('Paste at least one Reddit link');
-  us.forEach(u=>pcs.push({kind:info(u).type,url:u,published_at:new Date().toISOString(),status:'checking',stage:0,next_check:new Date(Date.now()+6e4).toISOString()}))}
+ if(k==='track'){const us=[...new Set($('tk').value.split(/\s+/).filter(x=>/reddit\.com\/r\/[^\/]+\/comments\//i.test(x)).map(norm))];if(!us.length)return alert('Paste at least one Reddit post or comment link');
+  // each published link becomes a normal task: a post link = a post task, a comment link = a comment task on its post (with the post if it is pasted too)
+  const pid=u=>{const m=String(u).match(/\/comments\/(\w+)/i);return m?m[1].toLowerCase():''},postUrl=u=>{const m=String(u).match(/^(https?:\/\/[^\/]+\/r\/[^\/]+\/comments\/\w+)/i);return m?m[1]+'/':u};
+  const key=u=>String(u).toLowerCase().replace(/[?#].*$/,'').replace(/\/+$/,''),have=new Set(ST.pieces.filter(p=>p.brand_id===ST.bid&&p.url).map(p=>key(p.url)));
+  const now=new Date().toISOString(),nx=new Date(Date.now()+6e4).toISOString(),pc=(kind,u,i)=>({kind,url:u,published_at:now,status:'checking',stage:0,next_check:nx,sort:i});
+  const G={},order=[];let skip=0;
+  us.forEach(u=>{if(have.has(key(u))){skip++;return}have.add(key(u));const t=info(u).type,id=pid(u);if(!G[id]){G[id]={post:null,coms:[],sub:info(u).sub,thread:postUrl(u)};order.push(id)}if(t==='post'&&!G[id].post)G[id].post=u;else G[id].coms.push(u)});
+  if(!order.length)return alert('Already tracked: '+(skip==1?'this link is':'all '+skip+' links are')+' already in this brand.');
+  const lab=$('lb').value.trim();let nP=0,nC=0;
+  for(const id of order){const g=G[id],isPost=!!g.post;
+   const{data:t,error}=await insTask({brand_id:ST.bid,label:order.length>1?'':lab,sub:sub||g.sub,thread:isPost?'':g.thread},isPost?'post':'comment');if(error){alert(error.message);break}
+   const rows=(isPost?[pc('post',g.post,0)]:[]).concat(g.coms.map((u,i)=>pc('comment',u,i+1))).map(p=>Object.assign({task_id:t.id,brand_id:ST.bid},p));
+   const{error:e2}=await sb.from('pieces').insert(rows);if(e2){await sb.from('tasks').delete().eq('id',t.id);alert(e2.message);break}
+   if(isPost)nP++;nC+=g.coms.length}
+  $('tk').value='';delete ST.attBrands[ST.bid];await load();draw();
+  toast('Tracking '+[nP?nP+' post'+(nP==1?'':'s'):'',nC?nC+' comment'+(nC==1?'':'s'):''].filter(Boolean).join(' and ')+(skip?'. '+skip+' already tracked, skipped':'')+'. The checker looks at them within a minute.');return}
  if(!pcs.length)return alert('Add at least one draft');
  const{data:t,error}=await insTask({brand_id:ST.bid,label:$('lb').value.trim(),sub:sub||info(th||(pcs[0]||{}).url).sub,thread:k==='comment'?th:''},pcs.some(p=>p.kind==='post')?'post':'comment');
  if(error)return alert(error.message);
