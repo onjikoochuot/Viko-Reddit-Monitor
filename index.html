@@ -4018,7 +4018,17 @@ async function fqGo(){if(needV16())return;const q=FQ(),b=gwBrand(),sents=sqSplit
  if(!noErr(error)){fqDraw();return}
  q.msg='Search started.'+sqNote+' It is saved, so you can leave or refresh this page. It stays in "Your searches" and keeps going.';await fqJobs();fqDraw();if(ins.data&&ins.data.id)fqBrowserRun(ins.data)}
 const fqErr=m=>{FQ().err=m;fqDraw()};
-async function fqJobs(){const q=FQ();const{data,error}=await sb.from('find_jobs').select('*').order('created_at',{ascending:false}).limit(30);
+/* Searches: the list is read without the big results (each search can hold 100+ KB); the results of a search are read
+   only when it is new or has changed since the last read. Before, every refresh (and every 8 s while a search ran) re-read
+   about 5 MB, which made Reddit work hang. */
+const FQ_LIGHT='id,created_at,created_by,brand_name,keywords,want,range_label,date_from,date_to,status,retry_local,progress,found,note,started_at,finished_at,brand_id,trashed_at,updated_at';
+async function fqJobs(){const q=FQ();q.jc=q.jc||{};
+ let{data,error}=await sb.from('find_jobs').select(FQ_LIGHT).is('trashed_at',null).order('created_at',{ascending:false}).limit(30);
+ if(error&&/updated_at/.test(error.message||'')){q.jc={};({data,error}=await sb.from('find_jobs').select('*').order('created_at',{ascending:false}).limit(30))}
+ if(!error&&data&&data.length&&!('results' in data[0])){
+  const sig=j=>[j.updated_at,j.status,j.progress,j.found,j.finished_at].join('|'),need=data.filter(j=>!q.jc[j.id]||q.jc[j.id].sig!==sig(j)).map(j=>j.id);
+  for(let i=0;i<need.length;i+=6){const r=await sb.from('find_jobs').select('id,results,rules').in('id',need.slice(i,i+6));if(r.error){error=r.error;break}(r.data||[]).forEach(x=>{const j=data.find(y=>y.id===x.id);q.jc[x.id]={sig:sig(j),results:x.results,rules:x.rules}})}
+  if(!error)data=data.map(j=>Object.assign(j,{results:(q.jc[j.id]||{}).results||[],rules:(q.jc[j.id]||{}).rules||null}))}
  if(error){q.jerr=/find_jobs|schema cache|relation/i.test(error.message||'')?'v16':(error.message||'error')}else{q.jerr='';q.jobs=(data||[]).filter(x=>!x.trashed_at)}
  const e=$('fq_jobs');if(e)e.innerHTML=fqJobsHtml();fqPoll();fqResume()}
 function fqPoll(){const q=FQ();clearTimeout(q.timer);if(ST.tab!=='find')return;if((q.jobs||[]).some(j=>j.status==='pending'||j.status==='running'))q.timer=setTimeout(fqJobs,8000)}
