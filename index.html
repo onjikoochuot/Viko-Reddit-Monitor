@@ -1750,7 +1750,7 @@ const RSH={db:null,boot:null,list:[],open:false,t:0,ready:false};
 const rshDb=()=>RSH.db||(RSH.db=new Promise((ok,no)=>{try{const q=indexedDB.open('viko_rs',1);q.onupgradeneeded=()=>{q.result.createObjectStore('kv')};q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)}catch(e){no(e)}}));
 async function rshGet(k){try{const d=await rshDb();return await new Promise(ok=>{const q=d.transaction('kv').objectStore('kv').get(k);q.onsuccess=()=>ok(q.result);q.onerror=()=>ok(null)})}catch(e){return null}}
 async function rshPut(k,v){try{const d=await rshDb();await new Promise(ok=>{const t=d.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=ok;t.onerror=ok;t.onabort=ok})}catch(e){}}
-const rshClean=o=>JSON.parse(JSON.stringify(o,(k,v)=>k==='_pics'||k==='im'?undefined:(k==='busy'||k==='err')?'':v));
+const rshStr=o=>JSON.stringify(o,(k,v)=>k==='_pics'||k==='im'?undefined:(k==='busy'||k==='err')?'':v),rshClean=o=>JSON.parse(rshStr(o));
 function rshRevive(x){const r=rshClean(x);if(!r.open)r.open={};if(!r.read)r.read={};if(!r.sel)r.sel={};[r.bm,r.bms,r.lk,r.os].forEach(o=>{if(o){o.busy='';o.err='';Object.values(o.read||{}).forEach(R=>{if(R&&R.loading)delete R.loading})}});Object.values(r.read).forEach(R=>{if(R&&R.loading)delete R.loading});
  try{r.hist=JSON.parse(localStorage.getItem('rm_rs_hist')||'[]')}catch(e){}if(r.os)try{r.os.pick=JSON.parse(localStorage.getItem('rm_os_pick')||'{}')}catch(e){}return r}
 // which search the page is showing now, as one history entry (null when there is nothing worth keeping yet)
@@ -1761,10 +1761,11 @@ function rshCur(){const r=ST.rs;if(!r)return null;const m=r.mode,n=o=>o&&o.res?(
  const lab=m==='links'?String(o.text||'').trim().split(/\s+/)[0]+(String(o.text||'').trim().split(/\s+/).length>1?' (+'+(String(o.text).trim().split(/\s+/).length-1)+' more)':''):m==='other'?OSN(o.site)+': '+o.q.trim():String(o.name||'').trim();if(!lab.trim())return null;
  const sub=Object.assign({},o);if(m==='other'){delete sub.cat;delete sub.pick}
  return{key:m+'|'+lab.toLowerCase(),mode:m,label:lab,n:n(o),nr:Object.keys(o.read||{}).length,nt:Object.values(o.sel||{}).filter(Boolean).length,sub}}
-function rshSoon(){clearTimeout(RSH.t);RSH.t=setTimeout(rshSave,700)}
+function rshSoon(){clearTimeout(RSH.t);RSH.t=setTimeout(()=>{(window.requestIdleCallback||setTimeout)(()=>rshSave(),{timeout:3000})},1500)}
 async function rshSave(){const r=ST.rs;if(!r||!RSH.ready)return;const busy=r.busy||[r.bm,r.bms,r.lk,r.os].some(o=>o&&o.busy);
- await rshPut('current',rshClean(Object.assign({},r,{os:r.os?Object.assign({},r.os,{cat:r.os.cat}):r.os})));
- if(busy)return;const c=rshCur();if(!c)return;c.t=Date.now();const e=rshClean(c);RSH.list=[e].concat(RSH.list.filter(x=>x.key!==e.key)).slice(0,40);await rshPut('hist',RSH.list);if(RSH.open){const h=$('rs_hist');if(h)h.innerHTML=rshHtml()}}
+ // save only what changed: before, every screen refresh re-wrote the whole page and all 40 past searches (many MB), which froze the page
+ const cs=rshStr(Object.assign({},r,{os:r.os?Object.assign({},r.os,{cat:r.os.cat}):r.os}));if(cs!==RSH.lastCur){RSH.lastCur=cs;await rshPut('current',JSON.parse(cs))}
+ if(busy)return;const c=rshCur();if(!c)return;const es=rshStr(c);if(es===RSH.lastE)return;RSH.lastE=es;const e=JSON.parse(es);e.t=Date.now();RSH.list=[e].concat(RSH.list.filter(x=>x.key!==e.key)).slice(0,40);await rshPut('hist',RSH.list);if(RSH.open){const h=$('rs_hist');if(h)h.innerHTML=rshHtml()}}
 function rshOpen(i){const e=RSH.list[i];if(!e)return;const r=RS(),d=rshClean(e.sub);
  if(e.mode==='search'){Object.assign(r,d,{busy:'',err:'',msg:''});if(!r.open)r.open={};if(!r.read)r.read={};if(!r.sel)r.sel={}}
  else{const o=Object.assign(d,{busy:'',err:''});if(e.mode==='brand')r.bm=o;else if(e.mode==='site')r.bms=o;else if(e.mode==='links')r.lk=o;else if(e.mode==='other'){const old=r.os||OS();r.os=Object.assign({},old,o,{cat:old.cat,pick:old.pick,busy:'',err:''})}}
