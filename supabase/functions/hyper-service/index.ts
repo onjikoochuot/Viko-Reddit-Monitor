@@ -38,13 +38,22 @@ async function apiLook(url: string, kind: string, p: any = {}) {
     bellOk("anyapi");
     const a = j.results && j.results[0];
     if (a && a.s === "unknown") apiWhy = String(a.why || "");
-    if (a && a.s && a.s !== "unknown") return { s: a.s, score: a.score ?? undefined, replies: a.replies ?? undefined, title: a.title ?? undefined, url: a.resolved ?? undefined, author: a.author || undefined, via: a.via || undefined, why: a.why || undefined };
+    if (a && a.s && a.s !== "unknown") return { snip: a.snip ?? undefined, s: a.s, score: a.score ?? undefined, replies: a.replies ?? undefined, title: a.title ?? undefined, url: a.resolved ?? undefined, author: a.author || undefined, via: a.via || undefined, why: a.why || undefined };
   } catch (_e) { apiOffUntil = Date.now() + 5 * 60000; }
   return null;
 }
 
 async function look(url: string, kind: string, p: any = {}) {
   const viaApi = await apiLook(url, kind, p);
+  if (viaApi && viaApi.s === "live" && kind === "post" && String(p.body || "").trim().length >= 15 && !String(viaApi.snip || "").trim()) {
+    // The post had body text when we published it, but the API shows none. Reddit often blanks a removed post's text and keeps the title.
+    // Ask Reddit's logged-out page data; only a text field that is really there and empty counts as proof. Title-only posts (no saved body) never come here.
+    try {
+      const po = await lookPost(url);
+      if (po && typeof po.selftext === "string" && !po.selftext.trim() && !po.is_video && !po.is_gallery && !/^https?:/i.test(String(po.url_overridden_by_dest || "")))
+        return { ...viaApi, s: "removed", why: "logged-out view: shown as [removed] (the post body is gone, it had text when published; the title still shows)" };
+    } catch (_e) { /* no proof: stays live */ }
+  }
   if (viaApi) return viaApi;
   const notListed = /not in the API answer/.test(apiWhy);
   if (notListed) return { s: "removed", why: apiWhy }; // the API gave the whole thread and it is not there: proof
@@ -52,6 +61,14 @@ async function look(url: string, kind: string, p: any = {}) {
   catch (e) {
     const err: any = new Error(apiWhy ? "api: " + apiWhy : String((e as Error).message ?? e)); err.unsure = !!apiWhy; throw err;
   }
+}
+async function lookPost(url: string) {
+  if (!/reddit\.com\/r\/\w+\/comments\/\w+/i.test(url)) return null;
+  const clean = url.split(/[?#]/)[0].replace(/\/?$/, "/");
+  const r = await fetch(clean + ".json?raw_json=1&limit=1", { headers: { "User-Agent": "web:reddit-monitor:1.0 (status checker)" } });
+  if (!r.ok) return null;
+  const j = await r.json();
+  return j[0]?.data?.children?.[0]?.data ?? null;
 }
 async function lookOld(url: string, kind: string) {
   // a share link or a broken link is never called "deleted": it is an error to fix with "Change link"
@@ -246,3 +263,4 @@ Deno.serve(async (req) => {
   if (checked && !bq.error) await sb.from("checker_budget").upsert({ day, n: used + checked, cap });
   return new Response(JSON.stringify({ checked, used: used + checked, cap }), { headers: { "Content-Type": "application/json" } });
 });
+
