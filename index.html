@@ -5607,10 +5607,15 @@ function pView(){
   return '<div class="kpi">'+T(lAll,'k-live','live','all live tasks')+T(by('removed').length,'k-del','deleted','deleted')+T(up,'','',up==1?'upvote on live items':'upvotes on live items')+T(lp,'k-live','','live post'+(lp==1?'':'s'))+T(lc,'k-live','','live comment'+(lc==1?'':'s'))+T(by('checking').length,'k-chk','pending','being confirmed')+T(tdn(by('todo')),'k-dr','drafts','tasks to be posted')+(men?'<div class="k-ink"><b>'+(surv(ps)==null?'-':surv(ps)+'%')+'</b>still live</div>':'')+(men||tdn(by('todo'))?'':'<div><b>-</b>no work published yet</div>')+'</div>'})()
  +'<div class="cb"><div class="ct">Where the work stands</div><div class="cs">Every post and comment for this brand</div><div class="donut">'+donut(statusParts(ps))+legend(statusParts(ps))+'</div></div>'
  +'<div class="row"><button class="p" onclick="pXlsx()">Download Excel report (live)</button><button onclick="pXlsx(1)">Full overview (with deleted)</button></div>'
- +'<div class="row trkbar" id="ptabs">'+Object.keys(pTab).map(k=>'<button class="tb'+(PT.tab===k?' on':'')+'" onclick="PT.tab=\''+k+'\';pView()">'+pTab[k][0]+' ('+byR(pTab[k][1]).length+')</button>').join('')+'<span style="flex:1"></span>'+dtBar('p','new',{noTask:1})+'</div>'
+ +pReqList()+'<div class="row trkbar" id="ptabs">'+Object.keys(pTab).map(k=>'<button class="tb'+(PT.tab===k?' on':'')+'" onclick="PT.tab=\''+k+'\';pView()">'+pTab[k][0]+' ('+byR(pTab[k][1]).length+')</button>').join('')+'<span style="flex:1"></span>'+dtBar('p','new',{noTask:1})+'</div>'
  +(PT.tab==='deleted'?'<p class="s">These items were published but are no longer visible on Reddit (removed by moderators or deleted). They are kept here so you have a complete record. They are not counted as live.</p>':'')
  +(sel.length?sel.map(pPiece).join(''):'<div class="empty">'+(dtOn()?'Nothing here for '+esc(dtLabel())+'.':'Nothing here yet.')+'</div>');
 }
+function pSuggBox(p){const sg=p.sugg||[],st={new:'Sent to the team',done:'Done',dismissed:'Reviewed'};
+ return (sg.length?'<div style="margin-top:8px">'+sg.map(x=>'<div class="s">Your request ('+D(x.at)+'): '+esc(x.note)+' <span class="chip '+(x.status==='new'?'todo':'live')+'">'+(st[x.status]||'Sent')+'</span></div>').join('')+'</div>':'')
+ +'<div style="margin-top:8px"><button onclick="pSugg(\''+p.id+'\')">'+(p.status==='todo'?'Suggest a change':'Request a change or removal')+'</button></div><div id="sb_'+p.id+'" style="display:none" class="cb"><div class="fld"><span>Your name (optional)</span><input id="pw_'+p.id+'" style="width:100%"></div><div class="fld"><span>'+(p.status==='todo'?'What would you like changed?':'What would you like us to do about this?')+'</span><textarea id="pn_'+p.id+'" placeholder="Describe the change, ask for it to be removed, or paste your suggested wording"></textarea></div><div class="row"><button class="p" onclick="pSend(\''+p.id+'\')">Send</button><button onclick="pSugg(\''+p.id+'\')">Cancel</button></div></div>'}
+function pReqList(){const L=[];(PT.b.pieces||[]).forEach(p=>(p.sugg||[]).forEach(x=>L.push({p,x})));if(!L.length)return '';L.sort((a,b)=>String(b.x.at).localeCompare(String(a.x.at)));const st={new:'Sent to the team',done:'Done',dismissed:'Reviewed'};
+ return '<div class="cb"><div class="ct">Your requests ('+L.length+')</div><div class="cs">Everything you have asked us to change or remove. It stays here.</div>'+L.map(({p,x})=>'<div class="task"><div class="s">'+(p.kind==='post'?'Post':'Comment')+': '+esc(String(p.title||p.ptitle||p.body||p.task||'').slice(0,90))+'</div><div style="margin-top:4px">'+esc(x.note)+'</div><div class="s">'+D(x.at)+' <span class="chip '+(x.status==='new'?'todo':'live')+'">'+(st[x.status]||'Sent')+'</span></div></div>').join('')+'</div>'}
 function pPieceOld(p){
  const head=p.ptitle||p.task||(p.body||'').slice(0,60)||'Item';
  return '<div class="task"><div class="row" style="margin:0"><b>'+pNum(p)+'</b>'+chip(p.status==='checking'?'checking':p.status)+(p.at?'<span class="s">published '+D(p.at)+'</span>':'')+'<span style="flex:1"></span>'+cpLinkBtn(p)+(p.url&&!/#(post-removed|marked-deleted)$/.test(p.url)?'<a class="btn" href="'+hrefOk(p.url)+'" target="_blank" rel="noopener">Open on Reddit</a>':'')+'</div>'
@@ -5619,13 +5624,14 @@ function pPieceOld(p){
  +(p.links&&p.links.length?'<div class="s">Links: '+p.links.map(l=>'<a href="'+hrefOk(l)+'" target="_blank" rel="noopener">'+esc(l)+'</a>').join(' &middot; ')+'</div>':'')
  +(p.att&&p.att.length?'<div class="s">Attachments: '+p.att.map(a=>esc(a.n)).join(', ')+'</div>':'')
  +(p.url?'<div class="s">'+up(p.score)+' &middot; '+p.replies+(p.kind==='post'?(p.replies==1?' comment':' comments'):(p.replies==1?' reply':' replies'))+'</div>':'')
- +(p.sugg&&p.sugg.length?'<div style="margin-top:8px">'+p.sugg.map(s=>'<div class="s">Your suggestion ('+D(s.at)+'): '+esc(s.note)+' <span class="chip '+(s.status==='new'?'todo':'live')+'">'+({new:'Sent',done:'Done',dismissed:'Reviewed'}[s.status])+'</span></div>').join('')+'</div>':'')
- +(p.status!=='todo'?'':'<div style="margin-top:8px"><button onclick="pSugg(\''+p.id+'\')">Suggest a change</button></div>')+'<div id="sb_'+p.id+'" style="display:none" class="cb"><div class="fld"><span>Your name (optional)</span><input id="pw_'+p.id+'" style="width:100%"></div><div class="fld"><span>What would you like changed?</span><textarea id="pn_'+p.id+'" placeholder="Describe the change or paste your suggested wording"></textarea></div><div class="row"><button class="p" onclick="pSend(\''+p.id+'\')">Send suggestion</button><button onclick="pSugg(\''+p.id+'\')">Cancel</button></div></div></div>';
+ +pSuggBox(p)+'</div>';
 }
 const clip=(t,n)=>{t=String(t||'').replace(/\s+/g,' ').trim();return t.length>n?t.slice(0,n-1).trimEnd()+'…':t};
 const pNum=p=>{const k=p.task_kind||p.kind,n=p.task_seq;return (k==='post'?'Post':'Comment')+(n?' '+n:'')};
 function pPiece(p){
  if(p.status!=='live'||!p.url)return pPieceOld(p);
+ return '<div>'+pPieceLive(p)+'<div style="margin:-4px 0 12px 8px">'+pSuggBox(p)+'</div></div>'}
+function pPieceLive(p){
  const title=p.title||p.ptitle||p.task||(p.kind==='post'?'Reddit post':'Reddit comment'),txt=p.body||p.snip,when=p.vat?'Verified '+D(p.vat):(p.at?'Published '+D(p.at):''),
   meta=[p.sub?'r/'+esc(p.sub):'','<b class="lvn">'+esc(pNum(p))+'</b>'].filter(Boolean).join(' &middot; ')+(p.kind==='comment'&&p.post_url&&p.post_url!==p.url?' &middot; <a href="'+hrefOk(p.post_url)+'" target="_blank" rel="noopener">the post</a>':'');
  return '<div class="lvc"><span class="lvi" aria-hidden="true"><svg viewBox="0 0 20 20" width="18" height="18"><path d="M4.5 10.5l3.5 3.5 7.5-8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>'

@@ -1,0 +1,1 @@
+-- client_suggest used to save nothing (the word "note" matched tasks.note). Fixed 2026-12-20; it now raises an error if nothing is saved.
