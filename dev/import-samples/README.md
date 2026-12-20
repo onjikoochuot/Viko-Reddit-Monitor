@@ -15,3 +15,4 @@ Test inputs for the Reddit-marketing task importer. Fictional brands only: "Acme
 | 09-odd-columns.xlsx | 5 tasks from Sheet1: R1 and R2 posts (r/tools, r/DIY); R3 under R1, R4 under R2, R5 under thread abc123; brand Acme Tools (default). |
 | 10-long.pdf | About 6,100 characters of extractable text: 8 posts (Task 1 to Task 8), 2 comments each = 8 posts and 16 comments; brand Acme Tools (default). |
 | 11-labels-loose.txt | 3 paragraphs with no labels: 2 post ideas (question-style and a paragraph about paint finish) plus 1 comment on thread abc123 (the middle paragraph); brand Acme Tools (default). |
+| 17-go-to-post-make-comment.txt | 2 tasks, each a comment on the linked thread ("Go to this post:" + "Make this comment:"), no AI needed. |

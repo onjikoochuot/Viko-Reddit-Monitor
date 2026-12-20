@@ -388,3 +388,40 @@ test('confident: good reading needs no AI; guesses, gaps and leftovers do', () =
   assert.equal(X.confident([], ''), false)
   assert.equal(X.confident([X.newTask({ pieces: [{ kind: 'post', ptitle: '', body: '', links: [] }] })]), false)
 })
+
+// ---------- plan wordings that must read without any AI: "Go to this post: <link>" + "Make this comment: <text>" and many more ----------
+{
+  const U='https://www.reddit.com/r/Spain/comments/1abc23/best_school/', C='Compare class sizes and hours first.';
+const sc={
+ 'go-to + make this comment (pasted format)':`Task 1:\nGo to this post: ${U}\nMake this comment:\n${C}\n`,
+ 'visit + write':`Task 1:\nVisit this thread: ${U}\nWrite this comment: ${C}`,
+ 'open + reply with':`1. Open: ${U}\n   Reply with: ${C}`,
+ 'post link + comment to post':`Post link: ${U}\nComment to post: ${C}`,
+ 'bold labels':`**Go to:** ${U}\n**Comment:** ${C}`,
+ 'bullets':`- Go to the post: ${U}\n- Say this: ${C}`,
+ 'quoted comment':`Task 1\nGo to this post: ${U}\nPost this comment: "${C}"`,
+ 'curly quoted':`Task 1\nGo to this post: ${U}\nPost this comment: “${C}”`,
+ 'copy and paste':`Task 1:\nGo to: ${U}\nCopy and paste this comment:\n${C}\nSecond line.`,
+ 'one line':`Go to this post: ${U} Make this comment: ${C}`,
+ 'step words':`Step 1: Go to this post: ${U}\nStep 2: Make this comment:\n${C}`,
+ 'link bare then text':`Task 1:\nGo to this post:\n${U}\nMake this comment:\n${C}`,
+ 'comment under':`Comment under this post: ${U}\nText to post: ${C}`,
+ 'your comment':`Task 1\nThread: ${U}\nYour comment: ${C}`,
+ 'suggested comment':`Task 1\nPost: ${U}\nSuggested comment: ${C}`,
+ 'leave a comment':`Task 1\nLink: ${U}\nLeave this comment: ${C}`,
+ 'two tasks no numbers':`Go to this post: ${U}\nMake this comment: ${C}\n\nGo to this post: ${U}x/\nMake this comment: Another one here.`,
+ 'reply with quotes + header':`Task 3:\nGo to this post: ${U}\nReply with the following:\n${C}`,
+ 'whatsapp':`[12/20/26, 10:01 AM] Elvis: Task 1:\n[12/20/26, 10:01 AM] Elvis: Go to this post: ${U}\n[12/20/26, 10:01 AM] Elvis: Make this comment: ${C}`,
+ 'new post task':`Task 1:\nWrite this post in r/Spain:\nTitle: Best school?\nBody: Looking for tips.`,
+};
+
+  const okOne = (r) => r.length === 1 && r[0].thread && r[0].thread.includes('1abc23') && r[0].pieces.length === 1 && r[0].pieces[0].kind === 'comment' && r[0].pieces[0].body.startsWith('Compare') && !/["“”]/.test(r[0].pieces[0].body)
+  for (const k of Object.keys(sc)) {
+    test('plan wording reads without AI: ' + k, () => {
+      const r = IMPX.parseText(sc[k], {})
+      if (k === 'two tasks no numbers') assert.ok(r.length === 2 && r.every((x) => x.thread && x.pieces[0] && x.pieces[0].body))
+      else if (k === 'new post task') assert.ok(r.length === 1 && r[0].pieces[0].kind === 'post' && r[0].pieces[0].ptitle && r[0].sub === 'Spain')
+      else assert.ok(okOne(r), JSON.stringify(r))
+    })
+  }
+}

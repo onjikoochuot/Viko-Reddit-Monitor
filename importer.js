@@ -291,12 +291,31 @@
     due: /^(due|deadline|due date|by|when|post by|publish by)$/, note: /^(notes?|note for (the )?writer|notes for (the )?writer|instructions?|tip|tips|writer notes?)$/,
     media: /^(image|images|picture|photo|media|video|attachment|attachments)$/, ignore: /^(category|step|what to do|status|published link|assigned to|account|date|type|kind)$/,
   }
-  function lblField(k, learned) {
+  // Labels nobody listed: read what the words MEAN. "Go to this post:" / "Open the thread:" point at a thread; "Make this comment:" /
+  // "Reply with:" / "Say this:" / "Copy and paste this comment:" give the text. (Written so that the many ways people and AI tools word an
+  // instruction all work, with no AI call.) Only used when no exact label matched.
+  function fuzzyField(k, v) {
+    v = S(v).trim()
+    const onlyLink = /^\S+$/.test(v) && !!threadIn(v)
+    const aim = /\b(go to|goto|visit|open|navigate to|head to|find|look at|check out|see|view|go on|jump to|land on)\b/.test(k) || /\b(target|destination|where)\b/.test(k)
+    const thing = /\b(post|thread|link|url|page|discussion|question|topic)\b/.test(k)
+    if (onlyLink && (thing || aim)) return 'thread'
+    if (aim && thing) return 'thread'
+    if (/\b(comment|reply|replies|response|answer|message|text|wording|copy|content|draft|script)\b/.test(k) && !/\b(link|url|number|count|status|count|by|date|due)\b/.test(k)) {
+      if (/\b(post|new post)\b/.test(k) && /\b(title|headline)\b/.test(k)) return 'title'
+      if (/\b(under|on|to|for)\b.*\b(post|thread)\b/.test(k) && !/\b(write|make|say|paste|use|leave|drop|send|type|copy|reply with|comment with)\b/.test(k) && onlyLink) return 'thread'
+      return 'comment'
+    }
+    if (/\b(write|make|say|paste|use|leave|drop|send|submit|type|copy|add|post|publish|create|reply with|comment with|respond with|answer with)\b/.test(k) && /\b(this|following|below|these words|exactly|it)\b/.test(k)) return onlyLink ? 'thread' : /\b(title|headline)\b/.test(k) ? 'title' : 'text'
+    if (/^(say|write|reply|respond|answer|comment|type|post|paste)( this| it| exactly| the following| below| with| the text)?$/.test(k)) return onlyLink ? 'thread' : 'comment'
+    return ''
+  }
+  function lblField(k, learned, v) {
     k = S(k).toLowerCase().replace(/\s+/g, ' ').trim()
     const L = learned && learned(k)
     if (L) return L === 'none' ? '' : L
     for (const f in LBL) if (LBL[f].test(k)) return f
-    return ''
+    return fuzzyField(k, v)
   }
   function textLabels(s) { const c = {}; S(s).split(/\r?\n/).forEach((l) => { const m = l.replace(WA, '').match(/^\s*[-*•]?\s*\**([A-Za-z][A-Za-z0-9 #()/]{0,32}?)\**\s*:\s*\S/); if (m) { const k = m[1].toLowerCase().replace(/\s+/g, ' ').trim(); if (k.split(' ').length <= 5) c[k] = (c[k] || 0) + 1 } }); return c }
   function parseText(s, opt) {
@@ -307,8 +326,8 @@
     const val = (x) => { const r = pullNotes(x); if (r.note && t) t.note = (t.note ? t.note + '\n' : '') + r.note; return r.text }
     const nt = (lbl) => { t = newTask({ label: lbl || '' }); tasks.push(t); cur = null; last = null; const k = lbl ? keyOf(lbl) : ''; if (k) byKey[k] = t; return t }
     const post = () => { let p = t.pieces.find((x) => x.kind === 'post'); if (!p) { p = { kind: 'post', ptitle: '', body: '', links: [] }; t.pieces.unshift(p) } return p }
-    S(s).replace(/\r/g, '').replace(/\*\*|__/g, '').replace(/(responding\s+to(?:\s+the)?(?:\s+comment)?\s*:\s*\S+)[ \t]+(?=(?:actual\s+comment|comment|text)\s*:)/gi, '$1\n').split('\n').forEach((raw) => {
-      const isMsg = WA.test(raw), line = raw.replace(WA, '').replace(/^\s*#+\s*/, '')
+    S(s).replace(/\r/g, '').replace(/\*\*|__/g, '').replace(/(reddit\.com\/\S*|redd\.it\/\S*)[ \t,;—–-]*[ \t]+((?:make|write|post|say|leave|paste|copy and paste|reply with|reply|comment with|comment|your comment|suggested comment|draft comment|text to post|comment text)\b[^:\n]{0,40}:)/gi, '$1\n$2').replace(/(responding\s+to(?:\s+the)?(?:\s+comment)?\s*:\s*\S+)[ \t]+(?=(?:actual\s+comment|comment|text)\s*:)/gi, '$1\n').split('\n').forEach((raw) => {
+      const isMsg = WA.test(raw), line = raw.replace(WA, '').replace(/^\s*#+\s*/, '').replace(/^(\s*[-*•]?\s*)step\s*\d+\s*[:.)\-–—]\s+(?=\S)/i, '$1')
       if (/^\s*(={3,}|-{3,}|_{3,})\s*$/.test(line)) { t = null; cur = null; last = null; return }
       if (INSTR.test(line)) return
       // numbered plan: "1. AMPM Post17 — STEP 1: NEW POST r/sub" / "2. AMPM C45 — STEP 2: COMMENT on the post from item 1"
@@ -340,7 +359,7 @@
         return
       }
       if (hd && /^comment/i.test(hd[1]) && t) { const p = { kind: 'comment', body: hd[3] || '', links: [] }; if (!hd[3] && /:\s*$/.test(line) === false) p.body = ''; t.pieces.push(p); last = p; cur = { o: p, f: 'body' }; return }
-      const m = line.match(/^\s*[-*•]?\s*([A-Za-z][A-Za-z0-9 #()/]{0,32}?)\s*:\s*(.*)$/), f = m ? lblField(m[1], learned) : ''
+      const m = line.match(/^\s*[-*•]?\s*(?:\d+\s*[.)]\s*)?([A-Za-z][A-Za-z0-9 #()/']{0,44}?)\s*:\s*(.*)$/), f = m ? lblField(m[1], learned, m[2]) : ''
       const fx = m && !f && /^\s*\S+\s*$/.test(m[2]) && threadIn(m[2]) ? 'thread' : f
       if (m && /^https?$/i.test(m[1].trim())) { /* a link, not a label */ } else if (m && fx && fx !== 'ignore') {
         const f = fx
@@ -352,14 +371,17 @@
         else if (f === 'thread' || f === 'link') {
           const th = threadIn(v)
           if (th) { if (t.pieces.some((p) => p.kind === 'post') || (t.thread && t.thread !== th && t.pieces.length)) { const lb = ''; nt(lb) } t.thread = th; if (isReplyLink(th)) t.reply = true }
+          else if (f === 'thread' && !linksIn(v).length && words(v).length >= 4) { const p = { kind: 'comment', body: val(v), links: [] }; t.pieces.push(p); last = p; cur = { o: p, f: 'body' } }
           else if (f === 'thread' && /\d+/.test(v) && byKey['n' + (+(v.match(/\d+/) || [0])[0])]) { const o = byKey['n' + (+(v.match(/\d+/))[0])]; if (o !== t && !t.pieces.length) { tasks.splice(tasks.indexOf(t), 1); t = o } }
           else if (last) last.links = last.links.concat(linksIn(v))
           cur = null
         } else if (f === 'title') { const p = post(); p.ptitle = v.trim(); last = p; cur = { o: p, f: 'ptitle' } }
+        else if (f === 'body' && /^\s*\S+\s*$/.test(v) && threadIn(v) && !t.pieces.some((x) => x.kind === 'post')) { if (t.pieces.length || (t.thread && t.thread !== threadIn(v))) nt(''); t.thread = threadIn(v); if (isReplyLink(t.thread)) t.reply = true; cur = null }
         else if (f === 'body') { const p = post(); p.body = val(v); last = p; cur = { o: p, f: 'body' } }
         else if (f === 'text' || f === 'strip') {
           if (cur && cur.f === 'body' && !S(cur.o.body).trim()) cur.o.body = val(v)
           else if (f === 'strip' && cur && cur.f === 'body') cur.o.body += '\n' + val(v)
+          else if (f === 'text' && /\bpost\b/i.test(m[1]) && !/\b(comment|reply|response|answer)\b/i.test(m[1]) && !t.thread && !t.pieces.some((x) => x.kind === 'comment')) { const sm2 = m[1].match(/\/?r\/([A-Za-z0-9_]{2,21})/); if (sm2 && !t.sub) t.sub = sm2[1]; const p = post(); if (S(v).trim()) p.body = val(v); last = p; cur = { o: p, f: 'body' } }
           else { const po = t.pieces.find((x) => x.kind === 'post'); if (po && !S(po.body).trim() && !t.pieces.some((x) => x.kind === 'comment')) { po.body = val(v); last = po; cur = { o: po, f: 'body' } } else { const p = { kind: 'comment', body: val(v), links: [] }; t.pieces.push(p); last = p; cur = { o: p, f: 'body' } } }
         }
         else if (f === 'comment') { const p = { kind: 'comment', body: val(v), links: [] }; t.pieces.push(p); last = p; cur = { o: p, f: 'body' } }
@@ -380,7 +402,8 @@
       if (!cur && t && /^\s*\/?r\/[A-Za-z0-9_]+\s*$/.test(line) && !t.sub) { t.sub = cleanSub(line); return }
       if (cur) { if (cur.f === 'body' && t) { const r = pullNotes(line); if (r.note) t.note = (t.note ? t.note + '\n' : '') + r.note; if (r.text || !r.note) cur.o[cur.f] += '\n' + r.text } else cur.o[cur.f] += '\n' + line }
     })
-    tasks.forEach((x) => { x.pieces.forEach((p) => { p.body = S(p.body).replace(/^\n+|\s+$/g, ''); if (p.ptitle != null) p.ptitle = S(p.ptitle).trim() }); x.note = S(x.note).trim(); mediaOut(x) })
+    const unq = (b) => { const q = S(b).trim(), m1 = q.match(/^(["“”„«])([\s\S]*)(["“”»])$/); return m1 && !/["“”„«»]/.test(m1[2]) ? m1[2].trim() : q }
+    tasks.forEach((x) => { x.pieces.forEach((p) => { if (p.kind === 'comment') p.body = unq(p.body); p.body = S(p.body).replace(/^\n+|\s+$/g, ''); if (p.ptitle != null) p.ptitle = S(p.ptitle).trim() }); x.note = S(x.note).trim(); mediaOut(x) })
     const real = tasks.filter((x) => x.pieces.length || x.thread)
     if (real.length) return real
     // no labels at all: every paragraph is one task
