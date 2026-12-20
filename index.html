@@ -4098,7 +4098,7 @@ function ppBuild(job,list,opts){opts=opts||{};
  const fmtD=d=>{try{return new Date(d).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}catch(e){return ''}};
  const rr=(x,yy,w,h,r)=>{cx.beginPath();cx.moveTo(x+r,yy);cx.arcTo(x+w,yy,x+w,yy+h,r);cx.arcTo(x+w,yy+h,x,yy+h,r);cx.arcTo(x,yy+h,x,yy,r);cx.arcTo(x,yy,x+w,yy,r);cx.closePath()};
  const np=()=>{cv=document.createElement('canvas');cv.width=PP_W;cv.height=PP_H;cx=cv.getContext('2d');cx.fillStyle='#ffffff';cx.fillRect(0,0,PP_W,PP_H);cx.fillStyle='#c26a1b';cx.fillRect(0,0,PP_W,14);
-  const pg={cv,cx,links:[]};pages.push(pg);y=PP_M+10;
+  const pg={cv,cx,links:[],runs:[]};ppRec(cx,pg.runs);pages.push(pg);y=PP_M+10;
   if(pages.length>1){cx.font='600 20px '+PP_FONT;cx.fillStyle='#6b7068';cx.textBaseline='alphabetic';cx.textAlign='left';cx.fillText(brand.toUpperCase().slice(0,60),PP_M,70);cx.textAlign='right';cx.fillText(opts.site?(opts.site.toUpperCase()+' (TYPED-UP COPIES)'):'REDDIT POSTS TO ENGAGE (TYPED-UP COPIES)',PP_W-PP_M,70);cx.textAlign='left';cx.fillStyle='#e6e2d9';cx.fillRect(PP_M,84,CW,2);y=130}};
  const font=(o)=>(o.weight||400)+' '+o.size+'px '+PP_FONT;
  const wrap=(t,f,maxW)=>{cx.font=f;const out=[];String(t==null?'':t).replace(/\r/g,'').split('\n').forEach(par=>{if(!par.trim()){out.push('');return}
@@ -4173,6 +4173,14 @@ function ppBuild(job,list,opts){opts=opts||{};
  pages.forEach((p,k)=>{const c=p.cx;c.font='400 19px '+PP_FONT;c.fillStyle='#6b7068';c.textBaseline='alphabetic';c.textAlign='left';c.fillStyle='#e6e2d9';c.fillRect(PP_M,PP_H-92,CW,2);c.fillStyle='#6b7068';c.fillText(brand.slice(0,50)+'  •  Typed-up copies of '+(opts.site||'Reddit')+' posts, read '+fmtD(new Date()),PP_M,PP_H-56);c.textAlign='right';c.fillText('Page '+(k+1)+' of '+pages.length,PP_W-PP_M,PP_H-56);c.textAlign='left'});
  return pages}
 // a PDF made by hand: one JPEG per page, plus clickable links
+/* The pages are drawn on a canvas (so they look the same everywhere). Every piece of text drawn is also recorded here, and ppPdf puts it back
+   into the PDF as a real text layer (invisible, exactly over the picture of the text), so any program or AI site can read, search and copy
+   the text without OCR. */
+function ppRec(cx,runs){const o=cx.fillText;cx.fillText=function(t,x,y,mw){try{const f=cx.font||'',m=/(\d+(?:\.\d+)?)px/.exec(f),sz=m?+m[1]:20,al=cx.textAlign||'left',bl=cx.textBaseline||'alphabetic';if(String(t).trim()){const w=cx.measureText(String(t)).width,x0=al==='center'?x-w/2:(al==='right'||al==='end')?x-w:x,y0=bl==='top'||bl==='hanging'?y+sz*0.8:bl==='middle'?y+sz*0.35:bl==='bottom'?y-sz*0.2:y;runs.push({t:String(t),x:x0,y:y0,sz,w,bold:/\b(700|800|900|bold)\b/.test(f)})}}catch(e){}return o.apply(cx,arguments)}}
+let _ppMc=null;const ppAscii=t=>{const M={'\u2022':0x95,'\u2013':0x96,'\u2014':0x97,'\u2018':0x91,'\u2019':0x92,'\u201C':0x93,'\u201D':0x94,'\u2026':0x85,'\u20AC':0x80,'\u2122':0x99};let o='';for(const ch of String(t).normalize('NFC')){const c=ch.codePointAt(0);if(c>0xFFFF||(c>=0x200B&&c<=0x200F)||c===0xFE0F||c===0x200D)continue;if(M[ch]){o+=String.fromCharCode(M[ch]);continue}if(c===0xA0||(c>=0x2000&&c<=0x200A)){o+=' ';continue}if(c>=0x20&&c<=0x7E||c>=0xA1&&c<=0xFF){o+=ch;continue}if(c===0x25B2){o+='^';continue}if(c===0x2665){o+='*';continue}if(c===9||c===32){o+=' ';continue}o+='?'}return o.replace(/([()\\])/g,'\\$1')};
+function ppTextLayer(p,sc){if(!p.runs||!p.runs.length)return '';if(!_ppMc)_ppMc=document.createElement('canvas').getContext('2d');let o='BT 3 Tr\n';
+ p.runs.forEach(r=>{const a=ppAscii(r.t);if(!a.trim())return;_ppMc.font=(r.bold?'700 ':'400 ')+r.sz+'px Helvetica, Arial, sans-serif';const hw=_ppMc.measureText(String(r.t)).width||1,tz=Math.max(40,Math.min(200,r.w/hw*100));o+='/F1 '+(r.sz*sc).toFixed(2)+' Tf '+tz.toFixed(1)+' Tz 1 0 0 1 '+(r.x*sc).toFixed(2)+' '+((PP_H-r.y)*sc).toFixed(2)+' Tm ('+a+') Tj\n'});
+ return o+'ET'}
 function ppPdf(pages){const enc=new TextEncoder(),parts=[],offs=[];let len=0;
  const put=d=>{const b=typeof d==='string'?enc.encode(d):d;parts.push(b);len+=b.length};
  const obj=(n,fn)=>{offs[n]=len;put(n+' 0 obj\n');fn();put('\nendobj\n')};
@@ -4180,12 +4188,12 @@ function ppPdf(pages){const enc=new TextEncoder(),parts=[],offs=[];let len=0;
  const jp=pages.map(p=>{let u;try{u=p.cv.toDataURL('image/jpeg',0.9)}catch(e){const c=document.createElement('canvas');c.width=PP_W;c.height=PP_H;const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,PP_W,PP_H);g.fillStyle='#b3263b';g.font='600 28px '+PP_FONT;g.fillText('This page could not be saved because a picture on it was blocked by the browser.',PP_M,200);u=c.toDataURL('image/jpeg',0.9)}const uu=u,bin=atob(u.slice(u.indexOf(',')+1)),a=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);return a});
  put('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
  // object numbers: 1 catalog, 2 pages, then per page: page, content, image, annots(k each)
- let next=3;const P=pages.map((p,i)=>{const o={page:next++,cont:next++,img:next++,ann:p.links.map(()=>next++)};return o});
- obj(1,()=>put('<< /Type /Catalog /Pages 2 0 R >>'));
+ let next=3;const P=pages.map((p,i)=>{const o={page:next++,cont:next++,img:next++,ann:p.links.map(()=>next++)};return o});const FONT=next++;
+ obj(1,()=>put('<< /Type /Catalog /Pages 2 0 R >>'));obj(FONT,()=>put('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'));
  obj(2,()=>put('<< /Type /Pages /Kids ['+P.map(o=>o.page+' 0 R').join(' ')+'] /Count '+N+' >>'));
  pages.forEach((p,i)=>{const o=P[i];
-  obj(o.page,()=>put('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+Wp+' '+Hp+'] /Resources << /XObject << /Im0 '+o.img+' 0 R >> >> /Contents '+o.cont+' 0 R'+(o.ann.length?' /Annots ['+o.ann.map(a=>a+' 0 R').join(' ')+']':'')+' >>'));
-  const cs='q '+Wp+' 0 0 '+Hp+' 0 0 cm /Im0 Do Q';obj(o.cont,()=>put('<< /Length '+cs.length+' >>\nstream\n'+cs+'\nendstream'));
+  obj(o.page,()=>put('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+Wp+' '+Hp+'] /Resources << /XObject << /Im0 '+o.img+' 0 R >> /Font << /F1 '+FONT+' 0 R >> >> /Contents '+o.cont+' 0 R'+(o.ann.length?' /Annots ['+o.ann.map(a=>a+' 0 R').join(' ')+']':'')+' >>'));
+  const cs='q '+Wp+' 0 0 '+Hp+' 0 0 cm /Im0 Do Q\n'+ppTextLayer(p,sc);obj(o.cont,()=>{const b=new Uint8Array(cs.length);for(let q=0;q<cs.length;q++)b[q]=cs.charCodeAt(q)&255;put('<< /Length '+b.length+' >>\nstream\n');put(b);put('\nendstream')});
   obj(o.img,()=>{put('<< /Type /XObject /Subtype /Image /Width '+PP_W+' /Height '+PP_H+' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+jp[i].length+' >>\nstream\n');put(jp[i]);put('\nendstream')});
   p.links.forEach((l,k)=>obj(o.ann[k],()=>{const x1=(l.x*sc).toFixed(2),x2=((l.x+l.w)*sc).toFixed(2),y1=((PP_H-l.y-l.h)*sc).toFixed(2),y2=((PP_H-l.y)*sc).toFixed(2);put('<< /Type /Annot /Subtype /Link /Rect ['+x1+' '+y1+' '+x2+' '+y2+'] /Border [0 0 0] /A << /S /URI /URI ('+String(l.url).replace(/[()\\]/g,'').replace(/[^\x20-\x7E]/g,'')+') >> >>')}))});
  const xr=len;put('xref\n0 '+next+'\n0000000000 65535 f \n');for(let n=1;n<next;n++)put(String(offs[n]).padStart(10,'0')+' 00000 n \n');
