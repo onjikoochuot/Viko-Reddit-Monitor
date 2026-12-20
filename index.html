@@ -4495,9 +4495,11 @@ async function fqDeep(id){const q=FQ(),j=(q.jobs||[]).find(x=>x.id===id);if(!j)r
  if(q.deepBusy)return;const todo=R.map((r,i)=>i).filter(i=>m[i]&&!R[i].read).slice(0,40);
  if(!R.filter((r,i)=>m[i]).length){q.err='Tick at least one post under View results first.';q.msg='';return fqDraw()}
  if(!todo.length){q.err='';q.msg='The ticked posts were already read in full.';q.deepDone={id,t:Date.now(),txt:'Finished: all the ticked posts were already read in full.'};return fqDraw()}
- q.err='';q.msg='';q.deepBusy=id;q.deepN=0;q.deepT=todo.length;const acc={reqs:0,cost:0};fqDraw();{const e0=$('fq_jobs');if(e0)e0.innerHTML=fqJobsHtml()}let err='',fatal=false,q2=0;
+ q.err='';q.msg='';q.deepBusy=id;q.deepN=0;q.deepT=todo.length;const acc={reqs:0,cost:0};fqDraw();{const e0=$('fq_jobs');if(e0)e0.innerHTML=fqJobsHtml()}let err='',fatal=false,q2=0,empty=0;
  const wk=async()=>{while(!fatal){const k=q2++;if(k>=todo.length)return;const r=R[todo[k]];
-   try{const d=await apiCall({op:'comments',url:r.url},acc);
+   try{let d=await apiCall({op:'comments',url:r.url},acc);const real=x=>!!(x&&((x.post&&(x.post.id||x.post.title||x.post.selftext))||(x.comments||[]).length));
+    if(!real(d))d=await apiCall({op:'comments',url:r.url},acc);
+    if(!real(d)){empty++;continue}
     const good=(d.comments||[]).filter(c=>c.top&&!/^\[(deleted|removed)\]$/i.test(String(c.body).trim())&&!/^(automoderator)$/i.test(c.author||'')).slice(0,5);
     r.top=good.map(c=>({a:c.author||'',s:c.score||0,t:String(c.body).replace(/\r/g,'').trim().slice(0,1500)}));r.read=1;
     if(d.post&&d.post.selftext&&d.post.selftext.length>String(r.body||'').length)r.body=String(d.post.selftext).slice(0,8000);
@@ -4508,7 +4510,7 @@ async function fqDeep(id){const q=FQ(),j=(q.jobs||[]).find(x=>x.id===id);if(!j)r
  await Promise.all([wk(),wk(),wk()]);
  const n=q.deepN;q.deepBusy='';
  if(n){const r2=await sb.from('find_jobs').update({results:R}).eq('id',id);if(r2.error){q.err='Read '+n+' posts, but could not save them: '+(r2.error.message||'')}}
- q.msg=n?'Read '+n+' post'+(n===1?'':'s')+' in full with their top comments ('+apiMoney(acc.cost||acc.reqs*0.0006)+'). They are saved and used when you draft comments.':'';q.deepDone={id,t:Date.now(),txt:'Finished: '+(n?n+' of '+todo.length+' post'+(todo.length==1?'':'s')+' read in full with their top comments. Open View results to see them.':'nothing could be read.')+(err?' Some could not be read: '+err:'')};
+ q.msg=n?'Read '+n+' post'+(n===1?'':'s')+' in full with their top comments ('+apiMoney(acc.cost||acc.reqs*0.0006)+'). They are saved and used when you draft comments.':'';q.deepDone={id,t:Date.now(),txt:'Finished: '+(n?n+' of '+todo.length+' post'+(todo.length==1?'':'s')+' read in full with their top comments. Open View results to see them.':'nothing could be read.')+(empty?' '+empty+' post'+(empty==1?'':'s')+' came back empty from Reddit (still ticked, press Read again to retry them).':'')+(err?' Some could not be read: '+err:'')};
  if(err&&!q.err)q.err=(n?'Some posts could not be read: ':'')+err;
  fqDraw();{const e0=$('fq_jobs');if(e0)e0.innerHTML=fqJobsHtml()}}
 function fqPack(id){const j=(FQ().jobs||[]).find(x=>x.id===id);if(!j)return;const R=Array.isArray(j.results)?j.results:[],m=fqSelOf(j);let L=R.filter((r,i)=>m[i]);if(!L.length)L=R;
