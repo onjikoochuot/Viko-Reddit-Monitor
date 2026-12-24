@@ -380,7 +380,7 @@
     })
   }
   const foldMo = new MutationObserver(() => { if (ST.tab === 'acc') { foldMo.disconnect(); try { foldCards() } catch (e) {} const a = document.getElementById('app'); if (a) foldMo.observe(a, { childList: true, subtree: true }) } })
-  setTimeout(() => { const a = document.getElementById('app'); if (a) foldMo.observe(a, { childList: true, subtree: true }) }, 500)
+  setTimeout(() => { try { foldCards() } catch (e) {} /* the page may already be drawn */ const a = document.getElementById('app'); if (a) foldMo.observe(a, { childList: true, subtree: true }) }, 500)
   document.addEventListener('click', (e) => { document.querySelectorAll('details.acc-more[open]').forEach((d) => { if (!d.contains(e.target)) d.removeAttribute('open') }) })
 
   /* the less used actions of an item, in one small menu */

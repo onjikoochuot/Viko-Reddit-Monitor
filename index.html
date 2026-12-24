@@ -1052,7 +1052,8 @@ async function rmDelta(){
   const mix=(old,ids,rows,cmp)=>{if(!ids.length&&!rows.length)return old;const gone=new Set(ids.concat(rows.map(x=>x.id)));return old.filter(x=>!gone.has(x.id)).concat(rows).sort(cmp)},lt=(a,b)=>a<b?-1:a>b?1:0;
   RMC=Object.assign({},RMC,{n:d.n,tasks:mix(RMC.tasks,d.tasks,t,(a,b)=>lt(a.created_at,b.created_at)||lt(a.id,b.id)),pieces:mix(RMC.pieces,d.pieces,p,(a,b)=>lt(a.id,b.id)),sess:mix(RMC.sess,[],s.data||[],(a,b)=>lt(b.started_at,a.started_at)).slice(0,3000)})}
  return RMC}
-async function load(){
+let rmAdmAt=0;
+async function load(bg){
  if(ST.tok){const{data,error}=await sb.rpc('open_brand',{tok:ST.tok});if(error||!data)throw new Error('closed');ST.obrand=data.brand;ST.tasks=data.tasks;ST.pieces=data.pieces;ST.pby={};ST.pieces.forEach(p=>{(ST.pby[p.task_id]=ST.pby[p.task_id]||[]).push(p)});return}
  const adm=isAdminU(),stf=isStaffU();
  const dl=adm?await rmDelta():null,ch=adm&&!dl?await rmChanges(null):null; /* the counter is read before the rows, so nothing is missed */
@@ -1072,9 +1073,9 @@ async function load(){
  const trI=new Set(ST.trashT.map(x=>x.id));ST.pieces=pd.filter(x=>ST.tmap[x.task_id]);ST.trashP=pd.filter(x=>trI.has(x.task_id));
  ST.pby={};ST.pieces.concat(ST.trashP).forEach(x=>{(ST.pby[x.task_id]=ST.pby[x.task_id]||[]).push(x)});ST.pieces.forEach(x=>{x._arc=!!ST.tmap[x.task_id].archived_at});
  ST.profiles=pr.data||[];ST.clients=cl.data||[];ST.pausedC=ST.clients.filter(x=>x.paused_at);ST.sugg=sg.data||[];ST.sessions=se.data||[];ST.sessErr=se.error?1:0;
- if(adm){const[ra,pa,ho,bk,se2,iv7,jb7]=await Promise.all([fetchAll('rates','*',['created_at']),fetchAll('payments','*',['paid_on','created_at']),fetchAll('time_entries','*',['work_date','created_at']),fetchAll('earn_bank','*',['piece_id']),fetchAll('app_settings','*',['k']),fetchAll('invoices','*',['created_at']),fetchAll('jobs','*',['created_at'])]);ST.v7=!(iv7.error||jb7.error);const cr8=await fetchAll('count_rules','*',['created_at']);ST.v8=!cr8.error;ST.crules=ST.v8?(cr8.data||[]):[];const pp9=await fetchAll('price_plans','*',['created_at']);const pe10=await fetchAll('plan_earnings','*',['created_at']);ST.v9=!pp9.error;ST.v10=!pp9.error&&!pe10.error;ST.plans=ST.v10?(pp9.data||[]):[];ST.pearn=ST.v10?(pe10.data||[]):[];ST.inv=ST.v7?(iv7.data||[]):[];ST.jobs=ST.v7?(jb7.data||[]):[];
+ if(adm&&!(bg&&dl&&Date.now()-rmAdmAt<17e5)){const[ra,pa,ho,bk,se2,iv7,jb7]=await Promise.all([fetchAll('rates','*',['created_at']),fetchAll('payments','*',['paid_on','created_at']),fetchAll('time_entries','*',['work_date','created_at']),fetchAll('earn_bank','*',['piece_id']),fetchAll('app_settings','*',['k']),fetchAll('invoices','*',['created_at']),fetchAll('jobs','*',['created_at'])]);ST.v7=!(iv7.error||jb7.error);const cr8=await fetchAll('count_rules','*',['created_at']);ST.v8=!cr8.error;ST.crules=ST.v8?(cr8.data||[]):[];const pp9=await fetchAll('price_plans','*',['created_at']);const pe10=await fetchAll('plan_earnings','*',['created_at']);ST.v9=!pp9.error;ST.v10=!pp9.error&&!pe10.error;ST.plans=ST.v10?(pp9.data||[]):[];ST.pearn=ST.v10?(pe10.data||[]):[];ST.inv=ST.v7?(iv7.data||[]):[];ST.jobs=ST.v7?(jb7.data||[]):[];
   ST.rates=ra.data||[];ST.pay=pa.data||[];ST.hours=ho.data||[];ST.bank=bk.data||[];ST.earnErr=!!(ra.error||pa.error||ho.error||bk.error);
-  const S0={auto_archive_on:true,auto_archive_days:30,trash_days:40,trim_days:90,currency:'USD',count_mode:'published',monthly_goal:0,invoice_auto_delete_on:true,invoice_delete_days:30,invoice_due_days:14,biz_name:'Viko Marketing Agency',pay_info:''};(se2.data||[]).forEach(r=>{S0[r.k]=r.v});ST.set=S0}
+  const S0={auto_archive_on:true,auto_archive_days:30,trash_days:40,trim_days:90,currency:'USD',count_mode:'published',monthly_goal:0,invoice_auto_delete_on:true,invoice_delete_days:30,invoice_due_days:14,biz_name:'Viko Marketing Agency',pay_info:''};(se2.data||[]).forEach(r=>{S0[r.k]=r.v});ST.set=S0;rmAdmAt=ST.earnErr||se2.error?0:Date.now()}
  if(stf&&ST.bid)await ensureAtt(ST.bid);
 }
 const dots=p=>{if(!p.hist||!p.published_at)return'';const pub=+new Date(p.published_at),m={};p.hist.forEach(h=>{m[Math.floor((h.t-pub)/DAY)]=h.s});return Object.keys(m).sort((a,b)=>a-b).slice(-30).map(k=>'<i class="dt '+m[k]+'" title="Day '+(+k+1)+': '+m[k]+'"></i>').join('')};
@@ -5471,14 +5472,14 @@ function memberNav(){if(!me||me.role!=='member'||ST.tok||ST.v20===false)return '
  return '<button class="'+(t?'':'on')+'" onclick="ST.mtab=\'\';draw()">My work</button><button class="'+(t?'on':'')+'" onclick="ST.mtab=\'messages\';draw()">Messages'+msgBadgeTxt()+'</button>'}
 const msgOnPage=()=>me&&(ST.tab==='messages'&&isStaffU()||me.role==='member'&&ST.mtab==='messages')&&!!$('msg_thread');
 async function msgLoad(quiet){const M=MSGD();if(!me||M.loading)return;M.loading=true;
- const since=new Date(Date.now()-90*864e5).toISOString();
+ const since=new Date(Date.now()-90*864e5).toISOString().slice(0,10)+'T00:00:00.000Z'; /* whole days: the same address all day, so the browser skips the extra permission request */
  const r=await sb.from('messages').select('*').gt('created_at',since).order('created_at',{ascending:false}).limit(1500);
  if(r.error){M.err=/messages|schema cache|relation|does not exist/i.test(r.error.message||'')?'v20':(r.error.message||'error');if(M.err==='v20')ST.v20=false}else{M.err='';ST.v20=true;M.rows=(r.data||[]).slice().reverse()}
  if(!M.people&&ST.v20!==false){const p=await sb.rpc('msg_people');M.people=p.error?[]:(p.data||[])}
  M.loaded=true;M.loading=false;
  if(M.sel==='all'&&!M.pickedOnce&&can('client_msgs')&&msgNewClient().length){M.sel='inbox'}M.pickedOnce=true;
  if(msgOnPage()){msgPaint()}else{navPaint();const o=$('msg_ov');if(o)o.innerHTML=msgOverviewHtml();if(M.err==='v20'&&!quiet)draw(true)}}
-function msgStart(){clearInterval(ST._mt);ST._mt=setInterval(()=>{if(document.hidden||!me||ST.v20===false)return;msgLoad(true)},45000);setTimeout(()=>msgLoad(true),300)}
+function msgStart(){clearInterval(ST._mt);ST._mt=setInterval(()=>{if(document.hidden||!me||ST.v20===false)return;msgLoad(true)},90000);setTimeout(()=>msgLoad(true),300)}
 function msgGo(k){const M=MSGD();if(k)M.sel=k;if(isStaffU()){ST.tab='messages';ST.bid=null;ST.asUser=null}else ST.mtab='messages';draw()}
 function msgOpen(k){const M=MSGD();M.sel=k;M.files=[];M.internal=false;M.brand='';const t=$('msg_thread');if(!t){draw();return}msgDraw()}
 function msgSeenNow(){const M=MSGD(),k=M.sel;if(k==='inbox')return;const rows=msgRows(k);if(rows.length)msgSeenSet(k,rows[rows.length-1].created_at);else msgSeenSet(k,new Date().toISOString())}
@@ -5688,14 +5689,14 @@ async function bootClient(tok){
   if(h.startsWith('#open=')){ST.tok=h.slice(6);document.querySelector('header').innerHTML='<span class="logo">Reddit Monitor</span>'+'<span style="flex:1"></span>'+THMB;thmPaint();await load();draw();setInterval(async()=>{if(!ed()&&Date.now()-lastAct>25000&&!document.hidden){try{await load();draw(true)}catch(e){}}},30000);return}
  }catch(e){document.querySelector('header').innerHTML='<span class="logo">Reddit Monitor</span>'+'<span style="flex:1"></span>'+THMB;thmPaint();$('app').innerHTML='<div class="empty">This link is closed or not valid. Ask your admin for a new one.</div>';return}
  await start();
- /* fresh data without waste: every 30 s a tiny change counter is read (rm_stamp_get); the full data loads only when something changed,
-    never while the tab is hidden, and at least every 10 minutes as a safety net. Coming back to the tab catches up at once. */
+ /* fresh data without waste: every 60 s a tiny change counter is read (rm_stamp_get); the full data loads only when something changed,
+    never while the tab is hidden, and at least every 30 minutes as a safety net. Coming back to the tab catches up at once. */
  let rmStamp=null,rmFull=Date.now(),rmBusy=false;
  window.addEventListener('pointerdown',()=>{window.rmAct=Date.now()},true);window.addEventListener('keydown',()=>{window.rmAct=Date.now()},true);
  const rmFresh=async(force)=>{if(rmBusy||!me||ed()||document.hidden)return;if(!force&&Date.now()-(window.rmAct||0)<5000)return /* never redraw right under the person's hands */;rmBusy=true;try{let n=null;try{const r=await sb.rpc('rm_stamp_get');if(!r.error)n=r.data}catch(e){}
-   if(force||n===null||n!==rmStamp||Date.now()-rmFull>6e5){await load();await new Promise(r=>window.requestIdleCallback?requestIdleCallback(r,{timeout:1500}):setTimeout(r,0));if(Date.now()-(window.rmAct||0)<1500&&!force)await new Promise(r=>setTimeout(r,1500));draw(true);rmFull=Date.now()}rmStamp=n}catch(e){}finally{rmBusy=false}};
+   if(force||n===null||n!==rmStamp||Date.now()-rmFull>18e5){await load(!force);await new Promise(r=>window.requestIdleCallback?requestIdleCallback(r,{timeout:1500}):setTimeout(r,0));if(Date.now()-(window.rmAct||0)<1500&&!force)await new Promise(r=>setTimeout(r,1500));draw(true);rmFull=Date.now()}rmStamp=n}catch(e){}finally{rmBusy=false}};
  try{const r=await sb.rpc('rm_stamp_get');if(!r.error)rmStamp=r.data}catch(e){}
- setInterval(()=>rmFresh(),30000);
+ setInterval(()=>rmFresh(),60000);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-rmFull>30000)rmFresh()});
 
 })();
@@ -5710,7 +5711,7 @@ async function bootClient(tok){
   let m='';try{m=localStorage.getItem('rm_sbmin')||''}catch(e){}setMin(!!m);new MutationObserver(fix).observe(nv,{childList:true});fix()};
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go()})();
 </script>
-<script src="viko-agent.js?v=3"></script><script src="accountability.js?v=15"></script><script src="report-reader.js?v=1"></script><script src="acc-ui.js?v=35"></script><script src="pwa.js?v=1"></script><script src="ui.js?v=1"></script><script src="fixes.js?v=1">
+<script src="viko-agent.js?v=3"></script><script src="accountability.js?v=15"></script><script src="report-reader.js?v=1"></script><script src="acc-ui.js?v=36"></script><script src="pwa.js?v=1"></script><script src="ui.js?v=1"></script><script src="fixes.js?v=1">
 /* the import preview learns from the owner's corrections (brand, kind): saved as learned_rules for the next reading */
 ;['impBrand','impKind'].forEach(n=>{const f0=window[n];if(typeof f0!=='function')return;window[n]=function(i){let b=null;try{const t=impT(i);b=t?JSON.parse(JSON.stringify(t)):null}catch(e){}const r=f0.apply(this,arguments);try{const t2=impT(i);if(b&&t2&&IMPX.learnFix)IMPX.learnFix(b,t2).forEach(x=>lrSave(x.kind,x.key,x.rule))}catch(e){}return r}});
 </script><script src="ui-next-views.js?v=7"></script><script src="nav-back.js?v=3"></script><script src="downloads.js?v=1"></script><script src="desktop-links.js?v=1"></script></body></html>

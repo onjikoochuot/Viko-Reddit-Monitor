@@ -30,3 +30,8 @@ test('the result is the same as a full load', async ({ page }) => {
 for (const [name, answer] of [['too many changes', `(s)=>({n:10,full:true})`], ['no answer', `(s)=>null`], ['a strange answer', `(s)=>s==null?{n:1,full:true}:{n:2}`]])
   test('full load on ' + name, async ({ page }) => { await begin(page, answer); await page.evaluate(() => load()); expect(await reads(page, 'pieces')).toEqual([[]]); expect(await page.evaluate(() => ST.pieces.length)).toBe(4) })
 test('team members always get the normal load', async ({ page }) => { await begin(page, `(s)=>({n:10,full:false,tasks:[],pieces:[]})`, 'member'); await page.evaluate(() => load()); expect(await page.evaluate(() => (window.ASK || []).length)).toBe(0); expect((await reads(page, 'pieces')).length).toBeGreaterThan(0) })
+test('background refreshes skip the slow admin tables, a normal load reads them again', async ({ page }) => {
+  await begin(page, `(s)=>s==null?{n:10,full:true}:{n:10,full:false,tasks:[],pieces:[]}`)
+  const inv = async (bg) => { await page.evaluate(async (bg) => { MOCK_DB.invoices = [{ id: 'i1', created_at: '2026-01-01' }]; window.MOCK_READS = []; await load(bg) }, bg); return [(await reads(page, 'invoices')).length, await page.evaluate(() => (ST.inv || []).length)] }
+  expect(await inv(true)).toEqual([0, 0]); expect(await inv()).toEqual([1, 1]); expect(await inv(true)).toEqual([0, 1])
+})
