@@ -1370,7 +1370,8 @@ const impSay=(S,msg,a,b)=>{if(S!==IMS)return;S.busy={msg,a:a||0,b:b||0};impDraw(
 const impText=()=>{const S=IMS;if(!S)return '';return S.kind==='rows'?IMPX.rowsText(S.rows,S.heads):S.text||''};
 const impName=id=>(ST.bmap[id]||{}).name||'this brand';
 async function impRules(S){if(S.rules)return;S.rules={};try{const{data}=await sb.from('brand_profiles').select('brand_id,rules');(data||[]).forEach(r=>{S.rules[r.brand_id]=r.rules&&typeof r.rules==='object'?r.rules:{}})}catch(e){}}
-function impHave(){const L=ST.allP||ST.pieces||[];return L.map(p=>({kind:p.kind,body:p.body,ptitle:p.ptitle,thread:(ST.tmap[p.task_id]||{}).thread||''}))}
+/* work in the Trash that was never published does not count as already done, so it can be imported again */
+function impHave(){const gone=new Set((ST.allT||[]).filter(t=>t.trashed_at).map(t=>t.id)),L=(ST.allP||ST.pieces||[]).filter(p=>p.url||!gone.has(p.task_id));return L.map(p=>({kind:p.kind,body:p.body,ptitle:p.ptitle,thread:(ST.tmap[p.task_id]||{}).thread||''}))}
 /* the checks every reading gets: brand, already done, community rules, missing pieces */
 function impPrep(tasks,src,isAI){const S=IMS;if(isAI)IMPX.verify(tasks,src);IMPX.vet(tasks);
  S.moved=IMPX.place(tasks,n=>wdaBrandOf(n),S.bid);S.dup=IMPX.dupes(tasks,impHave());

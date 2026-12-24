@@ -120,3 +120,15 @@ for (const [file, want] of [['08-word-table.docx', 'post+:3 r/HomeImprovement|co
     expect(errors, errors.join('\n')).toEqual([])
   })
 }
+
+test('tasks moved to the Trash can be imported again; tasks still in the app, or already published, are left out', async ({ page }) => {
+  const { errors } = await open(page, 'light', AI)
+  const read = () => page.evaluate(async () => { ST.panel = 'import'; draw(); const b = document.getElementById('imp_paste'); b.value = 'Task 1\nSubreddit: r/tools\nTitle: Which workbench fits a small garage?\nBody: I have two metres of wall and need somewhere solid to work.'; impKeep(b.value); await impPaste(0); return IMP.map((t) => [t.on, t.flags.map((f) => f.k)]) })
+  expect(await read()).toEqual([[true, []]])
+  await page.evaluate(() => doImport()); expect(await read()).toEqual([[false, ['dup']]])
+  await page.evaluate(async () => { const t = MOCK_DB.tasks[MOCK_DB.tasks.length - 1]; t.trashed_at = new Date().toISOString(); await load() })
+  expect(await read()).toEqual([[true, []]])
+  await page.evaluate(async () => { const t = MOCK_DB.tasks[MOCK_DB.tasks.length - 1]; MOCK_DB.pieces.find((p) => p.task_id === t.id).url = 'https://www.reddit.com/r/tools/comments/w1/x/'; await load() })
+  expect(await read()).toEqual([[false, ['dup']]])
+  expect(errors).toEqual([])
+})
