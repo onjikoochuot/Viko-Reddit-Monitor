@@ -4,7 +4,7 @@
   "description": "Local test tools only. Not part of the website.",
   "scripts": {
     "test": "npm run test:unit && npm run test:pages",
-    "test:unit": "node --test acc.test.mjs importer.test.mjs reader.test.mjs sql.test.mjs ../reports/",
+    "test:unit": "node --test light.sql.test.mjs acc.test.mjs importer.test.mjs reader.test.mjs sql.test.mjs ../reports/",
     "test:pages": "playwright test --workers=1"
   },
   "devDependencies": {

@@ -1037,10 +1037,27 @@ const media=p=>(p.links&&p.links.length?'<div class="s">Links: '+p.links.map(l=>
 async function fetchAll(table,cols,orders,eq){let all=[],from=0;for(;;){let r=sb.from(table).select(cols);if(eq)r=r.eq(eq[0],eq[1]);orders.forEach(o=>{r=r.order(o)});const{data,error}=await r.range(from,from+999);if(error)return{data:all,error};all=all.concat(data||[]);if(!data||data.length<1000)break;from+=1000}return{data:all}}
 const PCOLS='id,task_id,brand_id,kind,ptitle,body,links,url,published_at,status,stage,next_check,last_check,score,replies,title,hist,sort,submitted_by,snip,fix_note,fix_at';
 async function ensureAtt(bid){if(!bid||ST.attBrands[bid]||!me||!isStaffU())return;const r=await fetchAll('pieces','id,att',['id'],['brand_id',bid]);if(r.error)return;r.data.forEach(x=>{if(x.att&&x.att.length)ST.attCache[x.id]=x.att});ST.attBrands[bid]=1;ST.pieces.forEach(p=>{if(p.brand_id===bid)p.att=ST.attCache[p.id]||[]})}
+/* light refresh (44_update.sql): an admin's page keeps the tasks and pieces it already has and downloads only the rows that changed.
+   Anything unusual (no answer, too many changes, an error, 6 hours passed) falls back to the full download. */
+let RMC=null;
+const rmClone=x=>window.structuredClone?structuredClone(x):JSON.parse(JSON.stringify(x));
+async function rmChanges(since){try{const r=await sb.rpc('rm_changes_get',{since});return !r.error&&r.data&&typeof r.data==='object'&&r.data.n!=null?r.data:null}catch(e){return null}}
+async function rmDelta(){
+ const c0=RMC;if(!c0||c0.who!==me.id||Date.now()-c0.at>216e5)return null;
+ const d=await rmChanges(c0.n);if(!d||d.full||!Array.isArray(d.tasks)||!Array.isArray(d.pieces))return null;
+ const get=async(tb,cols,ids)=>{let out=[];for(let i=0;i<ids.length;i+=100){const r=await sb.from(tb).select(cols).in('id',ids.slice(i,i+100));if(r.error||!r.data)return null;out=out.concat(r.data)}return out};
+ const[t,p,s]=await Promise.all([get('tasks','*',d.tasks),get('pieces',PCOLS,d.pieces),sb.from('sessions').select('*').order('started_at',{ascending:false}).limit(40)]);
+ if(!t||!p||s.error||RMC!==c0&&(!RMC||RMC.n<c0.n))return null;
+ if(d.n>=RMC.n){
+  const mix=(old,ids,rows,cmp)=>{if(!ids.length&&!rows.length)return old;const gone=new Set(ids.concat(rows.map(x=>x.id)));return old.filter(x=>!gone.has(x.id)).concat(rows).sort(cmp)},lt=(a,b)=>a<b?-1:a>b?1:0;
+  RMC=Object.assign({},RMC,{n:d.n,tasks:mix(RMC.tasks,d.tasks,t,(a,b)=>lt(a.created_at,b.created_at)||lt(a.id,b.id)),pieces:mix(RMC.pieces,d.pieces,p,(a,b)=>lt(a.id,b.id)),sess:mix(RMC.sess,[],s.data||[],(a,b)=>lt(b.started_at,a.started_at)).slice(0,3000)})}
+ return RMC}
 async function load(){
  if(ST.tok){const{data,error}=await sb.rpc('open_brand',{tok:ST.tok});if(error||!data)throw new Error('closed');ST.obrand=data.brand;ST.tasks=data.tasks;ST.pieces=data.pieces;ST.pby={};ST.pieces.forEach(p=>{(ST.pby[p.task_id]=ST.pby[p.task_id]||[]).push(p)});return}
  const adm=isAdminU(),stf=isStaffU();
- const[b,t,p,pr,cl,sg,se]=await Promise.all([sb.from('brands').select('*').order('created_at'),fetchAll('tasks','*',['created_at','id']),fetchAll('pieces',stf?PCOLS:'*',['id']),sb.from('profiles').select('*').order('created_at'),sb.from('clients').select('*').order('created_at'),sb.from('suggestions').select('*').order('created_at',{ascending:false}),(adm||can('team_activity')?sb.from('sessions').select('*').order('started_at',{ascending:false}).limit(3000):Promise.resolve({data:[]}))]);
+ const dl=adm?await rmDelta():null,ch=adm&&!dl?await rmChanges(null):null; /* the counter is read before the rows, so nothing is missed */
+ const[b,t,p,pr,cl,sg,se]=await Promise.all([sb.from('brands').select('*').order('created_at'),dl?{data:rmClone(dl.tasks)}:fetchAll('tasks','*',['created_at','id']),dl?{data:rmClone(dl.pieces)}:fetchAll('pieces',stf?PCOLS:'*',['id']),sb.from('profiles').select('*').order('created_at'),sb.from('clients').select('*').order('created_at'),sb.from('suggestions').select('*').order('created_at',{ascending:false}),(dl?{data:rmClone(dl.sess)}:adm||can('team_activity')?sb.from('sessions').select('*').order('started_at',{ascending:false}).limit(3000):Promise.resolve({data:[]}))]);
+ if(adm&&!dl)RMC=ch&&!t.error&&!p.error&&!se.error?{who:me.id,at:Date.now(),n:ch.n,tasks:rmClone(t.data||[]),pieces:rmClone(p.data||[]),sess:rmClone(se.data||[])}:null;
  let pd=p.data||[];if(stf&&p.error){pd=(await fetchAll('pieces','*',['id'])).data}
  pd.sort((a,b)=>(a.sort||0)-(b.sort||0));
  if(stf)pd.forEach(x=>{x.att=ST.attCache[x.id]||x.att||[]});

@@ -23,6 +23,8 @@
     const result = () => {
       let rows = (DB[table] || []).slice()
       for (const [k, v] of st.filters) rows = rows.filter((r) => String(r[k]) === String(v))
+      for (const [k, v] of st.inf || []) rows = rows.filter((r) => v.map(String).includes(String(r[k])))
+      if (st.op === 'select') (window.MOCK_READS = window.MOCK_READS || []).push({ table, ids: (st.inf || []).map((x) => x[1]).flat(), n: rows.length })
       if (st.op !== 'select') window.MOCK_LOG.push({ table, op: st.op, payload: st.payload })
       if (st.op === 'insert' && window.MOCK_FAIL === table) return { data: null, error: { message: 'test failure' } }
       // update and delete by id-like filters only (eq), so the screen sees its own changes; anything fancier is only logged
@@ -39,6 +41,7 @@
         if (k === 'then') return (res, rej) => Promise.resolve(result()).then(res, rej)
         if (k === 'single') return () => { st.single = true; return b }
         if (k === 'maybeSingle') return () => { st.maybe = true; return b }
+        if (k === 'in' && st.op === 'select') return (c, v) => { (st.inf = st.inf || []).push([c, v]); return b }
         if (k === 'eq') return (c, v) => { if (st.op === 'select') st.filters.push([c, v]); else (st.wf = st.wf || []).push([c, v]); return b }
         if (['in', 'is', 'neq', 'not', 'or', 'gt', 'lt', 'gte', 'lte', 'like'].includes(k) && st.op !== 'select') { st.other = true; return () => b }
         if (['insert', 'update', 'upsert', 'delete'].includes(k)) return (p) => { st.op = k; st.payload = p; return b }
