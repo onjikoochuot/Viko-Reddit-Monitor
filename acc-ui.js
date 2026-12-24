@@ -1207,7 +1207,7 @@
   }
   async function tick() {
     if (!staff()) return
-    try { if (!document.hidden && Date.now() - U.lastPlanCheck > 5 * MIN) { if (!U.data) await loadAll(); else { await loadPlan(); compute() } } } catch (e) {}
+    try { if (!document.hidden && Date.now() - U.lastPlanCheck > (typeof rmQuiet === 'function' && rmQuiet() ? 30 : 5) * MIN) { if (!U.data) await loadAll(); else { await loadPlan(); compute() } } } catch (e) {}
     popup()
   }
   setInterval(tick, MIN)

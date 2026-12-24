@@ -2792,7 +2792,7 @@ function bellDraw(){const d=$('bellp');if(!d)return;const open=BELLS.rows.filter
 async function bellFix(k){const{error}=await sb.from('rm_alerts').update({resolved_at:new Date().toISOString(),resolved_by:(me&&me.name)||'you'}).eq('key',k);if(error)return alert(error.message);await bellLoad()}
 function bellAsk(k){const a=BELLS.rows.find(x=>x.key===k);if(!a)return;BELLS.open=false;const d=$('bellp');if(d)d.classList.remove('on');botAsk('What should I do about this problem: '+a.title+'. '+(a.detail||''))}
 async function bellRaise(key,title,detail){try{await sb.rpc('rm_alert',{p_key:key,p_level:'problem',p_title:title,p_detail:String(detail||'').slice(0,1400)});setTimeout(bellLoad,500)}catch(e){}}
-setInterval(()=>{if(document.visibilityState==='visible')bellLoad()},120000);
+setInterval(()=>{if(document.visibilityState==='visible'&&rmTick('bell',3e5))bellLoad()},120000);
 async function updTasks(ids,patch){if(needV6())return false;for(let i=0;i<ids.length;i+=100){const{error}=await sb.from('tasks').update(patch).in('id',ids.slice(i,i+100));if(error){alert(error.message);return false}}return true}
 async function setBrandDue(on){if(needV6())return;const v=on?$('bdue').value:'';if(on&&!v)return alert('Pick a date first.');const{error}=await sb.from('brands').update({due_on:v||null}).eq('id',ST.bid);if(error)return alert(error.message);await reload();toast(v?'Brand deadline saved':'Brand deadline cleared')}
 async function setRange(){const b=ST.bid,k=$('dk').value,a=+$('d1').value,z=+$('d2').value||a,d=$('dd').value;if(!a||!d)return alert('Fill in the first number and the deadline.');
@@ -3711,7 +3711,11 @@ async function setNewPw(){const p=$('np').value;if(p.length<6)return alert('Use 
 async function signIn(){const{error}=await sb.auth.signInWithPassword({email:$('em').value.trim(),password:$('pw').value});if(error)return alert(error.message);await start()}
 async function signUp(){const{data,error}=await sb.auth.signUp({email:$('em').value.trim(),password:$('pw').value,options:{data:{name:$('nm').value.trim()}}});if(error)return alert(error.message);if(!data.session)return alert('Account created. Check your email to confirm it, then sign in.');await start()}
 let SID=null,LA=Date.now(),HB=null;
-['mousemove','keydown','click','scroll','touchstart'].forEach(e=>addEventListener(e,()=>{LA=Date.now()},{passive:true}));
+/* Quiet mode: when nobody has touched the page for 10 minutes, the background checks slow down (each to its own pace); the first touch
+   brings everything up to date at once. An open page nobody looks at was most of the data used. */
+let rmWake=null;const rmDue={},rmQuiet=()=>Date.now()-LA>6e5;
+function rmTick(k,ms){const n=Date.now();if(rmQuiet()&&n-(rmDue[k]||0)<ms)return false;rmDue[k]=n;return true}
+['mousemove','keydown','click','scroll','touchstart'].forEach(e=>addEventListener(e,()=>{const q=rmQuiet();LA=Date.now();if(q)setTimeout(()=>{if(rmWake)rmWake();try{bellLoad();if(me&&ST.v20!==false)msgLoad(true)}catch(x){}},200)},{passive:true}));
 async function sessStart(){if(SID)return;try{const{data}=await sb.rpc('session_start');SID=data||null}catch(e){}
  clearInterval(HB);HB=setInterval(async()=>{if(!SID)return;if(Date.now()-LA<42e4){try{await sb.rpc('session_ping',{sid:SID,secs:60})}catch(e){}}},6e4)}
 async function sessEnd(){clearInterval(HB);if(SID){try{await sb.rpc('session_end',{sid:SID})}catch(e){}SID=null}}
@@ -5479,7 +5483,7 @@ async function msgLoad(quiet){const M=MSGD();if(!me||M.loading)return;M.loading=
  M.loaded=true;M.loading=false;
  if(M.sel==='all'&&!M.pickedOnce&&can('client_msgs')&&msgNewClient().length){M.sel='inbox'}M.pickedOnce=true;
  if(msgOnPage()){msgPaint()}else{navPaint();const o=$('msg_ov');if(o)o.innerHTML=msgOverviewHtml();if(M.err==='v20'&&!quiet)draw(true)}}
-function msgStart(){clearInterval(ST._mt);ST._mt=setInterval(()=>{if(document.hidden||!me||ST.v20===false)return;msgLoad(true)},90000);setTimeout(()=>msgLoad(true),300)}
+function msgStart(){clearInterval(ST._mt);ST._mt=setInterval(()=>{if(document.hidden||!me||ST.v20===false||!rmTick('msg',3e5))return;msgLoad(true)},90000);setTimeout(()=>msgLoad(true),300)}
 function msgGo(k){const M=MSGD();if(k)M.sel=k;if(isStaffU()){ST.tab='messages';ST.bid=null;ST.asUser=null}else ST.mtab='messages';draw()}
 function msgOpen(k){const M=MSGD();M.sel=k;M.files=[];M.internal=false;M.brand='';const t=$('msg_thread');if(!t){draw();return}msgDraw()}
 function msgSeenNow(){const M=MSGD(),k=M.sel;if(k==='inbox')return;const rows=msgRows(k);if(rows.length)msgSeenSet(k,rows[rows.length-1].created_at);else msgSeenSet(k,new Date().toISOString())}
@@ -5696,7 +5700,7 @@ async function bootClient(tok){
  const rmFresh=async(force)=>{if(rmBusy||!me||ed()||document.hidden)return;if(!force&&Date.now()-(window.rmAct||0)<5000)return /* never redraw right under the person's hands */;rmBusy=true;try{let n=null;try{const r=await sb.rpc('rm_stamp_get');if(!r.error)n=r.data}catch(e){}
    if(force||n===null||n!==rmStamp||Date.now()-rmFull>18e5){await load(!force);await new Promise(r=>window.requestIdleCallback?requestIdleCallback(r,{timeout:1500}):setTimeout(r,0));if(Date.now()-(window.rmAct||0)<1500&&!force)await new Promise(r=>setTimeout(r,1500));draw(true);rmFull=Date.now()}rmStamp=n}catch(e){}finally{rmBusy=false}};
  try{const r=await sb.rpc('rm_stamp_get');if(!r.error)rmStamp=r.data}catch(e){}
- setInterval(()=>rmFresh(),60000);
+ setInterval(()=>{if(rmTick('fresh',9e5))rmFresh()},60000);rmWake=()=>rmFresh();
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-rmFull>30000)rmFresh()});
 
 })();
@@ -5711,7 +5715,7 @@ async function bootClient(tok){
   let m='';try{m=localStorage.getItem('rm_sbmin')||''}catch(e){}setMin(!!m);new MutationObserver(fix).observe(nv,{childList:true});fix()};
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go()})();
 </script>
-<script src="viko-agent.js?v=3"></script><script src="accountability.js?v=15"></script><script src="report-reader.js?v=1"></script><script src="acc-ui.js?v=36"></script><script src="pwa.js?v=1"></script><script src="ui.js?v=1"></script><script src="fixes.js?v=1">
+<script src="viko-agent.js?v=3"></script><script src="accountability.js?v=15"></script><script src="report-reader.js?v=1"></script><script src="acc-ui.js?v=37"></script><script src="pwa.js?v=1"></script><script src="ui.js?v=1"></script><script src="fixes.js?v=1">
 /* the import preview learns from the owner's corrections (brand, kind): saved as learned_rules for the next reading */
 ;['impBrand','impKind'].forEach(n=>{const f0=window[n];if(typeof f0!=='function')return;window[n]=function(i){let b=null;try{const t=impT(i);b=t?JSON.parse(JSON.stringify(t)):null}catch(e){}const r=f0.apply(this,arguments);try{const t2=impT(i);if(b&&t2&&IMPX.learnFix)IMPX.learnFix(b,t2).forEach(x=>lrSave(x.kind,x.key,x.rule))}catch(e){}return r}});
 </script><script src="ui-next-views.js?v=7"></script><script src="nav-back.js?v=3"></script><script src="downloads.js?v=1"></script><script src="desktop-links.js?v=1"></script></body></html>

@@ -35,3 +35,13 @@ test('background refreshes skip the slow admin tables, a normal load reads them 
   const inv = async (bg) => { await page.evaluate(async (bg) => { MOCK_DB.invoices = [{ id: 'i1', created_at: '2026-01-01' }]; window.MOCK_READS = []; await load(bg) }, bg); return [(await reads(page, 'invoices')).length, await page.evaluate(() => (ST.inv || []).length)] }
   expect(await inv(true)).toEqual([0, 0]); expect(await inv()).toEqual([1, 1]); expect(await inv(true)).toEqual([0, 1])
 })
+test('an idle page goes quiet, and the first touch brings it up to date', async ({ page }) => {
+  await page.clock.install(); await page.addInitScript(setup(`(s)=>s==null?{n:10,full:true}:{n:10,full:false,tasks:[],pieces:[]}`)); await page.addInitScript(() => { window.MOCK_RPC.rm_stamp_get = () => ({ data: 10, error: null }) })
+  await H.open(page, {}); await page.clock.runFor(3000)
+  const during = async (min) => { await page.evaluate(() => { MOCK_LOG.length = 0; MOCK_READS = [] }); for (let i = 0; i < min; i++) await page.clock.runFor(60000)
+    return page.evaluate(() => ({ stamp: MOCK_LOG.filter((x) => x.rpc === 'rm_stamp_get').length, bell: MOCK_READS.filter((x) => x.table === 'rm_alerts').length, msg: MOCK_READS.filter((x) => x.table === 'messages').length, full: MOCK_READS.filter((x) => x.table === 'pieces' && !x.ids.length).length })) }
+  const a = await during(8); expect(a.stamp).toBeGreaterThanOrEqual(7); expect(a.bell).toBeGreaterThanOrEqual(3)
+  await during(5); const q = await during(60); expect(q.stamp).toBeLessThanOrEqual(5); expect(q.bell).toBeLessThanOrEqual(13); expect(q.msg).toBeLessThanOrEqual(13); expect(q.full).toBe(0)
+  await page.evaluate(() => { MOCK_LOG.length = 0 }); await page.mouse.move(50, 60); await page.clock.runFor(1000)
+  expect(await page.evaluate(() => MOCK_LOG.filter((x) => x.rpc === 'rm_stamp_get').length)).toBe(1); expect(await page.evaluate(() => rmQuiet())).toBe(false)
+})
