@@ -95,7 +95,8 @@
     const ext = (it.name.match(/\.([a-z0-9]+)$/i) || [])[1] || '', tab = window.open('', '_blank'); let b = it.blob
     const text = (t) => new Blob(['﻿' + t], { type: 'text/plain;charset=utf-8' })
     try {
-      if (/^pdf$/i.test(ext)) b = new Blob([b], { type: 'application/pdf' })
+      if (b.rmText) b = text(b.rmText)
+      else if (/^pdf$/i.test(ext)) b = new Blob([b], { type: 'application/pdf' })
       else if (/^(png|jpe?g|gif|webp)$/i.test(ext)) b = new Blob([b], { type: 'image/' + ext.toLowerCase().replace('jpg', 'jpeg') })
       else if (/^xlsx?$/i.test(ext) && window.XLSX) { const wb = window.XLSX.read(await b.arrayBuffer(), { type: 'array' }); b = text(wb.SheetNames.map((n) => n.toUpperCase() + '\n\n' + window.XLSX.utils.sheet_to_csv(wb.Sheets[n], { FS: '  |  ' })).join('\n\n\n')) }
       else if (/^(doc|html?)$/i.test(ext)) { const d = new DOMParser().parseFromString(await b.text(), 'text/html'); d.querySelectorAll('style,script').forEach((x) => x.remove()); d.querySelectorAll('p,h1,h2,h3,tr,li,br').forEach((x) => x.append('\n')); d.querySelectorAll('td,th').forEach((x) => x.append('  |  ')); b = text(d.body.textContent) }

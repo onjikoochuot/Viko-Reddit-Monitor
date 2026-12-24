@@ -7,6 +7,7 @@
   const ONCE = ['addInvoice', 'bpDoAct', 'bpSave', 'bpPublish', 'rqGo', 'mkRepGo', 'addTask', 'doImport', 'gwPush', 'gwBatchMakeDrafts', 'gwBulk', 'wdApply', 'wdaApply',
     'addPay', 'addHours', 'addRate', 'addJob', 'tmAdd', 'gwConnDo', 'gwNbCreate', 'dupRemove', 'trBulk', 'selDo', 'msgSend', 'saveEd', 'gwNew']
   const running = new Set()
+  window.__rmRunning = () => running.size > 0
   const unstick = () => { // clear the known "working..." flags so the screen does not stay stuck
     try { if (typeof WDA !== 'undefined' && WDA) WDA.busy = '' } catch (e) {}
     try { if (typeof FQ === 'function') { const q = FQ(); if (q) q.busy = false } } catch (e) {}

@@ -708,15 +708,9 @@
     if (fmt === 'pdf') return pdf(name)
   }
   function loadScript(src) { return new Promise((ok, no) => { if (document.querySelector('script[src="' + src + '"]')) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('Could not load the PDF maker. Check the internet connection.')); document.head.appendChild(s) }) }
-  async function pdf(name) {
-    try { await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js') } catch (e) { return alert(e.message) }
-    const doc = new window.jspdf.jsPDF({ unit: 'pt', format: 'a4' }), W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), M = 40
-    let y = M
-    const put = (l, o) => { doc.setFont('helvetica', o.b ? 'bold' : 'normal'); doc.setFontSize(o.s || 10); if (o.c) doc.setTextColor(...o.c); else doc.setTextColor(20, 30, 32)
-      const ls = doc.splitTextToSize(l.replace(/[^\x00-\xFF—–→•]/g, '?').replace(/[—–]/g, '-').replace(/→/g, '->').replace(/•/g, '-'), W - 2 * M)
-      ls.forEach((x) => { if (y > H - M) { doc.addPage(); y = M } doc.text(x, M, y); y += (o.s || 10) * 1.35 }) }
-    text().split('\n').forEach((l) => { if (!l) { y += 5; return } if (/^PART \d/.test(l)) { y += 6; put(l, { b: 1, s: 12, c: [194, 65, 12] }) } else if (/^\d+\. /.test(l)) put(l, { b: 1 }); else if (l === planTitle()) put(l, { b: 1, s: 15 }); else put(l, {}) })
-    doc.save(name + '.pdf')
+  function pdf(name) { // real text (files.js), so it can be copied and read without OCR
+    const B = text().split('\n').filter((l) => l.trim()).map((l) => ({ k: l === planTitle() ? 'h1' : /^PART \d/.test(l) ? 'h2' : /^\d+\. /.test(l) || /^NOTES FROM/.test(l) ? 'h3' : 'p', t: l }))
+    RMF.save(name + '.pdf', RMF.pdf(B, planTitle()))
   }
 
   /* ---------- the page ---------- */

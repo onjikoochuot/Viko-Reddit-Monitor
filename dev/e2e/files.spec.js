@@ -1,0 +1,83 @@
+// Reading and making files: progress that is true, green only when finished, then download buttons (PDF, Word, text) with real text inside.
+const { test, expect } = require('@playwright/test')
+const fs = require('fs')
+const { start, stop, open } = require('./helper')
+test.beforeAll(start); test.afterAll(stop)
+const OUT = process.env.FILES_OUT
+
+const BODY = 'Hello (test) \\ "quotes" – café €5 ñ.\n\nSecond line with 😀 and 中文 and Привет and مرحبا بكم.'
+// pretend Reddit API: slow enough to see the progress
+const fake = (BODY) => {
+  window.confirm = () => true; window.SLOW = 350; window.FAILREAD = ''
+  const c = document.createElement('canvas'); c.width = 60; c.height = 40; c.getContext('2d').fillRect(0, 0, 60, 40); const pic = c.toDataURL('image/png')
+  const post = (n) => ({ id: 'p' + n, title: 'Post number ' + n, subreddit: 'tools', author: 'ann', created_utc: 1790000000, score: n, num_comments: 2, selftext: BODY, images: n === 1 ? ['https://i.redd.it/a.png'] : [] })
+  apiCall = async (b) => {
+    await new Promise((r) => setTimeout(r, window.SLOW))
+    if (b.op === 'read' && window.FAILREAD && b.url.includes(window.FAILREAD)) throw new Error('no answer')
+    const n = +((b.url || '').match(/comments\/p(\d+)/) || [])[1] || 1
+    if (b.op === 'read') return { cost: 0.001, post: post(n), comments: [{ id: 'c1', author: 'bob', body: 'Top comment for ' + n, score: 5, parent: 't3_p', top: true }] }
+    if (b.op === 'img') return { images: b.urls.map((u) => ({ url: u, data: pic })) }
+    return {}
+  }
+  window.links = (n) => { const L = LK(); L.res = Array.from({ length: n }, (_, i) => ({ url: 'u' + i, full: 'https://www.reddit.com/r/tools/comments/p' + (i + 1) + '/x/', s: 'live', kind: 'post', post: post(i + 1) })); L.sel = {}; L.read = {} }
+  RS().mode = 'links'; links(3); lkTick(true); ST.tab = 'rsearch'; draw(); rsDraw()
+}
+async function ready(page, ui) { const errors = await open(page, { ui }); await page.evaluate(fake, BODY); await expect(page.locator('[data-job]').first()).toBeVisible(); return errors }
+
+for (const ui of ['old', 'new']) test('links (' + ui + ' look): reading shows progress, turns green at the end, then files can be downloaded', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1280, height: 800 }); const errors = await ready(page, ui)
+  const read = page.locator('button[data-job]').nth(0), make = page.locator('button[data-job]').nth(1), slot = page.locator('[data-rmj="lk"]')
+  await read.click(); await expect(slot).toContainText('Reading 2 of 3'); await page.waitForTimeout(50)
+  await expect(read).toBeDisabled(); await expect(make).toBeDisabled(); await expect(read).not.toHaveClass(/rmj-done|didit|pressed/)
+  if (OUT) await page.screenshot({ path: OUT + '/1-reading-' + ui + '.png' })
+  await expect(slot).toContainText('3 of 3 read in full'); await expect(slot).toHaveClass(/ok/); await expect(read).toHaveClass(/rmj-done/); await expect(read).toContainText('are read')
+  expect(await read.evaluate((e) => getComputedStyle(e).backgroundColor)).toBe('rgb(30, 138, 94)')
+  await page.evaluate(() => { window.SLOW = 1500 }); await make.click(); await expect(slot).toContainText('Getting pictures'); await page.waitForTimeout(1100)
+  await expect(make).toContainText('Making the files'); await expect(page.locator('[data-get=pdf]')).toHaveCount(0); expect(await page.locator('button.didit').count()).toBe(0) // not "done" while it still works
+  await expect(slot.locator('[data-get=pdf]')).toBeVisible()
+  if (OUT) await page.screenshot({ path: OUT + '/2-ready-' + ui + '.png' })
+  const F = await page.evaluate(async () => { const f = RMJ.get('lk').files, o = {}; for (const k of ['pdf', 'docx', 'txt']) o[k] = Array.from(new Uint8Array(await f[k].arrayBuffer())); return o })
+  if (OUT) for (const k in F) fs.writeFileSync(OUT + '/posts.' + k, Buffer.from(F[k]))
+  const pdf = Buffer.from(F.pdf).toString('latin1'), txt = Buffer.from(F.txt).toString('utf8')
+  expect(pdf).toContain('Post number 2'); expect(pdf).toContain('Hello \\(test\\)'); expect(pdf).not.toContain(' 3 Tr') // visible text, no hidden layer
+  expect(txt).toContain('😀 and 中文 and Привет and مرحبا بكم'); expect(txt).toContain('Top comment for 3'); expect(Buffer.from(F.docx).toString('utf8')).toContain('😀 and 中文')
+  await page.evaluate(() => { window.showSaveFilePicker = undefined; window.GOT = []; const c = URL.createObjectURL; HTMLAnchorElement.prototype.click = function () { window.GOT.push(this.download) } })
+  for (const k of ['pdf', 'docx', 'txt']) await slot.locator('[data-get=' + k + ']').click()
+  expect(await page.evaluate(() => GOT)).toEqual(['reddit-links-posts.pdf', 'reddit-links-posts.docx', 'reddit-links-posts.txt'])
+  // always visible: next to the buttons (the bar stays on the screen), or in the small card on another page
+  await page.evaluate(() => { links(40); rsDraw(); scrollTo(0, 99999) }); await expect(slot).toBeInViewport()
+  await page.evaluate(() => { ST.tab = 'brands'; draw() }); await expect(page.locator('#rmj-f [data-get=pdf]')).toBeVisible()
+  if (OUT) await page.screenshot({ path: OUT + '/3-card-' + ui + '.png' })
+  await page.click('#rmj-f [data-get=hide]'); await expect(page.locator('#rmj-f')).toBeHidden()
+  expect(errors).toEqual([])
+})
+
+test('a post that cannot be read is said so, and only that one is read again', async ({ page }) => {
+  await ready(page); await page.evaluate(() => { window.SLOW = 20; window.FAILREAD = 'p2/' })
+  const read = page.locator('button[data-job]').nth(0), slot = page.locator('[data-rmj="lk"]')
+  await read.click(); await expect(slot).toContainText('2 of 3 read in full. 1 could not be read'); await expect(read).not.toHaveClass(/rmj-done/); await expect(read).toBeEnabled()
+  await page.evaluate(() => { window.FAILREAD = '' }); await read.click(); await expect(slot).toContainText('1 of 1 read in full'); await expect(read).toHaveClass(/rmj-done/)
+})
+
+test('Reddit search, other sites and mentions use the same progress and downloads', async ({ page }) => {
+  const errors = await ready(page); await page.evaluate(() => { window.SLOW = 30 })
+  await page.evaluate(() => { const r = RS(); r.mode = 'search'; r.q = 'saw'; r.time = 'all'; r.res = [1, 2].map((n) => ({ id: 'p' + n, title: 'Post number ' + n, permalink: '/r/tools/comments/p' + n + '/x/', subreddit: 'tools', author: 'ann', created_utc: 1790000000, score: 1, num_comments: 2, selftext: 'x', _tags: [], _from: [] })); rsTick(true) })
+  await page.evaluate(() => rsReadTicked()); await expect(page.locator('[data-rmj=rs]')).toContainText('2 of 2 read'); await expect(page.locator('button.rmj-done')).toHaveCount(1)
+  await page.evaluate(() => rsPdf()); await expect(page.locator('[data-rmj=rs] [data-get=docx]')).toBeVisible()
+  expect(await page.evaluate(() => RMJ.get('rs').files.text)).toContain('Top comment for 2')
+  await page.evaluate(() => { RS().mode = 'brand'; const b = BM(); b.name = 'Acme'; b.res = [{ type: 'comment', id: 'c1', sub: 'tools', author: 'bob', text: 'Acme is good', url: 'https://www.reddit.com/r/tools/comments/p1/x/c1/', postUrl: 'https://www.reddit.com/r/tools/comments/p1/x/', postTitle: 'Post number 1', t: 1790000000, score: 3, tone: 'pos' }]; rsDraw() })
+  await page.evaluate(() => bmPdf()); await expect(page.locator('[data-rmj=bmbrand] [data-get=txt]')).toBeVisible()
+  expect(await page.evaluate(() => RMJ.get('bmbrand').files.text)).toContain('THE COMMENT WE ARE LOOKING AT')
+  await page.evaluate(() => { RS().mode = 'other'; const o = OS(); o.site = 'youtube'; o.cat.youtube = []; o.q = 'saws'; o.res = [{ id: 'v1', url: 'https://www.youtube.com/watch?v=1', title: 'Saw video', text: 'about saws', author: 'joe', created_utc: 1790000000, likes: 4, comments: 0, images: [] }]; rsDraw() })
+  await page.evaluate(() => osPdf()); await expect(page.locator('[data-rmj=os] [data-get=pdf]')).toBeVisible()
+  expect(errors).toEqual([])
+})
+
+test('Find posts: files of a saved search, and the job survives a redraw', async ({ page }) => {
+  const errors = await ready(page); await page.evaluate(() => { window.SLOW = 30 })
+  const r = await page.evaluate(async () => {
+    const j = { id: 'j1', brand_id: 'b1', brand_name: 'Acme Tools', status: 'done', created_at: new Date().toISOString(), date_from: '2026-12-01', date_to: '2026-12-20', range_label: 'x', want: 5, keywords: { topics: ['saw'] }, results: [{ title: 'Post number 1', url: 'https://www.reddit.com/r/tools/comments/p1/x/', sub: 'tools', relevance: 70, snippet: 'text here', upvotes: 1, comments: 1, created: '2026-12-02', why: [], images: [] }] }
+    MOCK_DB.find_jobs.push(j); ST.tab = 'find'; draw(); FQ().jobs = [j]; await fqPostPdf('j1'); const h = fqJobsHtml(); return { t: RMJ.get('fqj1').files.text, h: h.includes('data-get="docx"') }
+  })
+  expect(r.t).toContain('text here'); expect(r.h).toBe(true); expect(errors).toEqual([])
+})

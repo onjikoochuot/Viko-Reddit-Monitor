@@ -47,6 +47,7 @@ Run everything: `cd dev` then `npm test` (about 15 minutes; nothing touches real
 | Hide / Show | Remembered on the device | `acc.spec.js` |
 | Report reader | Reads messy reports | `reader.test.mjs` |
 | Weekly reports (PDF, Word, Excel, Text) | | `acc.spec.js` |
+| Reading posts and making files (true progress, green only when done, PDF with real text, Word, text) | `files.js` | `e2e/files.spec.js` |
 | 07:00 plan (`acc-plan`) | Same engine file as the website | `acc.test.mjs` same engine |
 
 ## Link checker and reports
