@@ -297,6 +297,8 @@
   function fuzzyField(k, v) {
     v = S(v).trim()
     const onlyLink = /^\S+$/.test(v) && !!threadIn(v)
+    // "This is the answer: sleep more" is a sentence, not a label
+    if (v && !onlyLink && /\b(?:is|was|are|were)\b/.test(k) && !/^here\b/.test(k)) return ''
     const aim = /\b(go to|goto|visit|open|navigate to|head to|find|look at|check out|see|view|go on|jump to|land on)\b/.test(k) || /\b(target|destination|where)\b/.test(k)
     const thing = /\b(post|thread|link|url|page|discussion|question|topic)\b/.test(k)
     if (onlyLink && (thing || aim)) return 'thread'
@@ -318,8 +320,104 @@
     return fuzzyField(k, v)
   }
   function textLabels(s) { const c = {}; S(s).split(/\r?\n/).forEach((l) => { const m = l.replace(WA, '').match(/^\s*[-*•]?\s*\**([A-Za-z][A-Za-z0-9 #()/]{0,32}?)\**\s*:\s*\S/); if (m) { const k = m[1].toLowerCase().replace(/\s+/g, ' ').trim(); if (k.split(' ').length <= 5) c[k] = (c[k] || 0) + 1 } }); return c }
+  // label lines with no colon: "Sample comment — Senior engineer, looking for direction", then the text on the next line
+  const NCL = /^[ \t]*(?:#+[ \t]*)?(?:[-*•>][ \t]*)?(?:\d+[.)][ \t]*)?((?:(?:sample|example|suggested|draft|proposed|recommended|ready[- ]to[- ]post|final|your|our|the|a|main|full|actual)[ \t]+)*)(comment|reply|response|answer)([ \t]+(?:text|draft|copy|option|version|idea|body|to[ \t]+(?:post|leave|use|add|paste)))?[ \t]*(#?\d*)[ \t]*(?:([—–|\/,-]|\(|\[|(?:for|from|by|as|aimed at|targeting|written as|written by)[ \t])[ \t]*(.{1,160}))?$/i
+  const NCV = /^[ \t]*(?:#+[ \t]*)?(?:[-*•>][ \t]*)?(?:make|write|post|leave|use|add|paste|copy and paste|say)[ \t]+(?:this|the following|these|it)(?:[ \t]+(?:as (?:a|the|your)[ \t]+)?(?:comment|reply|response|answer))?(?:[ \t]*(?:[—–(-]|for|from|as)[ \t]*[^.!?]{1,140})?$/i
+  function bareLabels(s) {
+    const L = s.split('\n'), next = (i) => { for (let j = i + 1; j < L.length; j++) if (L[j].trim()) return L[j]; return '' }
+    const starts = (x) => /^\s*(?:#+\s*)?(?:task|post|item|step)\s*#?\s*\d+\b/i.test(x) || /^\s*\S+\s*$/.test(x) && /reddit\.com|redd\.it|^\s*\/?r\//i.test(x)
+    return L.map((l, i) => {
+      const x = l.replace(/[ \t]+$/, '')
+      if (x.length > 200 || /:/.test(x)) return l
+      const n = next(i); if (!n || starts(n)) return l
+      if (NCV.test(x)) return 'Comment:'
+      const m = x.match(NCL); if (!m) return l
+      const d = (m[6] || '').trim(), sep = (m[5] || '').trim()
+      if (!d) return 'Comment:'
+      if (/[.!?]["”’)]*$/.test(d) || /^(?:i|i'm|i’m|i've|i’ve|we|you|my|it|this|that)\b/i.test(d)) return l
+      // "Comment from a friend who…" with no other sign can be a sentence, so words like for/from need a "sample/suggested…" in front
+      if (/^[a-z]/i.test(sep) && !m[1].trim()) return l
+      return 'Comment:'
+    }).join('\n')
+  }
+  const HEADLN = /^\s*(?:#+\s*|[-*•]\s*)?(task|post|item|step)\s*#?\s*(\d{1,3})(?:\s*(?:of|\/)\s*\d{1,3})?(?![\w])\s*[:.)\-–—|]*\s*(.*?)\s*$/i
+  const lead = (h) => { const m = S(h).trim().match(/^(.{1,60}?)\s*(?:[—–|:]|\s-\s|\(|-(?=\s))/); return m ? words(m[1]).join(' ') : '' }
+  const SENT = /\b(?:is|was|are|were|am|isn't|isn’t)\b/i
+  // is the first line after the link a label? -> { text on the same line, desc to keep as a note } or null
+  function firstLabel(h, more, learned, shared) {
+    h = S(h).trim()
+    const c = h.match(/^([^:\n]{1,180}?)\s*:\s*(.*)$/), head = c ? c[1] : h, inline = c ? c[2] : ''
+    if (!c && !more) return null
+    const m = head.replace(/^#+\s*/, '').match(NCL), d = m ? S(m[6]).trim() : ''
+    const bad = (x) => /^(?:i|i'm|i’m|i've|i’ve|we|you|my|it|this|that)\b/i.test(x)
+    if (m && (m[1].trim() || (c && (m[3] || /^(?:an?|someone)\b/i.test(d))) || !d || /[—–|(\[]|-/.test(m[5] || '')) && !bad(d) && !(/[.!?]["”’)]*$/.test(d))) return { inline }
+    if (NCV.test(head.replace(/^#+\s*/, ''))) return { inline }
+    if (c) {
+      const k = head.toLowerCase().replace(/\s+/g, ' ').trim(), f = k.split(' ').length <= 8 ? lblField(k, learned, inline) : ''
+      if (/^(comment|text|strip)$/.test(f) && (!SENT.test(k) || /^here\b/.test(k) || !inline)) return { inline }
+      if (f && !SENT.test(k)) return { stop: true }
+      if (!inline && more && h.length <= 160) return { inline, note: head }
+      return null
+    }
+    // a label nobody listed ("Angle — nurse on night shifts"): the same opening words in every task, or a few words and a dash
+    if (h.length <= 160 && !/[.!?…]["”’)]*$/.test(h)) { const l = lead(h); if (l && (shared[l] > 1 || (l.split(' ').length <= 4 && !bad(l) && !SENT.test(l)))) return { inline: '', note: h } }
+    return null
+  }
+  // A plan read by its SHAPE, not its words: numbered headings, one Reddit link under each, then a label line (any wording, colon or not) and the text.
+  // Returns null when anything does not fit (posts, several comments, deadlines, brands...): then the label reader below takes over.
+  function shapePlan(s, learned) {
+    const L = s.split('\n'), bl = []
+    let kw = ''
+    for (const l of L) {
+      if (WA.test(l) || INSTR.test(l)) return null
+      const m = l.match(HEADLN), r = m ? m[3] : ''
+      if (m && (!kw || m[1].toLowerCase() === kw) && (!bl.length || +m[2] === bl[bl.length - 1].n + 1) && (!r || /^[(\[]?\/?r\/[A-Za-z0-9_]{2,21}\/?[)\]]?$/.test(r))) { kw = m[1].toLowerCase(); bl.push({ n: +m[2], label: m[1][0].toUpperCase() + m[1].slice(1).toLowerCase() + ' ' + m[2], sub: r ? cleanSubs(r.replace(/[()\[\]]/g, '')) : '', ls: [] }) }
+      else if (bl.length) bl[bl.length - 1].ls.push(l)
+      else if (l.trim()) return null
+    }
+    if (!bl.length) return null
+    for (const b of bl) {
+      const i = b.ls.findIndex((l) => threadIn(l)); if (i < 0) return null
+      const ln = b.ls[i].trim(), at = ln.search(/(?:https?:\/\/)?(?:[a-z]+\.)?reddit\.com/i), pre = ln.slice(0, at).trim(), post = ln.slice(at).replace(/^\S+/, '').trim()
+      if (at < 0 || post || pre.length > 60 || (pre && !/[:—–-]$/.test(pre))) return null
+      let go = pre ? 1 : 0
+      for (const l of b.ls.slice(0, i)) {
+        const x = l.trim(); if (!x) continue
+        const sm = x.match(/^(?:sub(?:reddit)?\s*[:—–-]\s*)?\(?(?:\/?r\/)?([A-Za-z0-9_]{2,21})\/?\)?$/i)
+        if (sm && !b.sub && /r\/|^sub/i.test(x)) { b.sub = sm[1]; continue }
+        if (x.length > 60 || go || /[.!?]$/.test(x)) return null
+        const lf = lblField(x.replace(/\s*:$/, ''), learned, 'https://www.reddit.com/r/a/comments/abc123/')
+        if (lf !== 'thread' && lf !== 'link') return null
+        go++
+      }
+      b.thread = threadIn(ln)
+      b.rest = b.ls.slice(i + 1).join('\n').replace(/^\s+|\s+$/g, '').replace(/\n\s*[-=_*]{3,}$/, '').split('\n')
+      if (!b.rest.join('').trim() || b.rest.some((l) => threadIn(l))) return null
+    }
+    const shared = {}; bl.forEach((b) => { const l = lead(b.rest[0]); if (l) shared[l] = (shared[l] || 0) + 1 })
+    const out = []
+    for (const b of bl) {
+      const more = b.rest.slice(1).join('\n').trim(), f = firstLabel(b.rest[0], more, learned, shared)
+      if (f && f.stop) return null
+      const body = f ? (f.inline ? f.inline + '\n' : '') + b.rest.slice(1).join('\n') : b.rest.join('\n')
+      // another field further down: not this simple shape
+      for (const l of body.split('\n')) {
+        const m = l.match(/^\s*[-*•]?\s*(?:\d+\s*[.)]\s*)?([A-Za-z][A-Za-z0-9 #()/']{0,44}?)\s*:/), k = m ? m[1].toLowerCase().replace(/\s+/g, ' ').trim() : ''
+        if (k && ((learned && learned(k)) || Object.keys(LBL).some((x) => LBL[x].test(k)))) return null
+        const c = l.replace(/:.*$/, '').match(NCL); if (c && (c[1].trim() || c[4]) && l.length <= 160 && !/[.!?]$/.test(l.trim())) return null
+      }
+      if (!body.trim()) return null
+      const n = pullNotes(body)
+      out.push(newTask({ label: b.label, num: String(b.n), sub: b.sub, thread: b.thread, reply: isReplyLink(b.thread), note: [f && f.note, n.note].filter(Boolean).join('\n'), pieces: [{ kind: 'comment', body: unq(n.text), links: [] }] }))
+    }
+    return out
+  }
+  const unq = (b) => { const q = S(b).trim(), m1 = q.match(/^(["“”„«])([\s\S]*)(["“”»])$/); return m1 && !/["“”„«»]/.test(m1[2]) ? m1[2].trim() : q }
   function parseText(s, opt) {
     opt = opt || {}
+    const shaped = shapePlan(S(s).replace(/\r/g, '').replace(/\*\*|__/g, ''), opt.label)
+    if (shaped) { shaped.forEach(mediaOut); return shaped }
+    s = bareLabels(S(s).replace(/\r/g, '').replace(/\*\*|__/g, ''))
     const learned = opt.label
     const tasks = [], byKey = {}, byItem = {}
     let t = null, cur = null, last = null
@@ -403,8 +501,16 @@
       if (isMsg && cur) cur = null
       if (!cur && t && /^\s*\/?r\/[A-Za-z0-9_]+\s*$/.test(line) && !t.sub) { t.sub = cleanSub(line); return }
       if (cur) { if (cur.f === 'body' && t) { const r = pullNotes(line); if (r.note) t.note = (t.note ? t.note + '\n' : '') + r.note; if (r.text || !r.note) cur.o[cur.f] += '\n' + r.text } else cur.o[cur.f] += '\n' + line }
+      else if (t && (t._loose || line.trim())) t._loose = (t._loose || '') + line + '\n'
     })
-    const unq = (b) => { const q = S(b).trim(), m1 = q.match(/^(["“”„«])([\s\S]*)(["“”»])$/); return m1 && !/["“”„«»]/.test(m1[2]) ? m1[2].trim() : q }
+    // safety net: a task with a link and words nobody claimed. Whatever the label was called, the words are the comment
+    tasks.forEach((x) => {
+      const ls = S(x._loose).trim(); delete x._loose
+      if (!ls || x.pieces.length || !x.thread) return
+      const a = ls.split('\n'), rest = a.slice(1).join('\n').trim(), f = firstLabel(a[0], rest, learned, {})
+      if (f && !f.stop) { x.pieces.push({ kind: 'comment', body: ((f.inline ? f.inline + '\n' : '') + rest).trim(), links: [] }); if (f.note) x.note = (x.note ? x.note + '\n' : '') + f.note }
+      else x.pieces.push({ kind: 'comment', body: ls, links: [] })
+    })
     tasks.forEach((x) => { x.pieces.forEach((p) => { if (p.kind === 'comment') p.body = unq(p.body); p.body = S(p.body).replace(/^\n+|\s+$/g, ''); if (p.ptitle != null) p.ptitle = S(p.ptitle).trim() }); x.note = S(x.note).trim(); mediaOut(x) })
     const real = tasks.filter((x) => x.pieces.length || x.thread)
     if (real.length) return real

@@ -17,3 +17,4 @@ Test inputs for the Reddit-marketing task importer. Fictional brands only: "Acme
 | 11-labels-loose.txt | 3 paragraphs with no labels: 2 post ideas (question-style and a paragraph about paint finish) plus 1 comment on thread abc123 (the middle paragraph); brand Acme Tools (default). |
 | 17-go-to-post-make-comment.txt | 2 tasks, each a comment on the linked thread ("Go to this post:" + "Make this comment:"), no AI needed. |
 | 18-task-dash-sample-comment.txt | Task N — r/sub, Go to this post, Sample comment — description |
+| 19-label-without-colon.txt | Same as 18 but the label line has no colon: Sample comment — description, text on the next line |

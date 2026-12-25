@@ -435,3 +435,15 @@ test('Task N — r/sub, Go to this post, Sample comment — description', async 
   assert.deepEqual(r.map((x) => x.sub), ['centuryhomes', 'HomeMaintenance', 'airconUK'])
   r.forEach((x) => { assert.ok(x.thread.includes('/comments/')); assert.equal(x.pieces.length, 1); assert.equal(x.pieces[0].kind, 'comment'); assert.ok(x.pieces[0].body.startsWith('We ') || x.pieces[0].body.startsWith('I ')); assert.equal(x.flags.length, 0) })
 })
+
+test('Sample comment — description with NO colon, text on the next line', async () => {
+  const fs = await import('node:fs')
+  const r = X.parseText(fs.readFileSync(new URL('./import-samples/19-label-without-colon.txt', import.meta.url), 'utf8'), {})
+  assert.deepEqual(r.map((x) => x.sub), ['girlsgonewired', 'UKJobs', 'findapath'])
+  assert.deepEqual(r.map((x) => x.pieces.length), [1, 1, 1])
+  assert.ok(r[0].pieces[0].body.startsWith('The part about') && r[1].pieces[0].body.startsWith('A messy page') && r[2].pieces[0].body.startsWith('It is easier'))
+})
+test('sentences that look like labels stay in the comment', () => {
+  const r = X.parseText('Task 1 — r/cats\nLink: https://www.reddit.com/r/cats/comments/1abcde2/\nThis is the answer: more sleep. Two things: food, and patience.', {})
+  assert.equal(r[0].pieces.length, 1); assert.equal(r[0].pieces[0].body, 'This is the answer: more sleep. Two things: food, and patience.')
+})
