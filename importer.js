@@ -326,8 +326,8 @@
     const val = (x) => { const r = pullNotes(x); if (r.note && t) t.note = (t.note ? t.note + '\n' : '') + r.note; return r.text }
     const nt = (lbl) => { t = newTask({ label: lbl || '' }); tasks.push(t); cur = null; last = null; const k = lbl ? keyOf(lbl) : ''; if (k) byKey[k] = t; return t }
     const post = () => { let p = t.pieces.find((x) => x.kind === 'post'); if (!p) { p = { kind: 'post', ptitle: '', body: '', links: [] }; t.pieces.unshift(p) } return p }
-    S(s).replace(/\r/g, '').replace(/\*\*|__/g, '').replace(/(reddit\.com\/\S*|redd\.it\/\S*)[ \t,;—–-]*[ \t]+((?:make|write|post|say|leave|paste|copy and paste|reply with|reply|comment with|comment|your comment|suggested comment|draft comment|text to post|comment text)\b[^:\n]{0,40}:)/gi, '$1\n$2').replace(/(responding\s+to(?:\s+the)?(?:\s+comment)?\s*:\s*\S+)[ \t]+(?=(?:actual\s+comment|comment|text)\s*:)/gi, '$1\n').split('\n').forEach((raw) => {
-      const isMsg = WA.test(raw), line = raw.replace(WA, '').replace(/^\s*#+\s*/, '').replace(/^(\s*[-*•]?\s*)step\s*\d+\s*[:.)\-–—]\s+(?=\S)/i, '$1')
+    S(s).replace(/\r/g, '').replace(/\*\*|__/g, '').replace(/^([ \t]*(?:[-*•][ \t]*)?(?:\d+[.)][ \t]*)?)(?:comment|reply)[ \t]+(?:on|under|to)[ \t]+(?:this|the|that)[ \t]+(?:post|thread)[ \t]*:/gim, '$1Go to this post:').replace(/^([ \t]*(?:[-*•][ \t]*)?(?:\d+[.)][ \t]*)?)(?:(?:(?:sample|example|suggested|draft|proposed|recommended|ready[- ]to[- ]post|final|your|our|the|a)[ \t]+)*(?:comment|reply|response|answer)(?:[ \t]+(?:text|draft|copy|option|version|idea|to[ \t]+(?:post|leave|use|add|paste)))?[ \t]*\d*|(?:make|write|post|leave|use|add|paste|copy and paste|say)[ \t]+(?:this|the following|these|it)[ \t]+(?:comment|reply|response|answer))[ \t]*(?:(?:(?:[—–-]|\()[^:\n]{1,140}?|[ \t](?:for|from|by|as|in|on|aimed at|targeting|written as|written by)[ \t]+[^:\n]{1,100}?)[ \t]*)?:[ \t]*(?=\S|$)/gim, '$1Comment: ').replace(/(reddit\.com\/\S*|redd\.it\/\S*)[ \t,;—–-]*[ \t]+((?:make|write|post|say|leave|paste|copy and paste|reply with|reply|comment with|comment|your comment|suggested comment|draft comment|text to post|comment text)\b[^:\n]{0,40}:)/gi, '$1\n$2').replace(/(responding\s+to(?:\s+the)?(?:\s+comment)?\s*:\s*\S+)[ \t]+(?=(?:actual\s+comment|comment|text)\s*:)/gi, '$1\n').split('\n').forEach((raw) => {
+      const isMsg = WA.test(raw), line = raw.replace(WA, '').replace(/^\s*#+\s*/, '').replace(/^(\s*[-*•]?\s*)step\s*\d+\s*[:.)\-–—]\s+(?=\S)(?!\(?\/?r\/\w+\)?\s*$)/i, '$1')
       if (/^\s*(={3,}|-{3,}|_{3,})\s*$/.test(line)) { t = null; cur = null; last = null; return }
       if (INSTR.test(line)) return
       // numbered plan: "1. AMPM Post17 — STEP 1: NEW POST r/sub" / "2. AMPM C45 — STEP 2: COMMENT on the post from item 1"
@@ -349,13 +349,14 @@
       // "Comment 1 of 3 under post 2:" goes under that post
       const under = line.match(/^\s*(?:comment|reply)\s*#?\s*\d*\s*(?:of\s*\d+\s*)?(?:under|for|on)\s+(?:the\s+)?(?:post|task)\s*#?\s*(\d+)\s*[:.)\-–—]?\s*(.*)$/i)
       if (under) { const n = +under[1], posts = tasks.filter((x) => x.pieces.some((p) => p.kind === 'post')), o = byKey['n' + n] || posts[n - 1] || (posts.length === 1 && n === 1 ? posts[0] : null); if (o) t = o; else nt('Post ' + n); const p = { kind: 'comment', body: under[2] || '', links: [] }; t.pieces.push(p); last = p; cur = { o: p, f: 'body' }; return }
-      const hd = line.match(/^\s*(task|post|new post|comment|item)\s*#?\s*(\d+)\s*[:.)\-–—]?\s*(.{0,80})$/i)
+      const hd = line.match(/^\s*(task|post|new post|comment|item|step)\s*#?\s*(\d+)\s*[:.)\-–—]?\s*(.{0,80})$/i)
       if (hd && !/^comment/i.test(hd[1]) && !/:\s*\S/.test(line.replace(/^\s*[\w ]+?#?\s*\d+\s*[:.)\-–—]?/, ''))) {
         nt(hd[1].replace(/^\w/, (c) => c.toUpperCase()).replace(/^New post/i, 'Post') + ' ' + hd[2]); t.num = hd[2]
         byKey['n' + (+hd[2])] = t
         const rest = hd[3].trim()
-        if (/post/i.test(hd[1]) && rest && !/^r\//i.test(rest)) post().ptitle = rest
-        else if (/^r\//i.test(rest)) t.sub = cleanSubs(rest)
+        const rs = rest.match(/(?:^|[\s(\[—–:-])\/?r\/([A-Za-z0-9_]{2,21})\b/)
+        if (rs) t.sub = cleanSubs('r/' + rs[1])
+        else if (/post/i.test(hd[1]) && rest) post().ptitle = rest
         return
       }
       if (hd && /^comment/i.test(hd[1]) && t) { const p = { kind: 'comment', body: hd[3] || '', links: [] }; if (!hd[3] && /:\s*$/.test(line) === false) p.body = ''; t.pieces.push(p); last = p; cur = { o: p, f: 'body' }; return }
@@ -384,6 +385,7 @@
           else if (f === 'text' && /\bpost\b/i.test(m[1]) && !/\b(comment|reply|response|answer)\b/i.test(m[1]) && !t.thread && !t.pieces.some((x) => x.kind === 'comment')) { const sm2 = m[1].match(/\/?r\/([A-Za-z0-9_]{2,21})/); if (sm2 && !t.sub) t.sub = sm2[1]; const p = post(); if (S(v).trim()) p.body = val(v); last = p; cur = { o: p, f: 'body' } }
           else { const po = t.pieces.find((x) => x.kind === 'post'); if (po && !S(po.body).trim() && !t.pieces.some((x) => x.kind === 'comment')) { po.body = val(v); last = po; cur = { o: po, f: 'body' } } else { const p = { kind: 'comment', body: val(v), links: [] }; t.pieces.push(p); last = p; cur = { o: p, f: 'body' } } }
         }
+        else if (f === 'comment' && /^\s*\S+\s*$/.test(v) && threadIn(v) && !t.thread && !t.pieces.length) { t.thread = threadIn(v); if (isReplyLink(t.thread)) t.reply = true; cur = null }
         else if (f === 'comment') { const p = { kind: 'comment', body: val(v), links: [] }; t.pieces.push(p); last = p; cur = { o: p, f: 'body' } }
         else if (f === 'links') { (last || post()).links = (last || post()).links.concat(linksIn(v)); cur = null }
         else if (f === 'brand') { t.brandName = v.trim(); const bc = brandByCode(v, opt); if (bc) { t.brandCode = bc.code; if (bc.name) t.brandName = bc.name }; cur = null }
@@ -393,7 +395,7 @@
         return
       }
       if (m && f === 'ignore') { cur = null; return }
-      if (/^\s*\S+\s*$/.test(line) && threadIn(line) && /^\s*(https?:\/\/)?(www\.)?reddit\.com/i.test(line.trim())) {
+      if (/^\s*\S+\s*$/.test(line) && threadIn(line) && /^\s*(https?:\/\/)?(?:(?:www|old|new|np|m)\.)?reddit\.com/i.test(line.trim())) {
         const th = threadIn(line)
         if (!t || t.pieces.length || (t.thread && t.thread !== th)) nt()
         t.thread = th; if (isReplyLink(th)) t.reply = true; cur = null; return

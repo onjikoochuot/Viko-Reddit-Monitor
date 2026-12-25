@@ -425,3 +425,13 @@ const sc={
     })
   }
 }
+
+// ---------- "Task 1 — r/sub / Go to this post: / Sample comment — who it is for:" (pasted 25 Dec) ----------
+test('Task N — r/sub, Go to this post, Sample comment — description', async () => {
+  const fs = await import('node:fs')
+  const raw = fs.readFileSync(new URL('./import-samples/18-task-dash-sample-comment.txt', import.meta.url), 'utf8')
+  const r = X.parseText(raw, {})
+  assert.equal(r.length, 3)
+  assert.deepEqual(r.map((x) => x.sub), ['centuryhomes', 'HomeMaintenance', 'airconUK'])
+  r.forEach((x) => { assert.ok(x.thread.includes('/comments/')); assert.equal(x.pieces.length, 1); assert.equal(x.pieces[0].kind, 'comment'); assert.ok(x.pieces[0].body.startsWith('We ') || x.pieces[0].body.startsWith('I ')); assert.equal(x.flags.length, 0) })
+})
