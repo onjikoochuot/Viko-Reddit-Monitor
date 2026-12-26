@@ -37,7 +37,7 @@
       }))
     }
     if (ST && ST.bid && typeof window.pn === 'function') {
-      [['notes', 'Notes and docs'], ['drafts', 'Drafts'], ['add', 'Add work'], ['import', 'Import or paste tasks'], ['archive', 'Archive'], ['trash', 'Trash'], ['round', 'Start counting again'], ['deadlines', 'Deadlines']]
+      [['notes', 'Notes and docs'], ['drafts', 'Drafts'], ['add', 'Add work'], ['import', 'Import or paste tasks'], ['archive', 'Archive'], ['trash', 'Trash'], ['round', 'Show or hide old work'], ['deadlines', 'Deadlines']]
         .forEach(([k, t]) => out.push({ g: 'This brand', t, run: () => window.pn(k) }))
     }
     const act = (t, f, k) => out.push({ g: 'Actions', t, k, run: f })

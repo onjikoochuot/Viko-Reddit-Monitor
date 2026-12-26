@@ -608,7 +608,7 @@
   function startOf(b, mode, t) {
     const rd = (typeof roundOf === 'function' && roundOf(b.id)) || null, fromR = rd && rd.from ? A.dayOf(Date.parse(rd.from)) : ''
     const cr = ((ST.bmap && ST.bmap[b.id]) || b).created_at
-    if (mode === 'brand') return { d: fromR || (cr ? A.dayOf(Date.parse(cr)) : ''), why: fromR ? 'counting since ' + fdd(fromR) + ' (from "Start counting again" on the brand page)' : 'the brand has never restarted its count, so from when the brand was added' }
+    if (mode === 'brand') return { d: fromR || (cr ? A.dayOf(Date.parse(cr)) : ''), why: fromR ? 'counting since ' + fdd(fromR) + ' (from "Show or hide old work" on the brand page)' : 'all of this brand\'s work is showing, so from when the brand was added' }
     if (mode === 'report') { const lr = (U.lastRep || {})[b.id]; if (lr === undefined) { loadLastRep(b); return { d: '', why: 'looking up the last report…' } } return lr ? { d: A.dayOf(Date.parse(lr)), why: 'the last client report, made ' + fdd(A.dayOf(Date.parse(lr))) } : { d: fromR || '', why: 'no report made yet, so it follows the brand\'s own count' } }
     return { d: (t && (t.start_fixed !== undefined ? t.start_fixed : t.start_on)) || '', why: '' }
   }
@@ -618,7 +618,7 @@
     const mode = U.smode != null && U.tg === b.id ? U.smode : (t.start_mode || 'brand'), so = startOf(b, mode, t)
     const opt = (k, l) => '<option value="' + k + '"' + (mode === k ? ' selected' : '') + '>' + l + '</option>'
     return '<div class="acc-num acc-start"><span class="acc-lb">Count from' + (per === 'total' ? '' : ' <i>optional</i>') + '</span>'
-      + '<select id="acct_start_mode" onchange="ACU.smChange(this.value)">' + opt('brand', 'The brand\'s own count (follows Start counting again)') + opt('report', 'The day of the last client report') + opt('date', 'A date I choose') + '</select>'
+      + '<select id="acct_start_mode" onchange="ACU.smChange(this.value)">' + opt('brand', 'The brand\'s own count (follows Show or hide old work)') + opt('report', 'The day of the last client report') + opt('date', 'A date I choose') + '</select>'
       + (mode === 'date' ? '<input id="acct_start_on" type="date" value="' + h(so.d) + '" aria-label="Start date">' : '<input id="acct_start_on" type="date" value="' + h(so.d) + '" disabled aria-label="Start date (automatic)">')
       + (so.why ? '<span class="s">' + (so.d ? 'Starts ' + fdd(so.d) + ': ' + h(so.why) : h(so.why.charAt(0).toUpperCase() + so.why.slice(1))) + '. It moves by itself when that changes.</span>' : '<span class="s">Work published from this day counts toward the target.</span>') + '</div>'
   }
