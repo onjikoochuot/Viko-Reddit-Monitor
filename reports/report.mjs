@@ -138,13 +138,19 @@ async function prove(url, s, why, pieceId, score, how = 'page') {
 /* The proxy can also be kept in the website's locked settings (app_secret: proxy_url, rotate_url). Those win over the
    GitHub secrets, so a new proxy works at once without touching GitHub. */
 const PROXY_ENV = PROXY;
+let PROXY_BACKUP = '';
+// accepts scheme://host:port:user:pass as well as scheme://user:pass@host:port
+export function proxyUrl(v) {
+  const t = String(v || '').trim(), m = t.match(/^(\w+):\/\/([^:/@]+):(\d+):([^:@]+):(.+)$/);
+  return m ? m[1] + '://' + encodeURIComponent(m[4]) + ':' + encodeURIComponent(m[5]) + '@' + m[2] + ':' + m[3] : t;
+}
 async function proxySettings() {
   let p = PROXY_ENV;
   try {
-    const rows = await sb('/rest/v1/app_secret?select=k,v&k=in.(proxy_url,rotate_url)');
-    for (const r of rows || []) { if (r.k === 'proxy_url' && r.v) p = String(r.v).trim(); if (r.k === 'rotate_url' && r.v) ROTATE = String(r.v).trim(); }
+    const rows = await sb('/rest/v1/app_secret?select=k,v&k=in.(proxy_url,proxy_url_backup,rotate_url)');
+    for (const r of rows || []) { if (r.k === 'proxy_url' && r.v) p = String(r.v).trim(); if (r.k === 'proxy_url_backup' && r.v) PROXY_BACKUP = String(r.v).trim(); if (r.k === 'rotate_url' && r.v) ROTATE = String(r.v).trim(); }
   } catch (e) { log('proxy settings not read:', String(e.message).slice(0, 100)); }
-  PROXY = p;
+  PROXY = proxyUrl(p); PROXY_BACKUP = proxyUrl(PROXY_BACKUP);
 }
 /* the notification bell on the website */
 async function alertSet(key, title, detail, level = 'problem') { try { await sb('/rest/v1/rpc/rm_alert', { method: 'POST', body: { p_key: key, p_level: level, p_title: title, p_detail: String(detail || '').slice(0, 1400) } }); } catch {} }
@@ -195,6 +201,14 @@ export function startRelay(proxyUrl) {
       up = net.connect(port, host); up.on('error', () => {}); up.setTimeout(120000, () => up.destroy());
       await new Promise((res, rej) => { up.once('connect', res); up.once('error', rej); });
       const ur = reader(up);
+      if (/^https?:$/.test(u.protocol)) { // an HTTP proxy: ask it to open the connection (CONNECT)
+        const to = h[3] === 3 ? addr.subarray(2).toString() : h[3] === 1 ? [...addr.subarray(1)].join('.') : '[' + addr.subarray(1).toString('hex').match(/.{4}/g).join(':') + ']';
+        const t = to + ':' + dport.readUInt16BE(0);
+        up.write('CONNECT ' + t + ' HTTP/1.1\r\nHost: ' + t + '\r\n' + (user ? 'Proxy-Authorization: Basic ' + Buffer.from(user + ':' + pass).toString('base64') + '\r\n' : '') + '\r\n');
+        let head = '';
+        while (!head.endsWith('\r\n\r\n') && head.length < 8192) head += (await ur.read(1)).toString('latin1');
+        if (!/^HTTP\/1\.\d 200/.test(head)) throw new Error('proxy refused the connection');
+      } else {
       up.write(Buffer.from([5, 2, 0, 2]));
       const sel = await ur.read(2);
       if (sel[1] === 2) {
@@ -206,6 +220,7 @@ export function startRelay(proxyUrl) {
       const rp = await ur.read(4);
       if (rp[3] === 1) await ur.read(6); else if (rp[3] === 4) await ur.read(18); else { const l = await ur.read(1); await ur.read(l[0] + 2); }
       if (rp[1] !== 0) { c.end(Buffer.from([5, rp[1], 0, 1, 0, 0, 0, 0, 0, 0])); up.destroy(); return; }
+      }
       c.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]));
       const a = cr.detach(), b = ur.detach();
       if (b.length) c.write(b); if (a.length) up.write(a);
@@ -218,9 +233,9 @@ export function startRelay(proxyUrl) {
 
 /* ---------------- HTTP through the proxy with curl (config via stdin so secrets never show in the process list) ---------------- */
 const q = (s) => '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
-function curl(url, { json = true } = {}) {
+function curl(url, { json = true, maxTime = 40 } = {}) {
   return new Promise((resolve, reject) => {
-    const cfg = ['silent', 'show-error', 'location', 'max-redirs = 5', 'max-time = 40',
+    const cfg = ['silent', 'show-error', 'location', 'max-redirs = 5', 'max-time = ' + maxTime,
       PROXY ? 'proxy = ' + q(PROXY) : '', 'user-agent = ' + q(UA_CURL),
       'header = ' + q('Accept: ' + (json ? 'application/json' : '*/*')), 'header = ' + q('Accept-Language: en-US,en;q=0.9'),
       COOKIE && json ? 'header = ' + q('Cookie: ' + COOKIE) : '',
@@ -983,10 +998,14 @@ async function runJob(job) {
   try {
     await say('starting', 'Getting the browser ready');
     await proxySettings();
-    if (PROXY) { try { relay = await startRelay(PROXY); log('proxy relay on port', relay.port); } catch (e) { log('proxy relay could not start:', String(e.message).slice(0, 120)); relay = null; } }
-    let ipOk = false;
-    try { const r = await curl('https://api.ipify.org', { json: false }); ipOk = r.status === 200 && /\d/.test(r.body); log('exit IP seen by the internet:', r.body.trim() || '(none)', PROXY ? '(through proxy)' : '(NO proxy set)'); } catch (e) { log('IP test failed:', e.message); }
-    if (PROXY && !ipOk && ROTATE && await rotate()) { try { const r = await curl('https://api.ipify.org', { json: false }); ipOk = r.status === 200 && /\d/.test(r.body); } catch {} }
+    const tryProxy = async () => { // true when this proxy answers quickly
+      if (relay) { try { relay.close(); } catch {} relay = null; }
+      if (PROXY) { try { relay = await startRelay(PROXY); log('proxy relay on port', relay.port); } catch (e) { log('proxy relay could not start:', String(e.message).slice(0, 120)); } }
+      try { const r = await curl('https://api.ipify.org', { json: false, maxTime: 15 }); const ok = r.status === 200 && /\d/.test(r.body); log('exit IP seen by the internet:', r.body.trim() || '(none)', PROXY ? '(through proxy)' : '(NO proxy set)'); return ok; } catch (e) { log('IP test failed:', e.message); return false; }
+    };
+    let ipOk = await tryProxy();
+    if (!ipOk && PROXY_BACKUP && PROXY_BACKUP !== PROXY) { log('the first proxy did not answer, using the backup proxy'); PROXY = PROXY_BACKUP; ROTATE = ''; ipOk = await tryProxy(); }
+    if (PROXY && !ipOk && ROTATE && await rotate()) ipOk = await tryProxy();
     if (PROXY && ipOk && relay) alertOk('proxy');
     if (PROXY && (!ipOk || !relay)) { log('THE PROXY IS NOT WORKING, so this run goes without it'); alertSet('proxy', 'The proxy for reports is not working', 'Reports are being made without it, so Reddit blocks more screenshots and more items are typed up. Check the proxy is paid and on, and that its login and address in Settings are right.'); PROXY = ''; if (relay) { try { relay.close(); } catch {} relay = null; } }
     await openBrowser();
