@@ -35,7 +35,6 @@ const GAP_MS = +process.env.GAP_MS || 900;
 const ONLY = process.env.REPORT_ID || '';
 const UA_CURL = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
 const UA_WEB = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
-const GONE = ['[removed]', '[deleted]'];
 // the pictures of a Reddit post (main image, gallery, link preview), largest size, at most 8
 const rdImgs = (p) => { if (!p) return []; if (Array.isArray(p.images)) return p.images.slice(0, 8); const o = [], k = new Set(); const add = (u) => { u = String(u || '').replace(/&amp;/g, '&'); if (!/^https:\/\//.test(u)) return; const b = u.split('?')[0].split('/').pop(); if (k.has(b)) return; k.add(b); o.push(u); };
   try { ((p.preview && p.preview.images) || []).forEach((i) => add(i.source && i.source.url)); Object.values(p.media_metadata || {}).forEach((m) => add(m && m.s && (m.s.u || m.s.gif))); const d = p.url_overridden_by_dest || ''; if (/\.(jpe?g|png|webp)(\?|$)/i.test(d) || /^https:\/\/i\.(redd\.it|imgur\.com)\//.test(d)) add(d); } catch {}
@@ -266,7 +265,7 @@ const commentId = (u) => { const p = new URL(u).pathname.split('/').filter(Boole
   if (rest[0] === 'comment' && rest[1]) return rest[1]; if (rest[1]) return rest[1]; return ''; };
 const subOf = (u) => { const m = String(u).match(/\/r\/([^/]+)/i); return m ? m[1] : ''; };
 const toBase = (u, base) => base + new URL(u).pathname + (new URL(u).pathname.endsWith('/') ? '' : '/');
-const snipOf = (t) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return !t || GONE.includes(t) ? null : t.slice(0, 300); };
+const snipOf = (t) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return !t || RULES.textGone(t) ? null : t.slice(0, 300); };
 
 /* ---------------- liveness (JSON, like the checker) ---------------- */
 async function getJson(path) {
@@ -288,10 +287,12 @@ async function look(url, kind) {
     const c = j[1] && j[1].data.children[0];
     if (!c || c.kind !== 't1') return { unknown: true, why: 'the comment was not in the answer' }; // not proof
     const d = c.data;
-    return { live: !(GONE.includes(d.body) || d.author === '[deleted]'), why: 'shown as ' + (d.author === '[deleted]' ? '[deleted]' : '[removed]') + ' to a logged-out visitor', title: po.title, text: snipOf(d.body), sub: po.subreddit, score: d.score };
+    const cs = RULES.commentSeen(d.body); if (cs === 'unknown') return { unknown: true, why: 'the comment had no text' };
+    const pg = RULES.postSeen(po) === 'removed';
+    return { live: cs === 'live' && !pg, why: cs === 'live' && pg ? RULES.POST_GONE_WHY : 'shown as [removed] to a logged-out visitor', title: po.title, text: snipOf(d.body), sub: po.subreddit, score: d.score };
   }
-  const gone = !!po.removed_by_category || GONE.includes(po.selftext) || po.author === '[deleted]';
-  return { live: !gone, why: 'shown as [removed] to a logged-out visitor (the post)', title: po.title, text: snipOf(po.selftext), sub: po.subreddit, score: po.score };
+  const seen = RULES.postSeen(po); if (seen === 'unknown') return { unknown: true, why: 'the profile is deleted and there is no text to judge by' };
+  return { live: seen === 'live', why: 'shown as [removed] to a logged-out visitor (the post)', title: po.title, text: snipOf(po.selftext), sub: po.subreddit, score: po.score };
 }
 async function lookRetry(url, kind) {
   for (let a = 0; ; a++) {
@@ -441,6 +442,15 @@ async function openPage(page, url, tag) {
     const d = await diag(page, tag); const e = new Error('Reddit blocked the browser (' + (d.title || d.text).slice(0, 90) + ')'); e.diag = d; e.blocked = 1; throw e;
   }
 }
+// reads one post or comment on the opened page: its OWN text (not its author line, not the replies under it)
+const readEl = (el, kind) => el.evaluate((e, kind) => {
+  const a = (k) => e.getAttribute && e.getAttribute(k), com = kind === 'comment';
+  const root = com ? (e.closest('shreddit-comment, .thing') || e) : e;
+  const own = (x) => !com || x.closest('shreddit-comment, .thing') === root;
+  const b = [...e.querySelectorAll(com ? '[slot="comment"], .usertext-body, [id$="-comment-rtjson-content"]' : '[slot="text-body"], .usertext-body, [id$="-post-rtjson-content"]')].find(own);
+  const flag = com ? (a('is-comment-deleted') != null || a('deleted') != null || a('is-removed') != null) : (a('is-removed') != null || a('removed') != null);
+  return { found: true, kind, hasBody: !!b, body: b ? (b.innerText || b.textContent || '').slice(0, 3000) : '', media: !!(b && b.querySelector('img, video, gif-player, shreddit-player, faceplate-img')), flag, author: a('author') || '', text: (e.innerText || '').slice(0, 6000), score: a('score') };
+}, kind).catch(() => ({ found: false }));
 async function shoot(page, pair, words, layout, tag) {
   const L = LAYOUTS[layout], cid = commentId(pair.comment);
   if (!cid) throw new Error('no comment id in the link');
@@ -454,15 +464,9 @@ async function shoot(page, pair, words, layout, tag) {
   await prep(page);
   await page.waitForTimeout(600);
   // what the exact comment shows to a logged-out visitor
-  const state = await comEl.evaluate((e) => {
-    const a = (k) => e.getAttribute && e.getAttribute(k);
-    const del = a('is-comment-deleted') != null || a('deleted') != null || a('is-removed') != null || /deleted|removed/i.test(a('author') || '') && (a('author') || '').startsWith('[');
-    const txt = (e.innerText || '').replace(/\s+/g, ' ').trim();
-    return { del, txt: txt.slice(0, 600), score: a('score') };
-  }).catch(() => ({ del: false, txt: '' }));
-  const bodyTxt = state.txt;
-  const gone = state.del || /^\s*(?:\S+\s+){0,6}?\[(?:removed|deleted)\]/i.test(bodyTxt) || /comment (?:was )?(?:removed|deleted) by (?:the )?(?:moderators?|reddit|the author)|removed by reddit|this comment has been (?:removed|deleted)|sorry, this comment (?:was|has been) (?:removed|deleted)/i.test(bodyTxt.slice(0, 300));
-  if (gone) return { pageState: 'removed', comText: bodyTxt };
+  const state = await readEl(comEl, 'comment');
+  if (RULES.pageSeen(state) === 'removed') return { pageState: 'removed', comText: state.text || '' };
+  if (postEl && RULES.pageSeen(await readEl(postEl, 'post')) === 'removed') return { pageState: 'removed', what: 'post', comText: state.text || '' }; // the comment is there, but its post is deleted: counts as deleted
   const nP = postEl ? await page.evaluate(([e, w, f]) => (new Function('return ' + f))()(e, w), [await postEl.evaluateHandle((e) => e), words, highlightFn.toString()]) : 0;
   const nC = await page.evaluate(([e, w, f]) => (new Function('return ' + f))()(e, w), [await comEl.evaluateHandle((e) => e), words, highlightFn.toString()]);
   await page.waitForTimeout(250);
@@ -471,7 +475,7 @@ async function shoot(page, pair, words, layout, tag) {
   const post = postEl ? await snapEl(page, postEl) : null;
   const com = await snapEl(page, comEl);
   const sc = state.score != null && /^-?\d+$/.test(String(state.score)) ? +state.score : null;
-  return { pageState: comText.trim() ? 'live' : 'unknown', post, com, postText, comText, hits: { post: nP, comment: nC }, score: sc };
+  return { pageState: RULES.pageSeen(state), post, com, postText, comText, hits: { post: nP, comment: nC }, score: sc };
 }
 // a post on its own: a real screenshot of the post
 async function shootPost(page, url, words, tag) {
@@ -482,12 +486,12 @@ async function shootPost(page, url, words, tag) {
   await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
   await prep(page);
   await page.waitForTimeout(600);
-  const info = await el.evaluate((e) => ({ removed: e.getAttribute && (e.getAttribute('is-removed') != null || e.getAttribute('removed') != null || /^\[deleted\]$/.test(e.getAttribute('author') || '')), txt: (e.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 600) })).catch(() => ({ removed: false, txt: '' }));
-  if (info.removed || /sorry, this post (?:was|has been) (?:removed|deleted)|removed by (?:the )?moderators|post (?:was )?removed by reddit|\[removed\]/i.test(info.txt.slice(0, 400))) return { pageState: 'removed' };
+  const info = await readEl(el, 'post'), seen = RULES.pageSeen(info);
+  if (seen === 'removed') return { pageState: 'removed' };
   const nP = await page.evaluate(([e, w, f]) => (new Function('return ' + f))()(e, w), [await el.evaluateHandle((e) => e), words, highlightFn.toString()]);
   const postText = await el.innerText().catch(() => '');
   const ps = await el.getAttribute('score').catch(() => null);
-  return { pageState: postText.trim() ? 'live' : 'unknown', post: await snapEl(page, el), postText, hits: { post: nP, comment: 0 }, score: ps != null && /^-?\d+$/.test(ps) ? +ps : null };
+  return { pageState: seen, post: await snapEl(page, el), postText, hits: { post: nP, comment: 0 }, score: ps != null && /^-?\d+$/.test(ps) ? +ps : null };
 }
 
 /* ---------------- typed-up copy: used only when a screenshot is not possible ---------------- */
@@ -553,7 +557,7 @@ async function typedShot(ctx, pair, words, pid) { // returns the same shape as s
   const comHtml = '<div id="c" class="cm"><div class="tag" style="color:#2f5d4a;background:#e3efe9">TYPED-UP COPY OF THE COMMENT</div><div class="meta">' + esc(stat([c.author ? 'u/' + c.author : '', c.top === false ? 'a reply' : '', fmtDate(c.created_utc)])) + '</div><div class="body">' + ct.html + '</div>' +
     '<div class="stats" style="color:#2f5d4a">' + esc(c.score != null ? '▲ ' + c.score + ' point' + (Number(c.score) === 1 ? '' : 's') : '') + '</div><div class="note">Copied from Reddit data on ' + esc(when) + '. Not a screenshot.</div></div>';
   const post = await renderCard(ctx, postHtml), com = await renderCard(ctx, comHtml);
-  return { post, com, postText: (p.title || '') + ' ' + (p.selftext || ''), comText: c.body || '', hits: { post: pt.n + pti.n, comment: ct.n }, typed: true, created: c.created_utc || p.created_utc || 0, score: c.score, apiState: GONE.includes(String(c.body || '').trim()) ? 'removed' : 'live' };
+  return { post, com, postText: (p.title || '') + ' ' + (p.selftext || ''), comText: c.body || '', hits: { post: pt.n + pti.n, comment: ct.n }, typed: true, created: c.created_utc || p.created_utc || 0, score: c.score, apiState: RULES.textGone(c.body) ? 'removed' : 'live' };
 }
 
 async function typedPostOnly(ctx, postUrl, words) {
@@ -563,7 +567,7 @@ async function typedPostOnly(ctx, postUrl, words) {
   const pt = hlText(excerpt(p.selftext), words), pti = hlText(p.title || '', words);
   const html = '<div id="c"><div class="tag">TYPED-UP COPY OF THE POST</div><div class="meta">' + esc(stat(['r/' + (p.subreddit || subOf(postUrl)), p.author ? 'Posted by u/' + p.author : '', fmtDate(p.created_utc)])) + '</div><h1>' + pti.html + '</h1>' + (pt.html ? '<div class="body">' + pt.html + '</div>' : '') + picsHtml(p.images) +
     '<div class="stats">' + esc(stat([p.score != null && p.score !== '' ? '▲ ' + Number(p.score).toLocaleString('en-US') + ' upvotes' : '', p.num_comments ? Number(p.num_comments).toLocaleString('en-US') + ' comments' : ''])) + '</div><div class="note">Copied from Reddit data on ' + esc(when) + '. Not a screenshot.</div></div>';
-  const removed = !!(p.removed_by_category || p.removed) || GONE.includes(String(p.selftext || '').trim());
+  const removed = !!(p.removed_by_category || p.removed) || RULES.textGone(p.selftext);
   return { post: await renderCard(ctx, html), postText: (p.title || '') + ' ' + (p.selftext || ''), hits: { post: pt.n + pti.n, comment: 0 }, typed: true, created: p.created_utc || 0, removed, score: p.score };
 }
 const dayTxt = PDF.dayTxt;
@@ -662,7 +666,7 @@ async function runFind(job) {
   for (const p of found.values()) {
     if (p.created_utc < fromTs || p.created_utc > toTs) continue;
     if (!sfOk(p.subreddit)) { nSf++; continue; }
-    const gone = p.removed_by_category || GONE.includes(String(p.selftext || '').trim()) || p.author === '[deleted]' || p.locked || p.archived || p.over_18 || p.quarantine;
+    const gone = p.removed_by_category || RULES.textGone(p.selftext) || p.author === '[deleted]' || p.locked || p.archived || p.over_18 || p.quarantine;
     if (gone) { bad.push(p.id); continue; }
     const sc = scorePost(p, { topics, brand, exclude, subs, now });
     if (sc.score < (+process.env.MIN_SCORE || 25)) continue;
@@ -926,12 +930,12 @@ async function runJob(job) {
     log(tag, 'opening', pair.comment.replace(/^https?:\/\/[^/]+/, '').slice(0, 70));
     // 1) The page, as a logged-out visitor, first: it is THE answer (what clients see) and gives the screenshot in one go.
     //    Reddit's data feed (slower) is only asked when the page cannot be read.
-    let shot = null, pageState = 'unknown'; const errs = [];
+    let shot = null, pageState = 'unknown', pageWhat = ''; const errs = [];
     const typedFirst = process.env.TYPED_FIRST === '1' || (shotFails >= 3 && n % 6 !== 0);
     const tryShot = async () => {
-      try { const s = await shoot(page, pair, kws, 'modern', n + '_modern' + (second ? '_2' : '')); pageState = s.pageState; if (s.pageState === 'removed') return null; shotFails = 0; proxyFails = 0; return s; }
+      try { const s = await shoot(page, pair, kws, 'modern', n + '_modern' + (second ? '_2' : '')); pageState = s.pageState; pageWhat = s.what || pageWhat; if (s.pageState === 'removed') return null; shotFails = 0; proxyFails = 0; return s; }
       catch (e) {
-        if (e.proxy && await proxyTrouble()) { try { const s = await shoot(page, pair, kws, 'modern', n + '_retry'); pageState = s.pageState; return s.pageState === 'removed' ? null : s; } catch (e2) { errs.push('screenshot: ' + String(e2.message).split('\n')[0].slice(0, 140)); return null; } }
+        if (e.proxy && await proxyTrouble()) { try { const s = await shoot(page, pair, kws, 'modern', n + '_retry'); pageState = s.pageState; pageWhat = s.what || pageWhat; return s.pageState === 'removed' ? null : s; } catch (e2) { errs.push('screenshot: ' + String(e2.message).split('\n')[0].slice(0, 140)); return null; } }
         if (e.blocked || e.notFound) shotFails++;
         errs.push('screenshot: ' + String(e.message).split('\n')[0].slice(0, 160)); log(tag, 'screenshot failed:', String(e.message).split('\n')[0]); return null;
       }
@@ -944,8 +948,8 @@ async function runJob(job) {
     const itemOf = (s, sub) => ({ item: { ...base, comment: pair.comment, typed: !!s.typed, sub: pair.sub || sub || subOf(pair.comment), hits: s.hits, postImg: s.post ? s.post.toString('base64') : '', comImg: s.com.toString('base64'), created: s.created || 0 } });
     if (!typedFirst) shot = await tryShot();
     if (pageState === 'removed') {
-      prove(pair.comment, 'removed', 'logged-out view: shown as [removed] on the comment\'s own page', raw.piece_id, null, 'page');
-      return want === 'live' ? miss('Comment is no longer live (shown as removed to a logged-out visitor)') : goneItem('comment');
+      prove(pair.comment, 'removed', pageWhat === 'post' ? RULES.POST_GONE_WHY : 'logged-out view: shown as [removed] on the comment\'s own page', raw.piece_id, null, 'page');
+      return want === 'live' ? miss(pageWhat === 'post' ? 'Its post was deleted on Reddit, so the comment counts as deleted' : 'Comment is no longer live (shown as removed to a logged-out visitor)') : goneItem(pageWhat === 'post' ? 'post' : 'comment');
     }
     if (pageState === 'live' && shot) {
       if (want === 'gone') return miss('The comment is live, so it is not in a deleted-only report');
@@ -964,8 +968,8 @@ async function runJob(job) {
     if (apiC === 'removed' || postGone) {
       if (apiC === 'removed') prove(pair.comment, 'removed', lc.why, raw.piece_id, null, /logged-out/.test(lc.why || '') ? 'page' : 'api');
       if (apiP === 'removed' && raw.post_piece_id) prove(pair.post, 'removed', lp.why, raw.post_piece_id, null, /logged-out/.test(lp.why || '') ? 'page' : 'api');
-      const what = apiC === 'removed' && postGone ? 'both' : postGone ? 'post' : 'comment';
-      return want === 'live' ? miss(what === 'post' ? 'Its post was deleted on Reddit, so the comment cannot be seen' : 'Comment is no longer live (deleted or removed on Reddit)') : goneItem(what, apiC === 'removed' ? lc.why : lp.why);
+      const what = apiC === 'removed' && postGone && !/irrelevant as post/.test(lc.why || '') ? 'both' : postGone ? 'post' : 'comment';
+      return want === 'live' ? miss(what === 'post' ? 'Its post was deleted on Reddit, so the comment counts as deleted' : 'Comment is no longer live (deleted or removed on Reddit)') : goneItem(what, apiC === 'removed' ? lc.why : lp.why);
     }
     if (want === 'gone' && RULES.decide({ api: apiC, saved }) === 'live') return miss('The comment is live, so it is not in a deleted-only report');
     if (!shot) shot = await tryTyped();
@@ -1081,21 +1085,20 @@ async function pageVerdict(page, url, kind, tag) {
   if (kind === 'post') {
     const el = await pick(page, LAYOUTS.modern.post, 25000).catch(() => null);
     if (!el) return { s: 'unknown', why: 'the post was not on the page' };
-    const info = await el.evaluate((e) => ({ removed: e.getAttribute && (e.getAttribute('is-removed') != null || e.getAttribute('removed') != null || /^\[deleted\]$/.test(e.getAttribute('author') || '')), txt: (e.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 600), score: e.getAttribute && e.getAttribute('score') })).catch(() => ({ removed: false, txt: '' }));
-    if (info.removed || /sorry, this post (?:was|has been) (?:removed|deleted)|removed by (?:the )?moderators|post (?:was )?removed by reddit|\[removed\]/i.test(info.txt.slice(0, 400))) return { s: 'removed', why: 'the post' };
-    return info.txt ? { s: 'live', score: /^-?\d+$/.test(String(info.score)) ? +info.score : null } : { s: 'unknown', why: 'the post had no text on the page' };
+    await page.waitForTimeout(500);
+    const info = await readEl(el, 'post'), seen = RULES.pageSeen(info);
+    return seen === 'removed' ? { s: 'removed', why: 'the post' } : seen === 'live' ? { s: 'live', score: /^-?\d+$/.test(String(info.score)) ? +info.score : null } : { s: 'unknown', why: 'the post had no text on the page' };
   }
   const cid = commentId(page.url()) || commentId(url);
   if (!cid) return { s: 'unknown', why: 'no comment id in the link' };
   const el = await pick(page, LAYOUTS.modern.comment(cid), 25000).catch(() => null);
   if (!el) return { s: 'unknown', why: 'the comment was not on its own page (Reddit may still be loading it)' };
-  const st = await el.evaluate((e) => {
-    const a = (k) => e.getAttribute && e.getAttribute(k);
-    return { del: a('is-comment-deleted') != null || a('deleted') != null || a('is-removed') != null || /^\[(deleted|removed)\]$/i.test(a('author') || ''), txt: (e.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 600), score: a('score') };
-  }).catch(() => ({ del: false, txt: '' }));
-  const gone = st.del || /^\s*(?:\S+\s+){0,6}?\[(?:removed|deleted)\]/i.test(st.txt) || /comment (?:was )?(?:removed|deleted) by (?:the )?(?:moderators?|reddit|the author)|removed by reddit|this comment has been (?:removed|deleted)|sorry, this comment (?:was|has been) (?:removed|deleted)/i.test(st.txt.slice(0, 300));
-  if (gone) return { s: 'removed', why: 'on the comment\'s own page' };
-  return st.txt ? { s: 'live', score: /^-?\d+$/.test(String(st.score)) ? +st.score : null } : { s: 'unknown', why: 'the comment had no text on the page' };
+  await page.waitForTimeout(500);
+  const info = await readEl(el, 'comment'), seen = RULES.pageSeen(info);
+  if (seen === 'removed') return { s: 'removed', why: 'on the comment\'s own page' };
+  const pe = await pick(page, LAYOUTS.modern.post, 8000).catch(() => null);
+  if (pe && RULES.pageSeen(await readEl(pe, 'post')) === 'removed') return { s: 'removed', why: RULES.POST_GONE_WHY };
+  return seen === 'live' ? { s: 'live', score: /^-?\d+$/.test(String(info.score)) ? +info.score : null } : { s: 'unknown', why: 'the comment had no text on the page' };
 }
 async function confirmLinks() {
   if (LOCAL || process.env.CONFIRM === '0') return 0; // your own logged-in browser sees your own removed comments as live
@@ -1103,7 +1106,7 @@ async function confirmLinks() {
   try {
     const pz = new Set(((await sb('/rest/v1/brands?select=id&paused_at=not.is.null').catch(() => [])) || []).map((b) => b.id));
     const now = new Date().toISOString();
-    rows = ((await sb('/rest/v1/pieces?select=id,kind,url,hist,published_at,brand_id,score&status=eq.checking&url=not.is.null&or=(confirm_at.is.null,confirm_at.lt.' + now + ')&order=last_check.asc.nullsfirst&limit=' + (+process.env.CONFIRM_MAX || 40))) || []).filter((r) => !pz.has(r.brand_id));
+    rows = ((await sb('/rest/v1/pieces?select=id,kind,url,hist,published_at,brand_id,score&url=not.is.null&published_at=not.is.null&or=(and(status.eq.checking,confirm_at.is.null),and(status.in.(checking,live,removed),confirm_at.lt.' + now + '))&order=published_at.desc&limit=' + (+process.env.CONFIRM_MAX || 40))) || []).filter((r) => !pz.has(r.brand_id));
   } catch (e) { log('page checks: the links could not be read:', String(e.message).slice(0, 120)); return 0; }
   if (!rows.length) return 0;
   log('page checks:', rows.length, 'link(s) are being confirmed');
@@ -1119,14 +1122,18 @@ async function confirmLinks() {
     let fails = 0;
     for (const r of rows) {
       const t0 = Date.now();
-      await sb('/rest/v1/pieces?id=eq.' + r.id, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: { confirm_at: new Date(t0 + 2 * 3600e3).toISOString() } }).catch(() => {}); // not again for 2 hours, even if this run stops
+      await sb('/rest/v1/pieces?id=eq.' + r.id, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: { confirm_at: new Date(t0 + 10 * 60e3).toISOString() } }).catch(() => {}); // not again for 10 minutes, even if this run stops
       let v;
-      try { v = await pageVerdict(page, r.url, r.kind === 'post' ? 'post' : 'comment', 'confirm_' + r.id.slice(0, 8)); }
-      catch (e) { v = { s: 'unknown', why: String(e.message).split('\n')[0].slice(0, 140) }; if (e.proxy || e.blocked) { fails++; if (e.proxy && ROTATE) await rotate(); } }
+      for (let go = 0; go < 2; go++) { // a proxy hiccup is tried once more straight away
+      try { v = await pageVerdict(page, r.url, r.kind === 'post' ? 'post' : 'comment', 'confirm_' + r.id.slice(0, 8)); fails = 0; break; }
+      catch (e) { v = { s: 'unknown', why: String(e.message).split('\n')[0].slice(0, 140) }; if (e.proxy || e.blocked) { fails++; if (e.proxy && ROTATE) await rotate(); } if (!e.proxy) break; }
+      }
       const hist = Array.isArray(r.hist) ? r.hist : [], t = Date.now();
-      const entry = v.s === 'live' ? { t, s: 'live', m: 'page check: seen live by a logged-out visitor' } : v.s === 'removed' ? { t, s: 'removed', m: 'page check: shown as [removed] to a logged-out visitor (' + v.why + ')' } : { t, s: 'checking', m: 'page check: not possible this time (' + v.why + '), tried again in 2 hours' };
+      let tries = 0; for (let i = hist.length - 1; i >= 0 && /^page check: not possible/.test(String((hist[i] || {}).m || '')); i--) tries++;
+      const wait = [5, 10, 20, 60][tries] || 120; // minutes: quick at first, then every 2 hours
+      const entry = v.s === 'live' ? { t, s: 'live', m: 'page check: seen live by a logged-out visitor' } : v.s === 'removed' ? { t, s: 'removed', m: 'page check: shown as [removed] to a logged-out visitor (' + v.why + ')' } : { t, s: 'checking', m: 'page check: not possible this time (' + v.why + '), tried again in ' + (wait >= 60 ? wait / 60 + ' hours' : wait + ' minutes') };
       const nh = [...hist, entry].slice(-400), st = RULES.truthOf(nh, r.published_at, t).s;
-      await sb('/rest/v1/pieces?id=eq.' + r.id, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: { status: st, hist: nh, last_check: new Date(t).toISOString(), ...(v.score != null ? { score: v.score } : {}) } }).catch((e) => log('page check not saved:', e.message));
+      await sb('/rest/v1/pieces?id=eq.' + r.id, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: { status: st, hist: nh, last_check: new Date(t).toISOString(), confirm_at: v.s === 'unknown' ? new Date(t + wait * 60e3).toISOString() : null, ...(v.score != null ? { score: v.score } : {}) } }).catch((e) => log('page check not saved:', e.message));
       done++; log('page check', done + '/' + rows.length, r.kind, '->', v.s, v.s === 'unknown' ? '(' + v.why + ')' : '');
       if (fails >= 4) { log('page checks: Reddit keeps blocking, the rest wait for the next run'); break; }
       await sleep(GAP_MS);

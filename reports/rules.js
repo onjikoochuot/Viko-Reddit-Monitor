@@ -54,14 +54,14 @@ export const keyOf = (u) => { const c = commentIdOf(u), p = postIdOf(u); return 
 //    That is what clients see. A different answer from Reddit's data feed only reopens it after a day (the page is then
 //    opened again), so the answer cannot flip back and forth between checks.
 // 2) Without a page check: Reddit's data feed. Proof of deletion: shown as [removed]/[deleted], the whole thread read
-//    without it, or gone from the account that posted it. A note from the old report check "(checked on the page)" and an
+//    without it (every comment Reddit counts). Missing from a profile is NOT proof (profiles get deleted, suspended or hidden). A note from the old report check "(checked on the page)" and an
 //    old entry with no reason are not proof. A check with no proof never counts either way.
-// Not sure = 'checking' ("Being confirmed", never deleted); those links get a page check within about 30 minutes.
-const PROOF_GONE = /by hand|not in the API answer|not on u\/|shown as \[|uploaded file says deleted|logged-out view|page check|post was removed/
+// Not sure = 'checking' ("Being confirmed", never deleted); those links get a page check within a few minutes.
+const PROOF_GONE = /by hand|gave all (\d+) of the post's \1 comments|shown as \[(?!removed\] or \[deleted\] \(the post\))|uploaded file says deleted|logged-out view|page check|post was removed/
 const STRONG = /^page check:|^report check: seen live|logged-out view:|by hand|^comment irrelevant as post was removed/
 const OLD_PAGE_CHECK = /checked on the page/
 // the link was changed, undone or put back: everything before that is about another link or an earlier try
-const RESET = /^(link changed|undone by hand|post undone|post is live again)/
+const RESET = /^(link changed|undone by hand|post undone|post is live again|checked again with the new rule)/
 function isProofGone(e) { const m = String((e && e.m) || ''); return m !== '' && !OLD_PAGE_CHECK.test(m) && PROOF_GONE.test(m) }
 function decisive(e) { return !!e && (e.s === 'live' || e.s === 'removed') && !/^no proof/.test(String(e.m || '')) }
 function isStrong(e) { const m = String((e && e.m) || ''); return decisive(e) && !OLD_PAGE_CHECK.test(m) && STRONG.test(m) }
@@ -93,8 +93,20 @@ function truthOf(hist, publishedAt, now) {
   if (!doubt && pub && now - pub < 864e5) return { s: 'live', proven: false }
   return { s: 'checking', proven: false }
 }
+// What counts as deleted: only the text itself. A deleted, suspended or hidden PROFILE proves nothing: when the words of the
+// post or comment can still be read, it is live. Shown as [removed], [deleted] or [ Removed by Reddit ... ] = deleted.
+const GONE_TEXT = /^\[\s*(?:removed|deleted)\b[^\]]*\]$/i
+function textGone(t) { return GONE_TEXT.test(String(t == null ? '' : t).trim()) }
+function commentSeen(body) { const t = String(body == null ? '' : body).trim(); return !t ? 'unknown' : textGone(t) ? 'removed' : 'live' }
+function postSeen(p) {
+  if (!p) return 'unknown'
+  const text = String(p.selftext || '').trim(), title = String(p.title || '').trim()
+  if (p.removed_by_category || p.removed || textGone(text) || textGone(title)) return 'removed'
+  if (/^\[deleted\]$/i.test(String(p.author || '').trim()) && !text) return 'unknown' // no words to judge by: the page is opened
+  return title || text ? 'live' : 'unknown'
+}
 // </truth>
-export { truthOf, isProofGone, isStrong, PROOF_GONE }
+export { truthOf, isProofGone, isStrong, PROOF_GONE, textGone, commentSeen, postSeen }
 // a piece (row of the pieces table) -> 'live' | 'removed' | 'checking'
 export const truthOfPiece = (p, now) => truthOf(p && p.hist, p && p.published_at, now)
 
@@ -107,6 +119,20 @@ export function decide({ page = 'unknown', api = 'unknown', saved = null } = {})
   if (saved && saved.proven && (saved.s === 'live' || saved.s === 'removed')) return saved.s
   return 'unsure'
 }
+
+// What an opened page shows for one post or comment. Read from the page: { found, body (its own text), hasBody, media, flag
+// (Reddit's own removed/deleted mark), author, text (everything in the element) } -> 'live' | 'removed' | 'unknown'
+const BANNER = /^(?:sorry, )?(?:this )?(?:post|comment) (?:was |has been )?(?:removed|deleted)\b/i
+export function pageSeen(i) {
+  if (!i || !i.found) return 'unknown'
+  const body = String(i.body || '').replace(/\s+/g, ' ').trim(), text = String(i.text || '').replace(/\s+/g, ' ').trim()
+  if (i.kind === 'post' && /sorry, this post (?:was|has been) (?:removed|deleted)|this post (?:was|has been) (?:removed|deleted) by/i.test(text.replace(body || '\u0000', ' '))) return 'removed'
+  if (i.hasBody && (body || i.media)) return textGone(body) || (body.length < 140 && BANNER.test(body)) ? 'removed' : 'live' // its own words decide
+  if (i.flag || /\[\s*removed\b[^\]]*\]|(?:removed|deleted) by (?:the )?(?:moderators?|reddit|the author|the person who)|removed by reddit|(?:comment|post) (?:was |has been )?(?:removed|deleted) by/i.test(text.slice(0, 400))) return 'removed'
+  if (/^\[deleted\]$/i.test(String(i.author || '').trim())) return 'unknown' // only the profile is gone, no words to judge by
+  return text ? 'live' : 'unknown'
+}
+export const POST_GONE_WHY = 'comment irrelevant as post was removed'
 
 /* ---------------- which work goes in a report ---------------- */
 // tasks: [{id, sub, thread, trashed_at}], pieces: [{id, task_id, brand_id, kind, url, status, hist, published_at, score}]

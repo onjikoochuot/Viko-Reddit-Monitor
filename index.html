@@ -1167,10 +1167,10 @@ let lastAct=0;['keydown','pointerdown','input','paste'].forEach(ev=>document.add
 /* ---------- checking (admin page fallback, same schedule as the server) ---------- */
 async function rcheck(url,kind){
  const apiR=await apiLiveOne(url,kind);if(apiR)return apiR;
- const r=await fetch(url+'.json?raw_json=1&limit=1');if(r.status===404)return{s:'removed'};if(!r.ok)throw new Error(r.status);
- const j=await r.json(),po=j[0].data.children[0].data,G=['[removed]','[deleted]'];
- if(kind==='comment'){const cid=((url.match(/\/comments\/\w+\/(?:[^/]*\/)?(?:comment\/)?(\w+)\/?(?:[?#]|$)/)||[])[1]||'').toLowerCase(),fd=a=>{for(const x of a||[]){if(x&&x.kind==='t1'){if(String(x.data.id).toLowerCase()===cid)return x;const r=fd(x.data.replies&&x.data.replies.data&&x.data.replies.data.children);if(r)return r}}return null},c=cid?fd(j[1].data.children):null;if(!c)throw new Error('the comment was not in Reddit\'s answer');const d=c.data;return{s:G.includes(d.body)||d.author==='[deleted]'?'removed':'live',score:d.score,replies:d.replies&&d.replies.data?d.replies.data.children.filter(x=>x.kind==='t1').length:0,title:po.title}}
- return{s:po.removed_by_category||G.includes(po.selftext)||po.author==='[deleted]'?'removed':'live',score:po.score,replies:po.num_comments,title:po.title};
+ const r=await fetch(url+'.json?raw_json=1&limit=1');if(!r.ok)throw new Error(r.status);/* a 404 is not proof */
+ const j=await r.json(),po=j[0].data.children[0].data,RS=await rrGet();if(!RS||!RS.postSeen)throw new Error('the rules did not load');
+ if(kind==='comment'){const cid=((url.match(/\/comments\/\w+\/(?:[^/]*\/)?(?:comment\/)?(\w+)\/?(?:[?#]|$)/)||[])[1]||'').toLowerCase(),fd=a=>{for(const x of a||[]){if(x&&x.kind==='t1'){if(String(x.data.id).toLowerCase()===cid)return x;const r=fd(x.data.replies&&x.data.replies.data&&x.data.replies.data.children);if(r)return r}}return null},c=cid?fd(j[1].data.children):null;if(!c)throw new Error('the comment was not in Reddit\'s answer');const d=c.data;const cs=RS.commentSeen(d.body);if(cs==='unknown')throw new Error('the comment had no text');return{s:cs==='removed'||RS.postSeen(po)==='removed'?'removed':'live',score:d.score,replies:d.replies&&d.replies.data?d.replies.data.children.filter(x=>x.kind==='t1').length:0,title:po.title}}
+ const ps=RS.postSeen(po);if(ps==='unknown')throw new Error('no text to judge by, the page is opened shortly');return{s:ps,score:po.score,replies:po.num_comments,title:po.title};
 }
 const gonePast=p=>{let n=0;const h=p.hist||[];for(let i=h.length-1;i>=0&&h[i].s==='removed';i--)n++;return n};
 async function runCheck(p,pre){
@@ -3795,7 +3795,7 @@ async function rqFiles(list){const q=RQ();q.parsing=true;q.msg='Reading...';rqDr
  q.parsing=false;q.msg=notes.join(' | ')+(q.rows.length?'':'. No Reddit links were found. Check that the file has the post link and the comment link.');rqDraw()}
 /* The shared report rules (reports/rules.js): the same pairing, Nairobi dates and live/deleted rule as the report worker
    and the checker. Loaded once; until it has loaded, the older built-in rules below are used. */
-let RR=null;const RR_V='35';
+let RR=null;const RR_V='36';
 function rrGet(){return RR?Promise.resolve(RR):import('./reports/rules.js?v='+RR_V).then(m=>(RR=m)).catch(e=>{console.warn('report rules not loaded',e);return null})}
 /* The brand's tasks and links, read fresh from the database (not from what this page loaded earlier), so work added or
    imported since the page was opened is included, with its latest status. */

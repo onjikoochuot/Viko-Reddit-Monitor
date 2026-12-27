@@ -32,7 +32,7 @@ jobs:
           ANS=$(printf 'silent\nshow-error\nheader = "apikey: %s"\n%s\nurl = "%s/rest/v1/report_jobs?select=id&or=(status.eq.pending,and(status.eq.running,started_at.lt.%s))&limit=1"\n' "$KEY" "$AUTH" "$SB_URL" "$STALE" | curl -K -) || { echo "Could not reach the database."; exit 1; }
           if [ "$ANS" = "[]" ]; then # links waiting for a page check ("Being confirmed")?
             NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-            ANS2=$(printf 'silent\nshow-error\nheader = "apikey: %s"\n%s\nurl = "%s/rest/v1/pieces?select=id&status=eq.checking&url=not.is.null&or=(confirm_at.is.null,confirm_at.lt.%s)&limit=1"\n' "$KEY" "$AUTH" "$SB_URL" "$NOW" | curl -K -) || ANS2="[]"
+            ANS2=$(printf 'silent\nshow-error\nheader = "apikey: %s"\n%s\nurl = "%s/rest/v1/pieces?select=id&url=not.is.null&published_at=not.is.null&or=(and(status.eq.checking,confirm_at.is.null),and(status.in.(checking,live,removed),confirm_at.lt.%s))&limit=1"\n' "$KEY" "$AUTH" "$SB_URL" "$NOW" | curl -K -) || ANS2="[]"
             case "$ANS2" in "[{"*) echo "Links are waiting for a page check."; ANS="$ANS2" ;; esac
           fi
           case "$ANS" in

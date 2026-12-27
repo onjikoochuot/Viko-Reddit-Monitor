@@ -364,14 +364,14 @@ function anyTranscript(j: any): string {
 //    That is what clients see. A different answer from Reddit's data feed only reopens it after a day (the page is then
 //    opened again), so the answer cannot flip back and forth between checks.
 // 2) Without a page check: Reddit's data feed. Proof of deletion: shown as [removed]/[deleted], the whole thread read
-//    without it, or gone from the account that posted it. A note from the old report check "(checked on the page)" and an
+//    without it (every comment Reddit counts). Missing from a profile is NOT proof (profiles get deleted, suspended or hidden). A note from the old report check "(checked on the page)" and an
 //    old entry with no reason are not proof. A check with no proof never counts either way.
-// Not sure = 'checking' ("Being confirmed", never deleted); those links get a page check within about 30 minutes.
-const PROOF_GONE = /by hand|not in the API answer|not on u\/|shown as \[|uploaded file says deleted|logged-out view|page check|post was removed/
+// Not sure = 'checking' ("Being confirmed", never deleted); those links get a page check within a few minutes.
+const PROOF_GONE = /by hand|gave all (\d+) of the post's \1 comments|shown as \[(?!removed\] or \[deleted\] \(the post\))|uploaded file says deleted|logged-out view|page check|post was removed/
 const STRONG = /^page check:|^report check: seen live|logged-out view:|by hand|^comment irrelevant as post was removed/
 const OLD_PAGE_CHECK = /checked on the page/
 // the link was changed, undone or put back: everything before that is about another link or an earlier try
-const RESET = /^(link changed|undone by hand|post undone|post is live again)/
+const RESET = /^(link changed|undone by hand|post undone|post is live again|checked again with the new rule)/
 function isProofGone(e: any) { const m = String((e && e.m) || ''); return m !== '' && !OLD_PAGE_CHECK.test(m) && PROOF_GONE.test(m) }
 function decisive(e: any) { return !!e && (e.s === 'live' || e.s === 'removed') && !/^no proof/.test(String(e.m || '')) }
 function isStrong(e: any) { const m = String((e && e.m) || ''); return decisive(e) && !OLD_PAGE_CHECK.test(m) && STRONG.test(m) }
@@ -403,9 +403,23 @@ function truthOf(hist: any, publishedAt: any, now: any) {
   if (!doubt && pub && now - pub < 864e5) return { s: 'live', proven: false }
   return { s: 'checking', proven: false }
 }
+// What counts as deleted: only the text itself. A deleted, suspended or hidden PROFILE proves nothing: when the words of the
+// post or comment can still be read, it is live. Shown as [removed], [deleted] or [ Removed by Reddit ... ] = deleted.
+const GONE_TEXT = /^\[\s*(?:removed|deleted)\b[^\]]*\]$/i
+function textGone(t: any) { return GONE_TEXT.test(String(t == null ? '' : t).trim()) }
+function commentSeen(body: any) { const t = String(body == null ? '' : body).trim(); return !t ? 'unknown' : textGone(t) ? 'removed' : 'live' }
+function postSeen(p: any) {
+  if (!p) return 'unknown'
+  const text = String(p.selftext || '').trim(), title = String(p.title || '').trim()
+  if (p.removed_by_category || p.removed || textGone(text) || textGone(title)) return 'removed'
+  if (/^\[deleted\]$/i.test(String(p.author || '').trim()) && !text) return 'unknown' // no words to judge by: the page is opened
+  return title || text ? 'live' : 'unknown'
+}
 // </truth>
+// The data feed was not sure (or saw it only on the profile, where a removed comment can still show): the page itself is
+// opened within minutes to be certain, unless that was done in the last 3 days. confirm_at in the past = please open it.
+function askPage(hist: any[], now: number) { const e = [...hist].reverse().find((x) => isStrong(x)); return !(e && now - (Number(e.t) || 0) < 3 * 864e5) }
 function lastProven(hist: any[], publishedAt?: string | null): string { return truthOf(hist, publishedAt, Date.now()).s }
-const GONE_ = ['[removed]', '[deleted]']
 async function call(sku: string, input: Record<string, unknown>, key: string, acc: { cost: number; log?: string[] }): Promise<any | null> {
   const r = await run(sku, input, key)
   if (r.status === 402) { const e: any = new Error('The Reddit API wallet is empty.'); e.code = 'no_credit'; throw e }
@@ -580,7 +594,7 @@ async function postOfShare(url: string, key: string, acc: { cost: number }): Pro
   } catch (e) { if ((e as any).code) throw e }
   return ''
 }
-const snip = (t: string) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return !t || GONE_.includes(t) ? null : t.slice(0, 300) }
+const snip = (t: string) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return !t || textGone(t) ? null : t.slice(0, 300) }
 // Is this comment still there? Looked up by its id, or (for share links) by its words under the right post.
 async function commentState(postUrl: string, cid: string, body: string, key: string, acc: { cost: number; log?: string[] }, saved = '', who: { author?: string; accounts?: string[]; pub?: number } = {}) {
   const log: string[] = []; const prev = acc.log; acc.log = log
@@ -607,8 +621,13 @@ async function commentState(postUrl: string, cid: string, body: string, key: str
       if (!post || !post.title) post = full.post
     }
     if (c) {
-      const gone = GONE_.includes(String(c.body).trim()) || c.author === '[deleted]'
-      return { found: true, r: { s: gone ? 'removed' : 'live', score: c.score, replies: null, title: (post && post.title) || null, snip: gone ? null : snip(c.body), via: 'api', author: gone ? '' : c.author, why: gone ? 'shown as ' + String(c.body).trim() + ' in the thread' : '' }, id: c.id, c, post }
+      const gone = textGone(c.body) // only its own text decides, never a deleted profile
+      if (!gone && post && !post.title || !gone && !post) { // the comment's page did not say how its post is doing
+        const pj = await call('reddit.post', { url: postUrl }, key, acc), po = pj && postObj(pj)
+        if (po) post = normPost(po)
+      }
+      if (!gone && postSeen(post) === 'removed') return { found: true, r: { s: 'removed', score: c.score, replies: null, title: post.title || null, snip: snip(c.body), via: 'api', author: c.author === '[deleted]' ? '' : c.author, why: 'comment irrelevant as post was removed (the post it sits under is deleted on Reddit)' }, id: c.id, c, post }
+      return { found: true, r: { s: gone ? 'removed' : 'live', score: c.score, replies: null, title: (post && post.title) || null, snip: gone ? null : snip(c.body), via: 'api', author: gone || c.author === '[deleted]' ? '' : c.author, why: gone ? 'shown as ' + String(c.body).trim() + ' in the thread' : '' }, id: c.id, c, post }
     }
     // Not in the thread the API gave. Reddit's API often leaves out replies, so look at the Reddit account's own
     // list of comments: the account that posted it (if known), then the other accounts used for this brand.
@@ -623,7 +642,7 @@ async function commentState(postUrl: string, cid: string, body: string, key: str
         const j = await call('reddit.user_comments', input, key, acc)
         if (!j) break
         const o = j.output ?? j
-        if (isObj(o) && o.found === false) { log.push('u/' + u + ': account not found'); covered = u === who.author; break }
+        if (isObj(o) && o.found === false) { log.push('u/' + u + ': account not found'); covered = false; break } // a deleted or suspended profile says nothing about the comment
         const L = findArray(j, (x: any) => !!pick(x, ['id', 'name']) && (pick(x, ['bodyPreview', 'body', 'postId', 'link_id', 'postTitle']) != null), ['comments', 'data', 'output', 'items', 'results']).filter(isObj)
         seenN += L.length
         for (const x of L) {
@@ -638,12 +657,10 @@ async function commentState(postUrl: string, cid: string, body: string, key: str
       log.push('u/' + u + ' comments: ' + seenN + (hitC ? ', found it' : covered ? ', not there' : ''))
       if (hitC) {
         const t = String(pick(hitC, ['bodyPreview', 'body']) || '').trim()
-        const gone = GONE_.includes(t)
+        const gone = textGone(t)
         return { found: true, r: { s: gone ? 'removed' : 'live', score: Number(pick(hitC, ['score'])) || 0, replies: null, title: (post && post.title) || str(pick(hitC, ['postTitle'])) || null, snip: gone ? null : (t ? snip(t) : null), via: 'api (on u/' + u + "'s profile)", author: u, why: gone ? 'shown as ' + t + " on u/" + u + "'s profile" : '' }, id: cid, c: null, post }
       }
-      if (covered && u === who.author && !(who.pub && Date.now() / 1000 - who.pub < 7200)) {
-        return { found: false, r: { s: 'removed', author: u, why: "not on u/" + u + "'s profile any more (deleted by the account, or the account was suspended)" + ' [' + log.join('; ').slice(0, 200) + ']' } }
-      }
+      // Not on the profile is no proof either: people can hide comments on their profile.
     }
     const info = ' [' + log.join('; ').slice(0, 240) + ']'
     const n = post && Number(post.num_comments) || 0
@@ -652,9 +669,8 @@ async function commentState(postUrl: string, cid: string, body: string, key: str
     // "Deleted" only on strong proof. Not finding a comment is NOT proof by itself: the API often gives only part of a
     // thread (Reddit hides replies behind "load more"), so a live comment can simply be missing from what it gave.
     // Proof = the API reached the end of the list AND gave (almost) every comment Reddit counts for the post.
-    const slack = Math.max(2, Math.ceil(n * 0.03))
-    const complete = !!(full && read > 0 && n > 0 && ((full.done && read >= n - slack) || read >= n))
-    if (complete && !(who.pub && Date.now() / 1000 - who.pub < 7200)) return { found: false, r: { s: 'unknown', why: 'the comment was not in the API answer (the API gave all ' + read + ' of the post\'s ' + n + ' comments and it is not among them)' + info } }
+    const complete = !!(full && read > 0 && n > 0 && read >= n)
+    if (complete && !(who.pub && Date.now() / 1000 - who.pub < 7200)) return { found: false, r: { s: 'unknown', why: 'the comment was not in the API answer (the API gave all ' + n + ' of the post\'s ' + n + ' comments and it is not among them)' + info } }
     return { found: false, r: { s: 'unknown', why: 'not confirmed: the API showed ' + read + ' of the post\'s ' + n + ' comments and this one was not among them (Reddit\'s API often leaves out replies)' + (accts.length ? '' : '. Add the Reddit account that posted it (More > Reddit account) and it can be checked on that account') + info } }
   } finally { acc.log = prev }
 }
@@ -695,8 +711,9 @@ async function checkOne(url: string, kind: string, key: string, acc: { cost: num
   if (pj) { const po = postObj(pj); post = po ? normPost(po) : null }
   if (!post || !post.title) { post = (await commentsOf(postUrl, key, acc, 1)).post }
   if (!post || !post.title) return { s: 'unknown', why: 'the post was not in the API answer' }
-  const gone = !!post.removed_by_category || post.removed || GONE_.includes(String(post.selftext).trim()) || post.author === '[deleted]'
-  return { s: gone ? 'removed' : 'live', score: post.score, replies: post.num_comments, title: post.title, snip: gone ? null : snip(post.selftext), via: 'api', why: gone ? 'shown as [removed] or [deleted] (the post)' : '' }
+  const seen = postSeen(post), gone = seen === 'removed'
+  if (seen === 'unknown') return { s: 'unknown', why: 'the profile that posted it is deleted and the API gave no text: the page is opened to see it' }
+  return { s: gone ? 'removed' : 'live', score: post.score, replies: post.num_comments, title: post.title, snip: gone ? null : snip(post.selftext), via: 'api', why: gone ? 'shown as [removed] (the post)' : '' }
 }
 
 // true when the reply is simply "nothing found" (an empty list, or found:false), not a reply in an unknown form
@@ -892,8 +909,8 @@ Deno.serve(async (req) => {
           { const pj = await call('reddit.post', { url: pu }, key, acc); const po = pj && postObj(pj); if (po) post = normPost(po) }
           if (!cid) {
             if (!post || !post.title) { const g = await commentsOf(pu, key, acc, 1); post = g.post }
-            const gone = !!(post && (post.removed_by_category || post.removed || post.author === '[deleted]'))
-            results.push({ url: raw, full: pu, kind: 'post', post, s: post && post.title ? (gone ? 'removed' : 'live') : 'unknown' }); continue
+            const seen = postSeen(post)
+            results.push({ url: raw, full: pu, kind: 'post', post, s: post && post.title ? seen : 'unknown' }); continue
           }
           const st: any = await commentState(pu, cid, '', key, acc, full)
           if (!post || !post.title) post = st.post || post
@@ -1091,12 +1108,13 @@ Deno.serve(async (req) => {
           const fin = truthOf(upd.hist, p.published_at, now).s
           if (fin !== s) { upd.status = fin; r = { ...r, via: (fin === 'checking' ? 'not sure: the page view and Reddit\'s data disagree, the page is opened again shortly' : 'the page check stands') } }
           s = fin
+          if (/profile/.test(String(r.via || '')) && askPage(hist, now)) upd.confirm_at = new Date(now).toISOString()
         } else {
           // no proof this time: still a definite answer (the last proven one, see lastProven). Checked again in
           // 1 hour, 6 hours, then once a day; a Deleted one with no proof for 14 days is not checked any more.
           const fb = lastProven(hist, p.published_at), k = unsureRun(hist), wait = [60, 360][k] !== undefined ? [60, 360][k] * 60000 : EVERY(p)
           const stale = fb === 'removed' && k >= 16
-          upd = { status: fb, hist: [...hist, { t: now, s: fb, m: 'no proof this time, so the last proven answer is kept (' + String(r.why || '').slice(0, 260) + ')' }].slice(-400), last_check: new Date(now).toISOString(), next_check: stale ? null : new Date(now + wait).toISOString() }
+          upd = { status: fb, hist: [...hist, { t: now, s: fb, m: 'no proof this time, so the last proven answer is kept (' + String(r.why || '').slice(0, 260) + ')' }].slice(-400), last_check: new Date(now).toISOString(), next_check: stale ? null : new Date(now + wait).toISOString(), ...(askPage(hist, now) ? { confirm_at: new Date(now).toISOString() } : {}) }
           s = fb; r = { ...r, via: 'no proof this time (last proven answer kept)' }
         }
         let w = await svc.from('pieces').update(upd).eq('id', p.id)

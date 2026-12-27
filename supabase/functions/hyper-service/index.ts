@@ -12,7 +12,6 @@ const bellOkSent = new Set<string>();
 async function bell(key: string, title: string, detail: string, level = "problem") { try { await sb.rpc("rm_alert", { p_key: key, p_level: level, p_title: title, p_detail: detail.slice(0, 1400) }); } catch (_e) { /* no bell */ } }
 function bellOk(key: string) { if (bellOkSent.has(key)) return; bellOkSent.add(key); sb.rpc("rm_alert_ok", { p_key: key }).then(() => {}, () => {}); }
 const OFFSETS_MIN = [2, 60, 360]; // 11 Dec 2026: one check fewer per new link (2 min catches the spam filter, 1 h and 6 h catch moderators)
-const GONE = ["[removed]", "[deleted]"];
 
 
 // Reddit API first (the "reddit-api" function in this same project). If it is not sure, the old way below is used.
@@ -88,12 +87,14 @@ async function lookOld(url: string, kind: string) {
     const c = cid ? find(j[1]?.data?.children) : null;
     if (!c) throw new Error("the comment was not in Reddit's answer"); // not proof of anything
     const d = c.data;
-    const gone = GONE.includes(d.body) || d.author === "[deleted]";
-    if (gone) return { s: "removed", why: "logged-out view: shown as " + (d.author === "[deleted]" ? "[deleted]" : d.body), score: d.score, title: po.title };
+    const gone = commentSeen(d.body) === "removed"; // only its own text decides, never a deleted profile
+    if (gone) return { s: "removed", why: "logged-out view: shown as " + String(d.body).trim(), score: d.score, title: po.title };
+    if (postSeen(po) === "removed") return { s: "removed", why: "logged-out view: comment irrelevant as post was removed", score: d.score, title: po.title };
     const replies = d.replies?.data?.children?.filter((x: any) => x.kind === "t1").length ?? 0;
     return { s: gone ? "removed" : "live", score: d.score, replies, title: po.title };
   }
-  const gone = !!po.removed_by_category || GONE.includes(po.selftext) || po.author === "[deleted]";
+  const seen = postSeen(po), gone = seen === "removed";
+  if (seen === "unknown") { const err: any = new Error("the profile is deleted and there is no text to judge by: the page is opened"); err.unsure = true; throw err; }
   return { s: gone ? "removed" : "live", score: po.score, replies: po.num_comments, title: po.title, ...(gone ? { why: "logged-out view: shown as [removed] (the post)" } : {}) };
 }
 
@@ -105,14 +106,14 @@ async function lookOld(url: string, kind: string) {
 //    That is what clients see. A different answer from Reddit's data feed only reopens it after a day (the page is then
 //    opened again), so the answer cannot flip back and forth between checks.
 // 2) Without a page check: Reddit's data feed. Proof of deletion: shown as [removed]/[deleted], the whole thread read
-//    without it, or gone from the account that posted it. A note from the old report check "(checked on the page)" and an
+//    without it (every comment Reddit counts). Missing from a profile is NOT proof (profiles get deleted, suspended or hidden). A note from the old report check "(checked on the page)" and an
 //    old entry with no reason are not proof. A check with no proof never counts either way.
-// Not sure = 'checking' ("Being confirmed", never deleted); those links get a page check within about 30 minutes.
-const PROOF_GONE = /by hand|not in the API answer|not on u\/|shown as \[|uploaded file says deleted|logged-out view|page check|post was removed/
+// Not sure = 'checking' ("Being confirmed", never deleted); those links get a page check within a few minutes.
+const PROOF_GONE = /by hand|gave all (\d+) of the post's \1 comments|shown as \[(?!removed\] or \[deleted\] \(the post\))|uploaded file says deleted|logged-out view|page check|post was removed/
 const STRONG = /^page check:|^report check: seen live|logged-out view:|by hand|^comment irrelevant as post was removed/
 const OLD_PAGE_CHECK = /checked on the page/
 // the link was changed, undone or put back: everything before that is about another link or an earlier try
-const RESET = /^(link changed|undone by hand|post undone|post is live again)/
+const RESET = /^(link changed|undone by hand|post undone|post is live again|checked again with the new rule)/
 function isProofGone(e: any) { const m = String((e && e.m) || ''); return m !== '' && !OLD_PAGE_CHECK.test(m) && PROOF_GONE.test(m) }
 function decisive(e: any) { return !!e && (e.s === 'live' || e.s === 'removed') && !/^no proof/.test(String(e.m || '')) }
 function isStrong(e: any) { const m = String((e && e.m) || ''); return decisive(e) && !OLD_PAGE_CHECK.test(m) && STRONG.test(m) }
@@ -144,8 +145,23 @@ function truthOf(hist: any, publishedAt: any, now: any) {
   if (!doubt && pub && now - pub < 864e5) return { s: 'live', proven: false }
   return { s: 'checking', proven: false }
 }
+// What counts as deleted: only the text itself. A deleted, suspended or hidden PROFILE proves nothing: when the words of the
+// post or comment can still be read, it is live. Shown as [removed], [deleted] or [ Removed by Reddit ... ] = deleted.
+const GONE_TEXT = /^\[\s*(?:removed|deleted)\b[^\]]*\]$/i
+function textGone(t: any) { return GONE_TEXT.test(String(t == null ? '' : t).trim()) }
+function commentSeen(body: any) { const t = String(body == null ? '' : body).trim(); return !t ? 'unknown' : textGone(t) ? 'removed' : 'live' }
+function postSeen(p: any) {
+  if (!p) return 'unknown'
+  const text = String(p.selftext || '').trim(), title = String(p.title || '').trim()
+  if (p.removed_by_category || p.removed || textGone(text) || textGone(title)) return 'removed'
+  if (/^\[deleted\]$/i.test(String(p.author || '').trim()) && !text) return 'unknown' // no words to judge by: the page is opened
+  return title || text ? 'live' : 'unknown'
+}
 // </truth>
 function lastProven(h: any[], publishedAt?: string | null): string { return truthOf(h, publishedAt, Date.now()).s; }
+// The data feed was not sure (or saw it only on the profile, where a removed comment can still show): the page itself is
+// opened within minutes to be certain, unless that was done in the last 3 days. confirm_at in the past = please open it.
+function askPage(hist: any[], now: number) { const e = [...hist].reverse().find((x) => isStrong(x)); return !(e && now - (Number(e.t) || 0) < 3 * 864e5) }
 const errWait = (p: any) => { let n = 0; const h = p.hist ?? []; for (let i = h.length - 1; i >= 0 && (h[i].s === "error" || h[i].s === "checking" || /^no proof/.test(String(h[i].m || ""))); i--) n++; return [10, 60, 360][n] !== undefined ? [10, 60, 360][n] * 60000 : EVERY(p); };
 // how often a link is checked again (to save API credit): first week daily, then every 2 days, after a month every 4 days, after 3 months weekly
 const EVERY = (p: any) => { const age = p.published_at ? Date.now() - new Date(p.published_at).getTime() : 0; return age > 90 * 864e5 ? 14 * 864e5 : age > 30 * 864e5 ? 7 * 864e5 : age > 7 * 864e5 ? 3 * 864e5 : 864e5; }; // 11 Dec 2026: old work is checked less often (removals happen early)
@@ -244,6 +260,7 @@ Deno.serve(async (req) => {
           : new Date(stage < OFFSETS_MIN.length ? pub + OFFSETS_MIN[stage] * 60000 : now + EVERY(p)).toISOString(),
       };
       upd.status = truthOf(upd.hist as any[], p.published_at, now).s; // always THE answer of the shared rule
+      if (/profile/.test(String(res.via || "")) && askPage(p.hist ?? [], now)) upd.confirm_at = new Date(now).toISOString();
     } catch (_e) {
       // Not sure (the API could not see it, or Reddit did not answer). Never left as "Deleted" without proof:
       // it shows as "Being confirmed" and is tried again later (1 hour, 6 hours, then daily).
@@ -254,6 +271,7 @@ Deno.serve(async (req) => {
         hist: [...(p.hist ?? []), fb ? { t: now, s: fb, m: "no proof this time, so the last proven answer is kept (" + String((_e as Error).message ?? _e).slice(0, 260) + ")" } : { t: now, s: "error", m: String((_e as Error).message ?? _e).slice(0, 300) }].slice(-400),
         last_check: new Date(now).toISOString(),
         next_check: new Date(now + errWait(p)).toISOString(),
+        ...(askPage(p.hist ?? [], now) ? { confirm_at: new Date(now).toISOString() } : {}),
       };
     }
     await savePiece(sb, p, upd, now);
