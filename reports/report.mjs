@@ -361,7 +361,7 @@ function highlightFn(el, words) {
       const s = t.nodeValue, f = document.createDocumentFragment(); let last = 0, m; re.lastIndex = 0;
       while ((m = re.exec(s))) {
         f.appendChild(document.createTextNode(s.slice(last, m.index)));
-        const k = document.createElement('mark'); k.style.cssText = 'background:#ffeb3b;color:#000;padding:0 1px;border-radius:2px'; k.textContent = m[0]; f.appendChild(k); last = m.index + m[0].length; n++;
+        const k = document.createElement('mark'); k.style.cssText = 'background:#ffeb3b;color:#000;font-weight:700;padding:0 1px;border-radius:2px'; k.textContent = m[0]; f.appendChild(k); last = m.index + m[0].length; n++;
         if (m[0].length === 0) re.lastIndex++;
       }
       f.appendChild(document.createTextNode(s.slice(last))); t.parentNode.replaceChild(f, t);
@@ -497,11 +497,13 @@ function hlText(t, words) {
   const rx = new RegExp('(' + w.map((x) => esc(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi'); let n = 0;
   return { html: e.replace(rx, (m) => { n++; return '<mark>' + m + '</mark>'; }), n };
 }
+// a very long post is cut so the page stays readable; the post link is in the report
+const excerpt = (t) => { t = String(t || ''); return t.length <= 2200 ? t : t.slice(0, 2200).replace(/\s+\S*$/, '') + ' ... [Excerpt. Read the full post at the post link.]'; };
 const CARD_CSS = `*{box-sizing:border-box}body{margin:0;background:#fff;font-family:"Segoe UI",Helvetica,Arial,"Liberation Sans",sans-serif;color:#1e2a25}
  #c{width:900px;padding:22px 26px 20px;background:#faf8f4;border:1px solid #e6e2d9;border-left:8px solid #c26a1b;border-radius:14px}
  #c.cm{border-left-color:#2f5d4a;background:#f6f4ef}.tag{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.6px;color:#c26a1b;background:#fbebda;border-radius:999px;padding:3px 10px;margin-bottom:10px}
  .meta{font-size:13px;color:#6b7068;margin-bottom:8px}h1{font-size:23px;line-height:1.25;margin:0 0 10px;color:#14201a}.body{font-size:16px;line-height:1.55;white-space:pre-wrap;word-wrap:break-word;overflow-wrap:anywhere}
- .stats{margin-top:14px;font-size:15px;font-weight:700;color:#c26a1b}mark{background:#ffe94d;color:#000;padding:0 1px;border-radius:2px}.note{margin-top:10px;font-size:11.5px;color:#8a8f86}
+ .stats{margin-top:14px;font-size:15px;font-weight:700;color:#c26a1b}mark{background:#ffe94d;color:#000;font-weight:700;padding:0 1px;border-radius:2px}.note{margin-top:10px;font-size:11.5px;color:#8a8f86}
  .pics{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 4px}.pics img{display:block;max-width:100%;max-height:360px;border-radius:8px;border:1px solid #e6e2d9}.pics img:only-child{max-height:480px}`;
 async function renderCard(ctx, html) {
   const pg = await ctx.newPage();
@@ -519,7 +521,7 @@ async function typedShot(ctx, pair, words, pid) { // returns the same shape as s
   if (!c) { log('typed copy: the comment was not found in the first pages of comments'); return null; }
   if (!p.title && !p.selftext) { log('typed copy: the post text was not available'); return null; }
   const when = fmtDate(Math.floor(Date.now() / 1000));
-  const pt = hlText(p.selftext || '', words), pti = hlText(p.title || '', words), ct = hlText(c.body || '', words);
+  const pt = hlText(excerpt(p.selftext), words), pti = hlText(p.title || '', words), ct = hlText(c.body || '', words);
   const stat = (a) => a.filter(Boolean).join('  ·  ');
   const postHtml = '<div id="c"><div class="tag">TYPED-UP COPY OF THE POST</div><div class="meta">' + esc(stat(['r/' + (p.subreddit || subOf(pair.post)), p.author ? 'Posted by u/' + p.author : '', fmtDate(p.created_utc)])) + '</div><h1>' + pti.html + '</h1>' + (pt.html ? '<div class="body">' + pt.html + '</div>' : '') + picsHtml(p.images) +
     '<div class="stats">' + esc(stat([p.score != null && p.score !== '' ? '▲ ' + Number(p.score).toLocaleString('en-US') + ' upvotes' : '', p.num_comments ? Number(p.num_comments).toLocaleString('en-US') + ' comments' : ''])) + '</div><div class="note">Copied from Reddit data on ' + esc(when) + '. Not a screenshot.</div></div>';
@@ -533,7 +535,7 @@ async function typedPostOnly(ctx, postUrl, words) {
   const card = await apiCard(postUrl, ''); if (!card) return null;
   const p = card.post || {}; if (!p.title && !p.selftext) return null;
   const when = fmtDate(Math.floor(Date.now() / 1000)), stat = (a) => a.filter(Boolean).join('  ·  ');
-  const pt = hlText(p.selftext || '', words), pti = hlText(p.title || '', words);
+  const pt = hlText(excerpt(p.selftext), words), pti = hlText(p.title || '', words);
   const html = '<div id="c"><div class="tag">TYPED-UP COPY OF THE POST</div><div class="meta">' + esc(stat(['r/' + (p.subreddit || subOf(postUrl)), p.author ? 'Posted by u/' + p.author : '', fmtDate(p.created_utc)])) + '</div><h1>' + pti.html + '</h1>' + (pt.html ? '<div class="body">' + pt.html + '</div>' : '') + picsHtml(p.images) +
     '<div class="stats">' + esc(stat([p.score != null && p.score !== '' ? '▲ ' + Number(p.score).toLocaleString('en-US') + ' upvotes' : '', p.num_comments ? Number(p.num_comments).toLocaleString('en-US') + ' comments' : ''])) + '</div><div class="note">Copied from Reddit data on ' + esc(when) + '. Not a screenshot.</div></div>';
   const removed = !!(p.removed_by_category || p.removed) || GONE.includes(String(p.selftext || '').trim());

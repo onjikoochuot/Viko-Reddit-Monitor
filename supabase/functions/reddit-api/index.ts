@@ -1135,13 +1135,13 @@ Deno.serve(async (req) => {
       }
       const res: Record<string, unknown> = { ok: true, comments: all, post, next: cursor, cost }
       if (op === 'card') {
-        // the post itself, if the comments reply did not carry it (a wrong guess costs nothing)
-        if (!post || !post.title) {
+        // the post itself, if the comments reply did not carry its title or its text (it often leaves the text out)
+        if (!post || !post.title || !post.selftext) {
           try {
             const pr = await run('reddit.post', { url: url.slice(0, 400) }, key)
             if (pr.status >= 200 && pr.status < 300 && pr.json) {
               const one = postObj(pr.json)
-              if (one) { post = normPost(one); res.post = post }
+              if (one) { const full = normPost(one); post = post && post.title ? { ...post, selftext: full.selftext || post.selftext } : full; res.post = post }
               cost += Number(pr.json.costUsd ?? pr.json.cost ?? (pr.json.output && pr.json.output.costUsd)) || 0
               res.cost = cost
             }

@@ -84,7 +84,7 @@ export function reportHtml(job, items, missing = [], meta = {}) {
   let pageNo = 0;
   const page = (inner, cls = '') => { pageNo++; return `<section class="pg ${cls}"><div class="bar"><span><b>VIKO</b> &nbsp;·&nbsp; REDDIT WORK REPORT</span><span>${esc(brand.toUpperCase())}</span></div>${inner}<div class="ft"><span>${esc(brand)} · ${esc(period)}</span><span>Page ${pageNo} of ${total}</span></div></section>`; };
   const startNo = 1 + contentsPages + 1; // page of the first item
-  const row = (it, i) => `<tr><td>${i + 1}</td><td class="${HD[i].under ? 'ind' : ''}">${esc(HD[i].h)}</td><td>${it.sub ? 'r/' + esc(it.sub) : ''}</td><td>${esc(dayTxt(it.date) || (it.created ? fmtDate(it.created) : ''))}</td><td>${it.score != null && it.score !== '' && !it.gone ? '▲ ' + esc(it.score) : ''}</td><td>${stTag(it)}</td><td>${startNo + i}</td></tr>`;
+  const row = (it, i) => `<tr><td>${i + 1}</td><td class="${HD[i].under ? 'ind' : ''}"><a href="${esc(it.comment || it.post)}" style="text-decoration:underline">${esc(HD[i].h)}</a></td><td>${it.sub ? 'r/' + esc(it.sub) : ''}</td><td>${esc(dayTxt(it.date) || (it.created ? fmtDate(it.created) : ''))}</td><td>${it.score != null && it.score !== '' && !it.gone ? '▲ ' + esc(it.score) : ''}</td><td>${stTag(it)}</td><td>${startNo + i}</td></tr>`;
   const thead = '<table><tr><th>#</th><th>ITEM</th><th>COMMUNITY</th><th>PUBLISHED</th><th>UPVOTES</th><th>STATUS</th><th>PAGE</th></tr>';
   let html = '';
   // cover
@@ -109,7 +109,7 @@ export function reportHtml(job, items, missing = [], meta = {}) {
     const links = `<div class="links"><div class="lb">POST LINK</div><a href="${esc(it.post)}">${esc(it.post)}</a>${it.comment ? `<div class="lb">COMMENT LINK</div><a href="${esc(it.comment)}">${esc(it.comment)}</a>` : ''}`
       + (hd.under ? `<div class="lb">WHERE</div><div class="why">Under the brand's own post: POST ${hd.under} (shown on its own page before this one).</div>` : hd.other && hd.of > 1 ? `<div class="lb">WHERE</div><div class="why">One of ${hd.of} comments on the same post.</div>` : '')
       + (isPost && hd.nComments ? `<div class="lb">COMMENTS UNDER IT</div><div class="why">${pl(hd.nComments, 'comment')} by the brand, on the next page${hd.nComments === 1 ? '' : 's'}.</div>` : '')
-      + (!it.gone && it.typed ? `<div class="lb">NOTE</div><div class="why">Reddit would not show this page to our browser, so it is typed up from Reddit's own data (same words and upvotes), and marked as a typed-up copy.</div>` : '') + '</div>';
+      + '</div>';
     const showPostImg = it.postImg && !hd.under; // a comment under our own post: the post has its own page
     const imgs = [showPostImg ? { cap: isPost ? 'THE POST' : 'THE POST IT IS UNDER', b: it.postImg } : null, it.comImg ? { cap: 'THE COMMENT', b: it.comImg } : null].filter(Boolean);
     const shots = imgs.length ? '<div class="shots">' + imgs.map((x) => { const s = imgSize(x.b); return `<div class="si" style="flex:${Math.max(0.15, s.h / s.w).toFixed(3)} 1 0"><div class="cap">${x.cap}</div><img src="data:${mimeOf(x.b)};base64,${x.b}"></div>`; }).join('') + '</div>' : '';
