@@ -238,7 +238,7 @@ let lastRotate = 0;
 async function rotate() {
   if (!ROTATE || Date.now() - lastRotate < 180000) return false;
   lastRotate = Date.now();
-  try { const r = await fetch(ROTATE); log('rotated proxy IP, answer', r.status); } catch (e) { log('rotate failed:', e.message); return false; }
+  try { const r = await fetch(ROTATE); log('rotated proxy IP, answer', r.status); if (!r.ok) return false; /* refused: no new IP is coming, so do not wait for one */ } catch (e) { log('rotate failed:', e.message); return false; }
   await sleep(+process.env.ROTATE_WAIT_MS || 25000);
   // the phone behind the proxy takes a while to come back after a new IP: wait until it answers again (up to 90 s more)
   for (let i = 0; i < 9; i++) { try { const r = await curl('https://api.ipify.org', { json: false }); if (r.status === 200 && /\d/.test(r.body)) { log('proxy back with IP', r.body.trim()); break; } } catch {} await sleep(10000); }
