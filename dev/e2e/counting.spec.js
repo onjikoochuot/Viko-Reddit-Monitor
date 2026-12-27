@@ -34,3 +34,26 @@ test('phone width: nothing is cut off', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 }); const errors = await H.open(page, { db }); await page.evaluate(() => { ST.tab = 'brands'; openBrand('b1'); pn('round') }); await page.locator('#roundBox').waitFor()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true); if (process.env.SHOTS) await page.locator('#roundBox').screenshot({ path: '/tmp/cn_phone.png' }); expect(errors).toEqual([])
 })
+for (const ui of ['old', 'new']) test('previous batch: only the one just before, with its report (' + ui + ' design)', async ({ page }) => {
+  const errors = await H.open(page, { ui, db }); page.on('dialog', (d) => d.accept())
+  await page.evaluate(() => { ST.tab = 'brands'; openBrand('b1') }); await expect(page.locator('.kpi').first()).toBeVisible(); expect(await page.locator('#pb:visible').count()).toBe(0) // all work: no batches
+  // work of 1, 5, 10, 20 and 40 days ago; counting from 7 days ago, every 7 days: the batch before is days 7 to 14
+  const set = (rule) => page.evaluate(async (r) => { await lrSave('round', 'b1', r); CNC.at = 0; draw() }, rule), day = (n) => page.evaluate((n) => new Date(cnDay0() - n * 864e5).toISOString(), n)
+  await set({ from: await day(7), every: 7, next: await day(-1) }); await expect(page.locator('#pb')).toContainText('See the 1 item')
+  // counting that has rolled on: the period just before, never the older ones
+  await set({ from: await day(30), every: 7, next: await day(23) }); await expect(page.locator('#pb')).toContainText('See the 1 item'); expect(await page.evaluate(() => { const v = cnPrev('b1'); return [(cnDay0() - v.from) / 864e5, (cnDay0() - v.to) / 864e5] })).toEqual([9, 2])
+  // counted once from a date: everything before it, or from where the count stood before
+  await set({ from: await day(15), every: 0, next: null }); await expect(page.locator('#pb')).toContainText('See the 2 items')
+  await set({ from: await day(15), every: 0, next: null, prev: await day(30) }); await expect(page.locator('#pb')).toContainText('See the 1 item')
+  await expect(page.locator('#pb button.p')).toHaveText('Make its report'); await page.locator('#pb button.p').click()
+  await expect.poll(() => page.evaluate(() => (window.MOCK_LOG || []).filter((x) => x.table === 'report_jobs' && x.op === 'insert').length)).toBe(1)
+  const j = await page.evaluate(() => window.MOCK_LOG.find((x) => x.table === 'report_jobs' && x.op === 'insert').payload); expect(j.pairs.length).toBe(1); expect(j.date_from).toBe(await page.evaluate(() => ymd(new Date(cnDay0() - 30 * 864e5).toISOString())))
+  // the finished report of these dates is the one to download
+  await page.evaluate(() => { const I = pbInfo(ST.brands.find((b) => b.id === 'b1')); PB.jobs.b1 = [{ id: 'r1', status: 'done', file_path: 'x.pdf', created_at: new Date().toISOString(), date_from: I.a, date_to: I.z }]; PB.at.b1 = Date.now(); draw() })
+  await expect(page.locator('#pb button.p')).toHaveText('Download its report')
+  if (process.env.SHOTS) await page.locator('#pb').screenshot({ path: '/tmp/pb_' + ui + '.png' })
+  // changing the count keeps the batch that has just ended in view
+  const pl = await page.evaluate(() => { ST.cn = { bid: 'b1', k: 'now', n: 10, e: 0, en: 10 }; const old = roundOf('b1').from; return cnPlan(ST.brands.find((b) => b.id === 'b1')).rule.prev === old }); expect(pl).toBe(true)
+  await page.setViewportSize({ width: 390, height: 900 }); expect(await page.evaluate(() => document.getElementById('pb').scrollWidth <= innerWidth)).toBe(true)
+  expect(errors).toEqual([])
+})

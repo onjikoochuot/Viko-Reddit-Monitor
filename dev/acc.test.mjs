@@ -536,3 +536,14 @@ test('saved quick picks are worked out again at 07:00: a brand given away leaves
   assert.deepEqual([...new Set(A.build(w).items.map((x) => x.brand_id))].sort(), ['bD', 'bL'])
   w.set.plan_choices = { who: ['mem-who-left'], by: 'adm' }; assert.equal(A.build(w).items.length, 0) // nobody fits: nothing, not everything
 })
+test('a total without an end date stays open; any kind counts as one; counting from an exact moment; buffer 0 is exact', () => {
+  const br = { id: 'z', name: 'Z' }, tk = [{ id: 't1', brand_id: 'z', kind: 'comment', thread: 'https://www.reddit.com/r/a/comments/abc/x/' }, { id: 't2', brand_id: 'z', kind: 'post' }, { id: 't3', brand_id: 'z', kind: 'comment', thread: 'https://www.reddit.com/r/a/comments/abc/x/def' }]
+  const mk = (id, t, kind, at, status) => ({ id, task_id: t, brand_id: 'z', kind, url: 'u' + id, published_at: at, status: status || 'live' })
+  const ps = [mk('1', 't1', 'comment', '2026-09-02T08:00:00Z'), mk('2', 't2', 'post', '2026-09-02T12:00:00Z'), mk('3', 't3', 'comment', '2026-12-01T12:00:00Z'), mk('4', 't1', 'comment', '2026-12-01T13:00:00Z', 'removed')], tmm = A.taskMap(tk, ps)
+  const w = (t) => A.brandWeek({ brand: br, target: t, pieces: ps, tm: tmm, today: '2026-12-28', set: {}, learned: { rate: 0.6, n: 10 } })
+  const a = w({ period: 'total', comments: 5, any_kind: true, buffer: 0, start_on: '2026-09-02' }); assert.equal(a.ended, false); assert.equal(a.q.comment.live, 3); assert.equal(a.q.comment.left, 2); assert.equal(a.q.comment.bt, 5); assert.match(a.reason, /3 of 5 posts or comments/)
+  assert.equal(w({ period: 'total', comments: 5, any_kind: true, buffer: 0, start_on: '2026-09-02', start_at: '2026-09-02T10:00:00Z' }).q.comment.live, 2)
+  assert.equal(w({ period: 'total', comments: 2, buffer: 0, start_on: '2026-09-02' }).q.comment.today, 0) // reached: a reply counts as a comment on an existing post, nothing more is planned
+  assert.equal(w({ period: 'total', posts: 10, cpp_min: 0, buffer: 0, start_on: '2026-09-02' }).q.post.live, 1)
+  const p = A.pick({ need: { comment: 2 }, weekLeft: { comment: 4 }, tg: { any_kind: true }, units: [{ type: 'post', coms: [{}] }, { type: 'reply' }] }); assert.equal(p.take.reply.length, 1); assert.equal(p.take.post.length, 1); assert.deepEqual(p.week, { comment: 2 })
+})

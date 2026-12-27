@@ -50,7 +50,7 @@
   function periodOf(tg, day, set) {
     const k = (tg && tg.period) || 'week'
     if (k === 'month') { const st = day.slice(0, 8) + '01', d = new Date(st + 'T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() + 1); return { kind: 'month', start: st, end: d.toISOString().slice(0, 10), label: 'in ' + MONTHS[+day.slice(5, 7) - 1] } }
-    if (k === 'total') { const st = (tg && tg.start_on) || (tg && tg.updated_at ? dayOf(Date.parse(tg.updated_at), set && set.tz_min) : day), en = tg && tg.end_on ? addDays(tg.end_on, 1) : addDays(st, 30); return { kind: 'total', start: st, end: en, label: 'for the campaign (' + st + ' to ' + addDays(en, -1) + ')' } }
+    if (k === 'total') { const st = (tg && tg.start_on) || (tg && tg.updated_at ? dayOf(Date.parse(tg.updated_at), set && set.tz_min) : day), open = !(tg && tg.end_on), en = open ? [addDays(st, 30), addDays(day, 14)].sort()[1] : addDays(tg.end_on, 1); return { kind: 'total', start: st, end: en, open, label: open ? 'in total, since ' + st : 'for the campaign (' + st + ' to ' + addDays(en, -1) + ')' } } // no end date: it runs until it is done, planned over at least the next two weeks
     const w = weekOf(day, tg && tg.week_start != null ? +tg.week_start : (set && set.week_start != null ? set.week_start : 1)); return { kind: 'week', start: w.start, end: w.end, label: 'this week' }
   }
   const PNAME = { week: 'a week', month: 'a month', total: 'in total' }
@@ -75,6 +75,9 @@
     if (t && (t.kind === 'post' || (t._hasPost))) return 'post_comment'
     return isReplyLink(t && t.thread) ? 'reply' : 'comment'
   }
+  /* the line of the target a piece counts for. Any kind counts: all in one line. No target for replies: a reply is a comment on an existing post too */
+  function typeFor(p, t, tg) { const k = typeOf(p, t); return tg && tg.any_kind ? 'comment' : k === 'reply' && tg && +tg.comments > 0 && !(+tg.replies > 0) ? 'comment' : k }
+  const nameFor = (k, tg) => (tg && tg.any_kind && k === 'comment' ? 'posts or comments' : TNAME[k])
   const stateOf = (p) => (!p.url ? 'todo' : p.status === 'live' ? 'live' : p.status === 'removed' ? 'deleted' : 'pending')
   function taskMap(tasks, pieces) {
     const m = {}; (tasks || []).forEach((t) => { m[t.id] = t })
@@ -83,19 +86,21 @@
   }
 
   /* ---------- the week's numbers for one brand ---------- */
-  function weekCount(pieces, tm, brandId, week, tz) {
+  function weekCount(pieces, tm, brandId, week, tz, tg) {
+    const since = tg && tg.start_at ? Date.parse(tg.start_at) : 0 // counting started at this very moment, not only on this day
     const c = {}; TYPES.forEach((k) => { c[k] = { live: 0, pending: 0, deleted: 0 } })
     ;(pieces || []).forEach((p) => {
       if (p.brand_id !== brandId || !p.url || !p.published_at) return
       const t = tm[p.task_id]; if (!t || t.trashed_at) return
-      const d = dayOf(Date.parse(p.published_at), tz); if (d < week.start || d >= week.end) return
-      const s = stateOf(p); c[typeOf(p, t)][s === 'live' ? 'live' : s === 'deleted' ? 'deleted' : 'pending']++
+      const d = dayOf(Date.parse(p.published_at), tz); if (d < week.start || d >= week.end || Date.parse(p.published_at) < since) return
+      const s = stateOf(p); c[typeFor(p, t, tg)][s === 'live' ? 'live' : s === 'deleted' ? 'deleted' : 'pending']++
     })
     return c
   }
   function targetsOf(tg) {
     tg = tg || {}
     const posts = Math.max(0, +tg.posts || 0), cmin = Math.max(0, +tg.cpp_min || 0)
+    if (tg.any_kind) return { post: 0, post_comment: 0, comment: posts + Math.max(0, +tg.comments || 0) + Math.max(0, +tg.replies || 0), reply: 0 } // one number, any kind
     return { post: posts, post_comment: posts * cmin, comment: Math.max(0, +tg.comments || 0), reply: Math.max(0, +tg.replies || 0) }
   }
 
@@ -117,20 +122,21 @@
   function brandWeek(o) { // o: {brand, target(row), pieces, tm, today, set, learned}
     const set = settings(o.set), tg = o.target || {}, week = periodOf(tg, o.today, set)
     const wd = workDays(week, tg.days, week.kind === 'total' ? null : tg.end_on, week.kind === 'total' ? null : tg.start_on)
-    const cnt = weekCount(o.pieces, o.tm, o.brand.id, week, set.tz_min), T = targetsOf(tg)
+    const cnt = weekCount(o.pieces, o.tm, o.brand.id, week, set.tz_min, tg), T = targetsOf(tg)
     const buffer = bufferFor(tg, set, o.learned)
     const q = {}; TYPES.forEach((k) => { q[k] = quota(Object.assign({ target: T[k], buffer, workDays: wd, today: o.today }, cnt[k])) })
-    const st = statusOf(q, o.brand.name, week.kind === 'week' ? '' : ' ' + week.label)
+    const st = statusOf(q, o.brand.name, week.kind === 'week' ? '' : ' ' + week.label, tg)
     return { brand: o.brand, week, period: week.kind, workDays: wd, buffer, q, status: st.status, reason: st.reason, ended: !!(tg.end_on && tg.end_on < o.today) || o.today >= week.end || o.today < week.start }
   }
   function bufferFor(tg, set, learned) {
+    if (tg && tg.buffer !== null && tg.buffer !== '' && +tg.buffer === 0) return 0 // 0 = exactly the target; a deleted item is simply needed again
     const base = tg && tg.buffer != null && tg.buffer !== '' ? Math.max(0, +tg.buffer) : settings(set).buffer
     const r = learned && learned.rate, n = learned && learned.n
     if (r != null && n >= 5 && r > 0.2) return Math.min(80, Math.max(base, base + Math.round((r - 0.2) * 100)))
     return base
   }
   /* green: on pace; yellow: behind but catchable (<= 1.5x the normal day); red: behind more than that, or nothing left in the week */
-  function statusOf(q, name, when) {
+  function statusOf(q, name, when, tg) {
     let worst = null, rank = 0
     TYPES.forEach((k) => {
       const x = q[k]; if (!x.target) return
@@ -138,7 +144,7 @@
       if (x.live < x.target && x.behind > 0) r = x.daysLeft === 0 || x.today > x.base * 1.5 ? 2 : 1
       if (x.live < x.target && x.daysLeft === 0 && x.left > 0) r = 2
       const need = x.daysLeft ? Math.ceil(x.left / x.daysLeft) : x.left
-      const why = name + ': ' + x.live + ' of ' + x.target + ' ' + TNAME[k] + ' done' + (when || '') + ', ' + x.daysLeft + ' day' + (x.daysLeft === 1 ? '' : 's') + ' left' + (x.left ? ', needs ' + need + '/day' : '')
+      const why = name + ': ' + x.live + ' of ' + x.target + ' ' + nameFor(k, tg) + ' done' + (when || '') + ', ' + x.daysLeft + ' day' + (x.daysLeft === 1 ? '' : 's') + ' left' + (x.left ? ', needs ' + need + '/day' : '')
       if (!worst || r > rank || (r === rank && x.left > worst.left)) { worst = { why, left: x.left }; rank = r }
     })
     if (!worst) return { status: 'none', reason: name + ': no targets set' }
@@ -232,6 +238,12 @@
     if ((o.need.post || 0) > posts.length) short.post = o.need.post - posts.length
     const pcNeed = Math.max(0, (o.need.post_comment || 0) - pcPlanned), pcs = avail('post_comment').slice(0, pcNeed)
     take.post_comment = pcs; if (pcNeed > pcs.length) short.post_comment = (short.post_comment || 0) + pcNeed - pcs.length
+    if (o.tg && o.tg.any_kind) { // any ready work will do: comments first, then replies, comments under our posts, new posts
+      const all = ['comment', 'reply', 'post_comment', 'post'].flatMap(avail), n = o.need.comment || 0
+      all.slice(0, n).forEach((u) => { if (u.type === 'post') u.plannedComs = []; take[u.type].push(u) }); if (n > all.length) short.comment = n - all.length
+      if (o.weekLeft && (o.weekLeft.comment || 0) > all.length) week.comment = o.weekLeft.comment - all.length
+      return { take, short, week }
+    }
     ;['comment', 'reply'].forEach((k) => { const a = avail(k).slice(0, o.need[k] || 0); take[k] = a; if ((o.need[k] || 0) > a.length) short[k] = o.need[k] - a.length })
     // for the rest of the week: what is left in the week compared with everything ready
     if (o.weekLeft) {
@@ -664,8 +676,8 @@
     if (!t) return 'no targets'
     const per = { week: 'a week', month: 'a month', total: 'in total' }[t.period || 'week'], bits = []
     if (t.posts) bits.push(t.posts + ' new post' + (t.posts == 1 ? '' : 's') + (t.cpp_max ? ' with ' + (t.cpp_min === t.cpp_max ? t.cpp_min : (t.cpp_min || 0) + '-' + t.cpp_max) + (t.cpp_max == 1 ? ' comment' : ' comments') + ' under each' : ''))
-    if (t.comments) bits.push(t.comments + ' comments on existing threads'); if (t.replies) bits.push(t.replies + ' replies')
-    return (bits.length ? bits.join(', ') : 'nothing') + ' ' + per + (t.period === 'total' && t.end_on ? ' (' + (t.start_on || 'from now') + ' to ' + t.end_on + ')' : '') + (t.on === false ? ' (planning off)' : '')
+    if (t.comments) bits.push(t.comments + (t.any_kind ? ' posts or comments, any kind' : ' comments on existing threads')); if (t.replies) bits.push(t.replies + ' replies')
+    return (bits.length ? bits.join(', ') : 'nothing') + ' ' + per + (t.period === 'total' && t.end_on ? ' (' + (t.start_on || 'from now') + ' to ' + t.end_on + ')' : t.period === 'total' ? ' until it is done' : '') + (t.on === false ? ' (planning off)' : '')
   }
 
   /* ---------- the day's live state of each planned item ---------- */
@@ -745,12 +757,12 @@
   }
 
   /* ---------- week by week (Monday to Sunday by default) and the past 7 days ---------- */
-  function countRange(pieces, tm, brandId, from, to) { // [from, to) real times
+  function countRange(pieces, tm, brandId, from, to, tg) { // [from, to) real times
     const c = {}; TYPES.forEach((k) => { c[k] = { live: 0, pending: 0, deleted: 0 } })
     ;(pieces || []).forEach((p) => {
       if ((brandId && p.brand_id !== brandId) || !p.url || !p.published_at) return; const t = tm[p.task_id]; if (!t || t.trashed_at) return
       const at = Date.parse(p.published_at); if (at < from || at >= to) return
-      const s = stateOf(p); c[typeOf(p, t)][s === 'live' ? 'live' : s === 'deleted' ? 'deleted' : 'pending']++
+      const s = stateOf(p); c[typeFor(p, t, tg)][s === 'live' ? 'live' : s === 'deleted' ? 'deleted' : 'pending']++
     })
     const tot = { live: 0, pending: 0, deleted: 0 }; TYPES.forEach((k) => { tot.live += c[k].live; tot.pending += c[k].pending; tot.deleted += c[k].deleted })
     return Object.assign(c, { total: tot })
@@ -760,7 +772,7 @@
     set = settings(set); const ws = tg && tg.week_start != null ? +tg.week_start : set.week_start, T = targetsOf(tg), out = []
     let w = weekOf(today, ws)
     for (let i = 0; i < (n || 8); i++) {
-      const c = countRange(pieces, tm, brandId, dayMs(w.start, set.tz_min), dayMs(w.end, set.tz_min))
+      const c = countRange(pieces, tm, brandId, dayMs(w.start, set.tz_min), dayMs(w.end, set.tz_min), tg)
       const S = tg ? targetShare(tg, w.start, w.end, set) : T, target = TYPES.reduce((a, k) => a + S[k], 0), met = target ? TYPES.every((k) => c[k].live >= S[k]) : null
       out.push({ start: w.start, end: addDays(w.end, -1), current: i === 0, c, target, live: c.total.live, deleted: c.total.deleted, pending: c.total.pending, met })
       w = { start: addDays(w.start, -7), end: w.start }
@@ -773,12 +785,12 @@
     const set = settings(o.set), tm = taskMap(o.tasks, o.pieces), from = dayMs(o.weekStart, set.tz_min), to = dayMs(addDays(o.weekStart, 7), set.tz_min)
     const brands = (o.brands || []).filter((b) => !o.brandId || b.id === o.brandId)
     const out = brands.map((b) => {
-      const tg = (o.targets || {})[b.id], T = tg ? targetShare(tg, o.weekStart, addDays(o.weekStart, 7), set) : targetsOf(null), c = countRange(o.pieces, tm, b.id, from, to)
+      const tg = (o.targets || {})[b.id], T = tg ? targetShare(tg, o.weekStart, addDays(o.weekStart, 7), set) : targetsOf(null), c = countRange(o.pieces, tm, b.id, from, to, tg)
       const items = (o.pieces || []).filter((p) => p.brand_id === b.id && p.url && p.published_at && tm[p.task_id] && !tm[p.task_id].trashed_at && Date.parse(p.published_at) >= from && Date.parse(p.published_at) < to)
         .map((p) => { const t = tm[p.task_id], st = stateOf(p); return { type: typeOf(p, t), state: st, sub: subOf(t.sub) || (String(p.url).match(/\/r\/([^/]+)/i) || [])[1] || '', url: p.url, title: p.ptitle || p.title || '', text: p.body || p.snip || '', at: Date.parse(p.published_at), seq: t.seq || null, kind: t.kind } })
         .filter((x) => x.state === 'live' || (o.withDeleted && x.state === 'deleted') || x.state === 'pending')
         .sort((a, b) => a.at - b.at)
-      const types = TYPES.filter((k) => T[k] || c[k].live || c[k].deleted).map((k) => ({ type: k, name: TNAME[k], target: T[k], live: c[k].live, pending: c[k].pending, deleted: c[k].deleted, met: T[k] ? c[k].live >= T[k] : null }))
+      const types = TYPES.filter((k) => T[k] || c[k].live || c[k].deleted).map((k) => ({ type: k, name: nameFor(k, tg), target: T[k], live: c[k].live, pending: c[k].pending, deleted: c[k].deleted, met: T[k] ? c[k].live >= T[k] : null }))
       const target = TYPES.reduce((a, k) => a + T[k], 0), met = target ? TYPES.every((k) => c[k].live >= T[k]) : null
       return { id: b.id, name: b.name, code: (tg && tg.code) || '', target, live: c.total.live, pending: c.total.pending, deleted: c.total.deleted, met, types, items }
     }).filter((x) => x.target || x.items.length)
@@ -861,7 +873,7 @@
       short: res.short, capacity: { total: res.capacity.total, learned: res.capacity.learned, manual: res.capacity.manual, rows: res.capacity.rows }, wanted: res.wanted, trimmed: res.trimmed, left: res.left || [], leftText: res.leftText || [], choices: res.choicesText || '', notes: res.notes || [], rules: (res.rules || []).map(ruleText) }
   }
 
-  const ACC = { parseTarget, dayFromWords, targetText, ARRANGE, arrange, periodOf, targetShare, PNAME, MONTHS, weekReport, reportText, metBrands, problems, progress, actNow, countRange, past7, weeksBack, parseRule, activeRules, ruleText, applyRules, findBrandIn, summary, choicesOf, choicesText, parseChoices, trimTo, leftLine, TYPES, TNAME, TONE, DEF, MIN_GAP, assignParts, PART_CHARS, settings, dayOf, dayMs, addDays, dow, atTime, hhmm, weekOf, workDays, isReplyLink, typeOf, stateOf, taskMap, weekCount, targetsOf, quota, brandWeek, bufferFor, statusOf,
+  const ACC = { parseTarget, dayFromWords, targetText, ARRANGE, arrange, periodOf, targetShare, PNAME, MONTHS, weekReport, reportText, metBrands, problems, progress, actNow, countRange, past7, weeksBack, parseRule, activeRules, ruleText, applyRules, findBrandIn, summary, choicesOf, choicesText, parseChoices, trimTo, leftLine, TYPES, TNAME, TONE, DEF, MIN_GAP, assignParts, PART_CHARS, settings, dayOf, dayMs, addDays, dow, atTime, hhmm, weekOf, workDays, isReplyLink, typeOf, typeFor, nameFor, stateOf, taskMap, weekCount, targetsOf, quota, brandWeek, bufferFor, statusOf,
     learn, capacity, units, mediaOf, anchors, order, pick, sequence, brandCode, build, spreadSubs, whoFits, pickBrands, resolveChoices, withoutUsed, takeOut, bringBack, toItem, taskLabel, head, itemText, planText, renumber, check, itemState, needsPopup, snoozeUntil, alerts, evening, comsOf }
   root.ACC = ACC
   if (typeof module !== 'undefined' && module.exports) module.exports = ACC
