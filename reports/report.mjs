@@ -1080,19 +1080,24 @@ const pl2 = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
 /* ---------------- page checks: the conclusive answer for links that are "Being confirmed" ----------------
    When Reddit's data feed cannot tell (it often leaves out replies), the link itself is opened as a logged-out visitor
    (the same way the reports do it) and that answer is saved for everyone. No screenshot, a few seconds per link. */
-async function pageVerdict(page, url, kind, tag) {
+// Reddit's own message in place of the post: nobody can see the work any more
+const pageText = (page) => page.evaluate(() => (document.body ? document.body.innerText : '')).then((t) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 3000)).catch(() => '');
+async function pageVerdict(page, url, kind, tag, saved = '') {
   await openPage(page, toBase(url, BASE), tag);
+  const nothing = async (what) => { const t = await pageText(page), m = t.match(RULES.PAGE_GONE); return m ? { s: 'removed', why: 'Reddit says: ' + m[0].slice(0, 70) } : { s: 'unknown', why: what + '; the page says: ' + t.slice(0, 90) }; };
   if (kind === 'post') {
     const el = await pick(page, LAYOUTS.modern.post, 25000).catch(() => null);
-    if (!el) return { s: 'unknown', why: 'the post was not on the page' };
+    if (!el) return nothing('the post was not on the page');
     await page.waitForTimeout(500);
     const info = await readEl(el, 'post'), seen = RULES.pageSeen(info);
+    if (seen === 'unknown' && /^\[deleted\]$/i.test(info.author || '')) return String(saved || '').trim().length >= 15 // its profile is gone: is its text gone too?
+      ? { s: 'removed', why: 'the post had text when it was published and shows none now' } : { s: 'live', score: null };
     return seen === 'removed' ? { s: 'removed', why: 'the post' } : seen === 'live' ? { s: 'live', score: /^-?\d+$/.test(String(info.score)) ? +info.score : null } : { s: 'unknown', why: 'the post had no text on the page' };
   }
   const cid = commentId(page.url()) || commentId(url);
   if (!cid) return { s: 'unknown', why: 'no comment id in the link' };
   const el = await pick(page, LAYOUTS.modern.comment(cid), 25000).catch(() => null);
-  if (!el) return { s: 'unknown', why: 'the comment was not on its own page (Reddit may still be loading it)' };
+  if (!el) return nothing('the comment was not on its own page');
   await page.waitForTimeout(500);
   const info = await readEl(el, 'comment'), seen = RULES.pageSeen(info);
   if (seen === 'removed') return { s: 'removed', why: 'on the comment\'s own page' };
@@ -1106,7 +1111,7 @@ async function confirmLinks() {
   try {
     const pz = new Set(((await sb('/rest/v1/brands?select=id&paused_at=not.is.null').catch(() => [])) || []).map((b) => b.id));
     const now = new Date().toISOString();
-    rows = ((await sb('/rest/v1/pieces?select=id,kind,url,hist,published_at,brand_id,score&url=not.is.null&published_at=not.is.null&or=(and(status.eq.checking,confirm_at.is.null),and(status.in.(checking,live,removed),confirm_at.lt.' + now + '))&order=published_at.desc&limit=' + (+process.env.CONFIRM_MAX || 40))) || []).filter((r) => !pz.has(r.brand_id));
+    rows = ((await sb('/rest/v1/pieces?select=id,kind,url,hist,published_at,brand_id,score,body&url=not.is.null&published_at=not.is.null&or=(and(status.eq.checking,confirm_at.is.null),and(status.in.(checking,live,removed),confirm_at.lt.' + now + '))&order=published_at.desc&limit=' + (+process.env.CONFIRM_MAX || 40))) || []).filter((r) => !pz.has(r.brand_id));
   } catch (e) { log('page checks: the links could not be read:', String(e.message).slice(0, 120)); return 0; }
   if (!rows.length) return 0;
   log('page checks:', rows.length, 'link(s) are being confirmed');
@@ -1125,7 +1130,7 @@ async function confirmLinks() {
       await sb('/rest/v1/pieces?id=eq.' + r.id, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: { confirm_at: new Date(t0 + 10 * 60e3).toISOString() } }).catch(() => {}); // not again for 10 minutes, even if this run stops
       let v;
       for (let go = 0; go < 2; go++) { // a proxy hiccup is tried once more straight away
-      try { v = await pageVerdict(page, r.url, r.kind === 'post' ? 'post' : 'comment', 'confirm_' + r.id.slice(0, 8)); fails = 0; break; }
+      try { v = await pageVerdict(page, r.url, r.kind === 'post' ? 'post' : 'comment', 'confirm_' + r.id.slice(0, 8), r.body); fails = 0; break; }
       catch (e) { v = { s: 'unknown', why: String(e.message).split('\n')[0].slice(0, 140) }; if (e.proxy || e.blocked) { fails++; if (e.proxy && ROTATE) await rotate(); } if (!e.proxy) break; }
       }
       const hist = Array.isArray(r.hist) ? r.hist : [], t = Date.now();

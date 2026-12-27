@@ -132,6 +132,8 @@ export function pageSeen(i) {
   if (/^\[deleted\]$/i.test(String(i.author || '').trim())) return 'unknown' // only the profile is gone, no words to judge by
   return text ? 'live' : 'unknown'
 }
+// Reddit's message when the whole community or page is closed to everyone
+export const PAGE_GONE = /this community (?:has been|was|is) (?:banned|private)[^.]{0,40}|r\/\w+ (?:has been|was|is) (?:banned|private)[^.]{0,40}|page not found|sorry, this (?:post|comment) (?:was|has been) (?:removed|deleted)[^.]{0,60}/i
 export const POST_GONE_WHY = 'comment irrelevant as post was removed'
 
 /* ---------------- which work goes in a report ---------------- */

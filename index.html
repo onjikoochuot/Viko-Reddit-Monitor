@@ -3795,7 +3795,7 @@ async function rqFiles(list){const q=RQ();q.parsing=true;q.msg='Reading...';rqDr
  q.parsing=false;q.msg=notes.join(' | ')+(q.rows.length?'':'. No Reddit links were found. Check that the file has the post link and the comment link.');rqDraw()}
 /* The shared report rules (reports/rules.js): the same pairing, Nairobi dates and live/deleted rule as the report worker
    and the checker. Loaded once; until it has loaded, the older built-in rules below are used. */
-let RR=null;const RR_V='36';
+let RR=null;const RR_V='37';
 function rrGet(){return RR?Promise.resolve(RR):import('./reports/rules.js?v='+RR_V).then(m=>(RR=m)).catch(e=>{console.warn('report rules not loaded',e);return null})}
 /* The brand's tasks and links, read fresh from the database (not from what this page loaded earlier), so work added or
    imported since the page was opened is included, with its latest status. */
