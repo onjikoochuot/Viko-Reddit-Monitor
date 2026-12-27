@@ -486,6 +486,16 @@ async function apiCard(postUrl, commentUrl, pid) { // asks the website's reddit-
     const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch {}
     if (!r.ok && !j) { log('typed copy: function answered', r.status, t.slice(0, 120)); return null; }
     if (!j || j.ok === false) { log('typed copy not possible:', (j && (j.message || j.code)) || r.status); return null; }
+    // the comments reply often leaves out the post's text: ask for the post in full (the function's 'read' request)
+    if (j.post && !j.post.selftext) {
+      try {
+        const r2 = await fetch(SB + '/functions/v1/reddit-api', { method: 'POST', signal: ac.signal,
+          headers: { 'Content-Type': 'application/json', apikey: SERVICE, Authorization: 'Bearer ' + SERVICE },
+          body: JSON.stringify({ op: 'read', url: postUrl, pages: 1 }) });
+        const full = await r2.json();
+        if (full && full.ok && full.post && full.post.selftext) j.post = { ...j.post, selftext: full.post.selftext };
+      } catch (e) { log('typed copy: the full post was not available:', String(e.message).slice(0, 100)); }
+    }
     return j;
   } catch (e) { log('typed copy not possible:', String(e.message).slice(0, 100)); return null; }
   finally { clearTimeout(tm); }
