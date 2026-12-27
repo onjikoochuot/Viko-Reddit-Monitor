@@ -412,11 +412,237 @@
     }
     return out
   }
+  // ---------- reports made by tools ("Reddit Opportunities Report", lead lists, monitoring alerts, exported PDFs) ----------
+  // Each item has a post link, facts about it (why it was chosen, score, upvotes...) and a suggested reply. Only the reply is the comment:
+  // the reasons go into the note for the writer, and page headers, footers, buttons and dates are left out. Read by structure:
+  // labels are known by meaning, and a label nobody listed is known because the same words come back in every item.
+  const R_ADJ = '(?:the|your|our|a|an|my|full|final|ready|ready[- ]to[- ](?:post|use|paste|go)|copy[- ]ready|copy[- ]paste|suggested|suggestion|recommended|proposed|draft|drafted|generated|ai|ai[- ](?:generated|written|drafted|suggested)|sample|example|possible|best|natural|helpful|tailored|custom|personali[sz]ed|optimi[sz]ed|reddit|engagement|public|short|long|main|alternative|alternate|first|second|third|fourth|brand|branded|expert|value[- ]first|non[- ]promotional|soft|promotional|written|approved|complete|actual)'
+  const R_REPLY = new RegExp('^(?:' + R_ADJ + '\\s+)*(?:(?:reply|response|answer|comment|draft)|(?:' + R_ADJ + '\\s+)(?:replies|text|copy|message|content|wording|script|post reply|post comment))(?:\\s+(?:draft|text|copy|idea|suggestion|option|version|content|template|body|to\\s+(?:post|use|paste|leave|copy|submit)|for\\s+(?:this|the)\\s+(?:thread|post|discussion|conversation|user)|generated|below))*(?:\\s*#?\\s*(?:\\d{1,2}|[a-e]))?(?:\\s*[(\\[][^)\\]]{1,60}[)\\]])?$', 'i')
+  const R_SAY = /^(?:what (?:to|you (?:can|could|should)) (?:say|post|write|reply|comment)|how (?:to|you (?:can|could|should)) (?:reply|respond|answer)|(?:say|post|paste|use|copy|write|reply with|respond with|comment with|copy and paste)(?: and (?:post|paste))? (?:this|the following|these words)(?: (?:reply|comment|response|text|answer))?|here(?:'|’)?s (?:the|a|your) (?:suggested |draft |sample )?(?:reply|comment|response|answer))$/i
+  const R_OP = /^(?:(?:the )?original (?:post|thread|question|comment|content|text|poster|message)(?: (?:text|content|body|title|summary|excerpt))?|op(?:'s|’s)?(?: (?:post|question|text|comment|message|asks?|says?))?|(?:thread|post|user(?:'s|’s)?) (?:content|text|question|message|body|summary|excerpt|preview|snippet|description|context|details|stats|age|date|author|score|type|flair|status)|excerpt|snippet|preview|quote|what (?:they|the user|op|the poster) (?:asks?|asked|said|says|wants?|needs?|is asking))$/i
+  const R_STRONG = /^(?:why|reason|reasoning|rationale|relevance|relevancy|relevant|fit|brand fit|match|intent|sentiment|opportunity|confidence|priority|risk|upvotes?|score|engagement|generated|exported|discovered|found|matched|keywords?|summary|context|analysis|insight|visibility|buyer|purchase|lead)\b/i
+  const R_WHY = /^(?:why|reason|rationale|relevan|opportunity|fit|brand fit|context|justification|explanation|match|analysis|summary|buyer intent)/i
+  const R_AFTER = /^(?:tips?|posting tips?|next steps?|best time|when to post|notes?|warnings?|important|follow[- ]?up|metrics|tone|account|recommended account|cta|disclaimer|guidelines?|rules?|status|date|posted|author|tags?|risks?)\b/i
+  const R_META = /^(?:why|reason|reasoning|rationale|relevance|relevancy|relevant|fit|brand|match|matched|intent|sentiment|context|summary|overview|about|background|analysis|insights?|explanation|justification|description|details|opportunity|strategy|goal|objective|angle|approach|tone|voice|style|persona|keywords?|tags?|topics?|theme|status|state|priority|urgency|score|rating|confidence|risk|warnings?|rules?|guidelines?|upvotes?|votes?|points|comments|comment count|number of|replies|reply count|engagement|views|reach|traffic|visibility|posted|published|created|found|discovered|detected|generated|exported|updated|date|time|age|author|poster|op|user|username|category|type|kind|source|platform|channel|competitors?|mentions?|pain points?|problem|need|audience|target|buyer|purchase|lead|funnel|stage|search volume|volume|rank|ranking|google|ai|seo|difficulty|best time|when|timing|next steps?|action|actions|cta|call to action|tips?|notes?|account|karma|important|reminder|how|do|don.?t|disclaimer|store|website|product|products|company|client|language|country|location|region|flair|metrics|stats|key|expected|estimated|potential|recommended (?:account|time|approach|action|tone|next)|suggested (?:account|time|approach|action|tone|next|angle)|posting|promotion|self[- ]promo|link policy|id|ref|url status|assigned|owner|due|review|approval|what|who|where)\b/i
+  const R_SUB = /^(?:(?:target|suggested|recommended|best|the)\s+)?(?:subreddit|sub|community|subreddit name|sub-?reddit)$/i
+  const R_LINK = /^(?:(?:the|reddit|original|source|direct|full|target|open|view|go to|visit|see|read|reply to|reply on|comment on|respond to|answer|this|permalink to)\s+)*(?:(?:thread|post|discussion|conversation|question|opportunity|comment|reddit)\s*)?(?:(?:link|url|permalink|address)|thread|post|discussion|conversation|on reddit|in reddit|here|source)(?:\s+(?:link|url|on reddit|here))?$/i
+  const R_TITLE = /^(?:(?:thread|post|discussion|question|original|reddit)\s+)*(?:title|headline|subject|question|topic)$/i
+  const R_BTN = /^(?:copy(?: (?:reply|comment|text|link|response|to clipboard))?|copied!?|approve|reject|dismiss|skip|ignore|edit(?: (?:reply|comment|draft))?|regenerate|rewrite|view(?: (?:thread|post))?(?: on reddit| in reddit)?|open(?: (?:thread|post))?(?: on reddit| in reddit)?|mark as (?:done|posted|read|complete)|share|save|delete|archive|show (?:more|less)|read more|see more|expand|collapse|pending(?: review| approval)?|awaiting (?:review|approval)|approved|new|not started|draft saved)$/i
+  const R_INSTR = /^(?:\(|\[|\*|note:?\s*|tip:?\s*|reminder:?\s*)*(?:(?:post|publish|submit|comment|reply|use|share)\s+(?:this\s+)?(?:from|with|using|as|via)\s+(?:a|an|your|the|one)\b.{0,80}\b(?:account|profile|karma|user)\b[^.!?\n]{0,80}|(?:edit|adjust|personali[sz]e|review|check|tweak|adapt|rewrite|customi[sz]e|read)\s+(?:this|it|the|before|and)\b.{0,90}\b(?:before (?:posting|you post|publishing)|to (?:match|fit|suit) your (?:voice|tone|style|brand))|(?:do not|don'?t|don’t|avoid|never)\s+(?:post|include|add|use|copy|paste)\b.{0,70}\b(?:links?|word for word|as[- ]is|verbatim|same account)\b[^.!?\n]{0,50}|(?:use|log ?in (?:to|with))\s+(?:your|the|an?)\s+(?:own|main|official|brand|aged|personal|other|different|second)\s+(?:\w+\s+)?account\b[^.!?\n]{0,50}|(?:it |this (?:reply|comment) )?mentions? (?:the|your) (?:store|brand|product|company|site)\b.{0,40}|(?:copy|paste)\b.{0,30}\b(?:below|this (?:reply|comment|text)).{0,30}|\d+ (?:characters|words)(?:\s*[·|,]\s*\d+ (?:characters|words))?)\s*[.!]?(?:\)|\]|\*)*$/i
+  const LISTLN = /^\s*(?:[-*•▪◦·]|\d{1,2}[.)]|[a-z][.)])\s+\S/i
+  const labelText = (x) => S(x).replace(/^[^A-Za-z0-9]+/, '').replace(/[\s:：—–-]+$/, '').replace(/\s+/g, ' ').trim()
+  function roleOf(k, v) { // what a label means: reply | meta | sub | link | title | ''
+    k = labelText(k); if (!k || k.length > 70) return ''
+    if (threadIn(v) && /^\s*\S+\s*$/.test(S(v)) && (R_LINK.test(k) || R_OP.test(k) || R_TITLE.test(k) || /\b(?:thread|post|link|url|discussion)\b/i.test(k))) return 'link'
+    if (R_SUB.test(k)) return 'sub'
+    if (R_TITLE.test(k)) return 'title'
+    if (R_OP.test(k)) return 'meta'
+    if (R_LINK.test(k) && !S(v).trim() && !R_REPLY.test(k)) return 'link'
+    if (R_REPLY.test(k) || R_SAY.test(k)) return /^comment$/i.test(k) && /^\s*\d+\s*$/.test(S(v)) ? 'meta' : 'reply'
+    if (R_META.test(k) && k.split(' ').length <= 8) return 'meta'
+    return ''
+  }
+  // page headers and footers of a printed or exported page, buttons and "generated by" lines
+  function dropFurniture(L) {
+    const norm = (l) => l.trim().toLowerCase().replace(/\d+/g, '#').replace(/\s+/g, ' '), cnt = {}
+    L.forEach((l) => { const n = norm(l); if (n) cnt[n] = (cnt[n] || 0) + 1 })
+    const isF = L.map((l) => {
+      const x = l.trim(); if (!x) return false
+      if (/^(?:page\s*)?\d{1,3}\s*(?:of|\/)\s*\d{1,3}$/i.test(x) || /^page\s+\d{1,3}$/i.test(x) || /^[-–—]\s*\d{1,3}\s*[-–—]$/.test(x)) return true
+      if (/^\d{1,4}[\/.-]\d{1,2}[\/.-]\d{2,4},?\s+\d{1,2}[:.]\d{2}(?::\d{2})?(?:\s*[AP]\.?M\.?)?(?:\s+\S.*)?$/i.test(x) && (/\s[AP]\.?M\.?\s+\S/i.test(x) || cnt[norm(l)] > 1 || x.length < 26)) return true
+      if (/^(?:https?:\/\/)\S+(?:\s+(?:page\s*)?\d{1,3}\s*(?:\/|of)\s*\d{1,3})$/i.test(x) && !threadIn(x)) return true
+      if (/^(?:https?:\/\/)\S+$/i.test(x) && !/reddit\.com|redd\.it/i.test(x) && cnt[norm(l)] > 1 && /admin|dashboard|\/app\b|\/apps\/|export|report|localhost/i.test(x)) return true
+      if (/^(?:(?:report )?(?:generated|exported|created|powered|prepared|produced|made) (?:by|with|using|via|from)\b.{2,80}|©.*|copyright\b.*|confidential\b.{0,60}|all rights reserved.*)$/i.test(x)) return true
+      return false
+    })
+    let any = 0; isF.forEach((f) => { if (f) any++ })
+    const base = isF.slice(), nearF = (i) => { for (const d of [-1, 1]) { let j = i + d; while (j >= 0 && j < L.length && !L[j].trim()) j += d; if (j >= 0 && j < L.length && base[j]) return true } return false }
+    const hits = {}; L.forEach((l, i) => { if (l.trim() && !base[i] && nearF(i)) hits[norm(l)] = (hits[norm(l)] || 0) + 1 })
+    L.forEach((l, i) => { // a running title on every page, right next to the footer line
+      const n = norm(l), x = l.trim(); if (base[i] || !x || cnt[n] < 2 || !(hits[n] >= 2) || hits[n] < (cnt[n] > 3 ? cnt[n] - 1 : cnt[n]) || !nearF(i) || threadIn(l) || x.length > 90 || LISTLN.test(l) || /[.!?,;:]$/.test(x)) return
+      if (!roleOf(l) && !/^\/?r\//i.test(x)) isF[i] = true
+    })
+    const out = []
+    L.forEach((l, i) => { if (isF[i]) { if (out.length) out[out.length - 1] = { t: out[out.length - 1].t, brk: true }; return } out.push({ t: l, brk: false }) })
+    // a page break in the middle of a sentence: no empty line there
+    for (let i = 1; i < out.length; i++) if (out[i - 1].brk) {
+      let a = i - 1, b = i; while (a >= 0 && !out[a].t.trim()) a--; while (b < out.length && !out[b].t.trim()) b++
+      if (a >= 0 && b < out.length && b - a > 1 && /[a-z0-9,’'"-]$/i.test(out[a].t.trim()) && /^[a-z]/.test(out[b].t.trim())) { out.splice(a + 1, b - a - 1); i = a + 1 }
+    }
+    return { lines: out.map((o) => o.t), dropped: any }
+  }
+  // lines broken by the width of a PDF page are put back together; real paragraphs and lists stay apart
+  function docWrap(L) {
+    let w = 0, n = 0; const len = []
+    L.forEach((l, i) => { const x = l.trim(), y = S(L[i + 1]).trim(); if (x.length > 45 && x.length < 190 && y && !/^https?:|reddit\.com/i.test(y) && !/reddit\.com/i.test(x) && /[a-z0-9,;’'&(-]$/i.test(x) && /^[a-z(]/.test(y)) { w++; len.push(x.length) } if (x.length > 200) n++ })
+    if (!w || n > w) return 0
+    len.sort((p, q) => p - q); return len[Math.floor(len.length * 0.2)]
+  }
+  function unwrap(text, width) {
+    if (!width) return text
+    const L = S(text).split('\n'), out = []
+    L.forEach((l) => {
+      const x = l.trim(), p = out.length ? out[out.length - 1] : ''
+      if (out.length && x && p.trim() && !LISTLN.test(l) && (!/:$/.test(p.trim()) || /^[a-z(]/.test(x))) {
+        const lastLn = p.split('\u0001').pop()
+        if (lastLn.length >= width * 0.8 || (/^[a-z(]/.test(x) && !/[.!?…:]["”’)]*$/.test(p.trim()) && lastLn.length > 12)) { out[out.length - 1] = p + '\u0001' + x; return }
+      }
+      out.push(l.replace(/\s+$/, ''))
+    })
+    return out.join('\n').replace(/-\u0001(?=[a-z])/g, '-').replace(/\u0001/g, ' ')
+  }
+  const R_HEAD = /^\s*(?:#+\s*)?(?:[^\w\s"'“‘(\[<]+\s*)?(?:(reddit (?:opportunity|thread|post|lead)|opportunity|thread|post|lead|result|item|task|mention|conversation|discussion|match|idea|suggestion|alert|recommendation|target|hit|finding|entry|case)\s*)?(?:#|no\.?\s*)?(\d{1,3})(?:\s*(?:of|\/)\s*\d{1,3})?\s*([.):|\]\-–—]*)\s*(.*)$/i
+  function headOf(l) { const m = S(l).match(R_HEAD); if (!m) return null; if (!m[1] && !m[3] && !/^\s*#\s*\d/.test(l)) return null; if (!m[1] && /^\d/.test(m[4]) && !/^\s*\d+[.)]\s/.test(l)) return null; return { n: +m[2], w: S(m[1]).toLowerCase() || (/^\s*#\s?\d/.test(l) ? '#' : ''), rest: S(m[4]).trim() } }
+  const cutDate = (x) => S(x).replace(/\s*[(|·–—-]?\s*\b(?:generated|found|posted|created|added|discovered|updated|detected)\s*(?:on|:)?\s+(?:[A-Z][a-z]{2,8}\.?\s+\d{1,2},?\s*\d{2,4}|\d{1,4}[\/.-]\d{1,2}[\/.-]\d{1,4}|\d+\s*\w+\s+ago|today|yesterday)\s*\)?\s*$/i, '').trim()
+  function reportPlan(src, learned, opt) {
+    if (!RTHREAD.test(src)) return null
+    // one label or link per line: "Subreddit: r/x Thread: https://...", "| Score | 87 |", "[Title](https://reddit...)"
+    let s = S(src).replace(/\r/g, '').replace(/\f/g, '\n').replace(/[\u200b\u200e\u200f\ufeff]/g, '').replace(/\u00a0/g, ' ').replace(/\*\*|__/g, '').replace(/^\s*```.*$/gm, '')
+      .replace(/\[([^\[\]\n]{0,300}(?:\[[^\]\n]{1,40}\][^\[\]\n]{0,300})?)\]\((https?:\/\/[^\s)]*reddit\.com\/r\/[^\s)]+)\)/gi, (a, t, u) => /reddit\.com/.test(t) || roleOf(t) === 'link' ? '\n' + u + '\n' : t + '\n' + u + '\n')
+      .replace(/^[ \t]*\|[ \t]*([^|\n]{2,60}?)[ \t]*\|[ \t]*([^|\n]*?)[ \t]*\|?[ \t]*$/gm, (a, k, v) => /^[-: ]+$/.test(k) ? '' : k.replace(/:$/, '') + ': ' + v)
+      .replace(/^([^\t\n]{2,40}?):?\t+([^\t\n]+)$/gm, (a, k, v) => roleOf(k, v) ? k + ': ' + v : a)
+      .replace(/^(.*?reddit\.com\/r\/\S+\/comments\/\S+)[ \t]+(?=\S)/gim, '$1\n')
+    s = s.split('\n').map((l) => l.length < 400 && /reddit\.com\/r\/|(?:^|\s)\/?r\/\w/i.test(l) && /:/.test(l) ? l.replace(/(:[ \t]*\S[^\n]*?)[ \t]+(?:[·|•][ \t]*)?(?=(?:thread|post|link|url|subreddit|thread link|post link|thread url|post url|permalink|upvotes|comments|score|author|posted|source)[ \t]*:[ \t]*\S)/gi, '$1\n') : l).join('\n')
+    const F = dropFurniture(s.split('\n')), L = F.lines.filter((l) => !R_BTN.test(labelText(l)) || roleOf(l) === 'reply' && !/^copy\b/i.test(labelText(l)))
+    // the label of every line, and how often each label comes back
+    const wide = docWrap(L)
+    const after = (i) => { for (let j = i + 1; j <= i + 2 && j < L.length; j++) if (S(L[j]).trim()) return threadIn(L[j]) && /^\s*\S+\s*$/.test(L[j]) ? L[j] : ''; return '' }
+    const seen = {}, lab = L.map((l, i) => {
+      const x = l.trim(); if (!x || WA.test(l)) return null
+      const c = x.match(/^([^:：\n]{2,70}?)\s*[:：]\s*(.*)$/), u = threadIn(x)
+      if (LISTLN.test(l) && !u && !(c && roleOf(c[1], c[2]))) return null
+      if (c && !/^https?$/i.test(c[1]) && !/https?$/i.test(c[1])) { const k = labelText(c[1]); if (!k || k.split(' ').length > 9 || /[.!?]\s/.test(c[1])) return null; const o = { k: k.toLowerCase().replace(/\d+/g, '#'), role: roleOf(k, S(c[2]).trim() ? c[2] : after(i)), v: c[2], colon: true }; if (!o.role && !/^[A-Z0-9]/.test(k)) return null; seen[o.k] = (seen[o.k] || 0) + 1; return o }
+      if (u || x.length > 70 || /[.!,;]$/.test(x) || headOf(l) && !roleOf(x)) return null
+      const k = labelText(x), role = roleOf(k, after(i)), n = k.split(' ').length
+      if (n > 7 || /^\/?r\//i.test(x) || (wide && role !== 'reply' && /^[a-z]/.test(x) && S(L[i - 1]).trim().length >= wide * 0.8)) return null
+      const dash = !role && x.match(/^(.{3,40}?)\s+[—–|-]\s+(.+)$/), r2 = dash ? roleOf(dash[1]) : ''
+      const o = { k: (r2 ? labelText(dash[1]) : k).toLowerCase().replace(/\d+/g, '#'), role: role || r2, v: r2 === 'meta' ? dash[2] : '', colon: false }; if (!/^[A-Z0-9]/.test(k) && !role) return null
+      seen[o.k] = (seen[o.k] || 0) + 1; return o
+    })
+    // a line that only happens to begin with such words, because the page was too narrow: "...the first week. / Why this works: you..."
+    const clean = {}, tight = (i) => !!wide && S(L[i - 1]).trim().length >= wide * 0.8 && !!lab[i] && !!S(lab[i].v).trim()
+    lab.forEach((o, i) => { if (o && !tight(i)) clean[o.k] = (clean[o.k] || 0) + 1 })
+    // the lines with a post link
+    const link = L.map((l, i) => { const u = threadIn(l); if (!u) return ''; const rest = words(l.replace(/\S*reddit\.com\/\S*/i, ' ').replace(/^[^:]{0,60}:/, ' ')); return rest.length <= 3 || (lab[i] && lab[i].role === 'link') || headOf(l) ? u : '' })
+    const at = []; link.forEach((u, i) => { if (u && !(at.length && link[at[at.length - 1]] === u)) at.push(i) })
+    if (!at.length) return null
+    const real = (i, inReply) => { // is the label on line i really a label here?
+      const o = lab[i]; if (!o || /^(?:full )?(?:disclosure|disclaimer)$/.test(o.k)) return ''
+      // one item: its reason was already given, so "Why this works: ..." inside the reply is part of the reply
+      if (at.length < 2 && inReply && o.role === 'meta' && S(o.v).trim() && /^why\b/.test(o.k) && lab.slice(0, i).some((p) => p && p.role === 'meta' && R_WHY.test(p.k))) return ''
+      const full = tight(i)
+      if (full && (at.length < 2 ? inReply && !(R_AFTER.test(o.k) && /[.!?]$/.test(S(L[i - 1]).trim())) : (clean[o.k] || 0) < at.length * 0.6 && seen[o.k] < at.length * 0.9)) return ''
+      const often = seen[o.k] >= (at.length < 2 ? 1 : Math.max(2, at.length * 0.5)), strong = R_STRONG.test(o.k)
+      if (o.role) { if (o.role === 'link' && !o.colon && !link.slice(i + 1, i + 3).some(Boolean)) return ''; if (!inReply) return o.colon || often || strong || o.role === 'reply' ? o.role : ''; return (at.length > 1 ? often : strong || R_AFTER.test(o.k) || (o.role === 'meta' && !S(o.v).trim() && o.colon) || (o.role !== 'meta' && !(/^(?:answer|comment|reply|response|draft)$/.test(o.k) && o.v))) ? o.role : '' }
+      return at.length > 1 && o.k.split(' ').length <= 6 && seen[o.k] >= 2 && seen[o.k] >= at.length * 0.6 && (!inReply ? o.colon || !S(L[i - 1]).trim() || (seen[o.k] >= at.length && (/[.!?]$/.test(S(L[i - 1]).trim()) || link[i - 1] || (lab[i - 1] && lab[i - 1].colon && lab[i - 1].role))) : seen[o.k] >= at.length && !full && words(o.v).length <= 4 && !/^disclosure$/.test(o.k)) ? 'other' : ''
+    }
+    const reporty = L.some((l, i) => lab[i] && lab[i].role === 'meta' && R_STRONG.test(lab[i].k)) || F.dropped >= 2 || lab.some((o) => o && o.role === 'meta' && seen[o.k] >= 2 && at.length > 1)
+    const hasReply = lab.some((o) => o && o.role === 'reply')
+    if (!reporty && !(hasReply && (wide || lab.some((o) => o && o.role === 'reply' && (o.colon ? R_SAY.test(o.k) && !lblField(o.k, learned, 'some words here') : !NCL.test(o.k) && !NCV.test(o.k))) || (at.length > 1 && lab.filter((o) => o && o.role === 'reply' && seen[o.k] >= at.length).length === at.length && !L.some((l) => /^\s*(?:#+\s*)?(?:task|step|item)\s*#?\s*\d/i.test(l))) || F.dropped || L.length < F.lines.length || /^[ \t]*\|.*reddit\.com\/r\//im.test(src) || L.some((l) => R_INSTR.test(l.trim()) || (headOf(l) && headOf(l).rest.length > 3 && !/^\(?\/?r\/\w+\)?$/i.test(headOf(l).rest)))))) return null
+    // where each item starts: numbered headings that each own a link, else the first label after the reply before it
+    const heads = []; let want = null, from = 0
+    // the r/name line that stands just above belongs to the item too
+    const upSub = (q, lo) => { let b = q; while (b - 1 > lo && !L[b - 1].trim()) b--; return b - 1 > lo && /^\s*\/?r\/\w+\s*$/i.test(L[b - 1]) ? b - 1 : q }
+    const firstReply = L.findIndex((l, i) => real(i, false) === 'reply'), linkLast = firstReply >= 0 && firstReply < at[0]
+    const inList = (i) => { const h = headOf(L[i]), p = i + 1 < L.length && headOf(L[i + 1]), q = i > 0 && headOf(L[i - 1]); return !h.w && ((p && !p.w && p.n === h.n + 1) || (q && !q.w && q.n === h.n - 1)) }
+    const near = (i) => { let n = 0; for (let j = i + 1; j < L.length && n < 4; j++) { if (!L[j].trim()) continue; n++; if (link[j] || (lab[j] && lab[j].role)) return true } return !!link[i] }
+    const cand = L.map((l, i) => (lab[i] && lab[i].role && lab[i].colon && lab[i].v && !/^\s*(?:#+\s*)?\d/.test(l) && !headOf(l) ? null : headOf(l) && !inList(i) ? headOf(l) : null))
+    for (let a = 0; a < at.length; a++) {
+      const lo = heads.length ? Math.max(heads[heads.length - 1] + 1, from) : 0; let best = -1, soft = -1
+      for (let i = lo; i <= at[a]; i++) if (cand[i] && (want == null ? cand[i].n <= 1 || a === 0 : cand[i].n === want) && (!heads.length || cand[i].w === cand[heads[0]].w)) { let rp = false; for (let q = lo; q < i; q++) if (real(q, false) === 'reply') { rp = true; break } if (!rp) soft = i; if (near(i)) { best = i; if (want == null) break } }
+      const h = best >= 0 ? best : soft; if (h < 0) break
+      heads.push(h); want = cand[h].n + 1; from = at[a] + 1
+    }
+    let starts
+    if (heads.length === at.length) starts = heads
+    else {
+      starts = [0]
+      // the next line with the label the first item begins with (it can come twice in one item, before the link)
+      const startAt = (f0, q, a) => { const k0 = lab[f0].k, c0 = lab.filter((o, i) => o && o.k === k0 && i >= f0 && i <= at[0]).length, hit = []; for (let i = q; i <= at[a]; i++) if (lab[i] && lab[i].k === k0) hit.push(i); return hit.length ? hit[Math.max(0, hit.length - c0)] : q }
+      for (let a = 1; a < at.length; a++) {
+        if (linkLast) { starts.push(at[a - 1] + 1); continue }
+        let r = -1; for (let i = at[a - 1] + 1; i < at[a]; i++) if (real(i, false) === 'reply') { r = i; break }
+        if (r < 0) { // no known word for the reply: the label every item begins with
+          const f0 = lab.findIndex((o, i) => o && i <= at[0] && seen[o.k] >= at.length * 0.6 && real(i, false)); let q = at[a - 1] + 1
+          if (f0 >= 0) q = startAt(f0, q, a)
+          starts.push(upSub(q, at[a - 1])); continue
+        }
+        let j = r + 1; while (j < at[a] && !/^\s*[-=_*]{3,}\s*$/.test(L[j]) && !['meta', 'sub', 'link', 'title', 'other'].includes(real(j, true)) && !/^\s*\/?r\/[A-Za-z0-9_]+\s*$/i.test(L[j])) j++
+        // facts that come after the reply still belong to the item before, when the first item of the list does not start with them
+        const first = lab.findIndex((o, i) => o && i <= at[0] && seen[o.k] >= at.length * 0.6 && ['meta', 'sub', 'link', 'title', 'other'].includes(real(i, false)))
+        if (first >= 0) j = startAt(first, j, a)
+        const up = (q) => { while (q - 1 > r + 1 && L[q - 1].trim() && (/^\s*\/?r\/\w+\s*$/i.test(L[q - 1]) || (headOf(L[q - 1]) && headOf(L[q - 1]).w) || (S(L[q - 2]).trim() === '' && L[q - 1].trim().length < 200 && !LISTLN.test(L[q - 1]) && !/[.]$/.test(L[q - 1].trim())))) q--; return q }
+        starts.push(upSub(up(j), r + 1))
+      }
+    }
+    const width = wide, tasks = [], parts = []
+    for (let a = 0; a < at.length; a++) {
+      const lo = starts[a], hi = a + 1 < starts.length ? starts[a + 1] : L.length
+      const h = heads.length === at.length ? headOf(L[lo]) : null
+      const t = newTask({ thread: link[at[a]], report: true }); if (h) { t.num = String(h.n); t.label = 'Task ' + h.n } if (isReplyLink(t.thread)) t.reply = true
+      const sec = []; let cur = { role: h ? 'title' : 'other', k: '', t: h && h.rest && !threadIn(h.rest) ? [h.rest] : [] }; sec.push(cur)
+      for (let i = h ? lo + 1 : lo; i < hi; i++) {
+        const l = L[i], inR = cur.role === 'reply'
+        if (i === at[a] || (link[i] && link[i] === t.thread)) { cur = { role: 'other', k: '', t: [] }; sec.push(cur); continue }
+        if (/^\s*[-=_*]{3,}\s*$/.test(l)) { if (inR) { cur = { role: 'other', k: '', t: [] }; sec.push(cur) } continue }
+        const sm = l.trim().match(/^\/?r\/([A-Za-z0-9_]{2,21})\/?$/i); if (sm && !inR) { if (!t.sub) t.sub = sm[1]; if (cur.role === 'title') { cur = { role: 'other', k: '', t: [] }; sec.push(cur) } continue }
+        const r = real(i, inR)
+        if (r) {
+          const o = lab[i]
+          if (r === 'sub') { if (S(o.v).trim() && !t.sub) t.sub = cleanSubs(/^\/?r\//i.test(S(o.v).trim()) ? o.v : 'r/' + S(o.v).trim().split(/\s/)[0]); cur = { role: S(o.v).trim() ? 'other' : 'sub', k: o.k, t: [] } }
+          else cur = { role: r, k: o.k, t: S(o.v).trim() ? [o.v] : [] }
+          sec.push(cur); continue
+        }
+        if (cur.role === 'sub' && l.trim()) { if (!t.sub) t.sub = cleanSubs(/^\/?r\//i.test(l.trim()) ? l : 'r/' + l.trim()); cur = { role: 'other', k: '', t: [] }; sec.push(cur); continue }
+        cur.t.push(l)
+      }
+      parts.push({ t, sec })
+    }
+    const txt = (x) => unwrap(x.t.join('\n').replace(/^\s*\n|\s+$/g, ''), width).trim()
+    // no known word for the reply in any item: the label that every item has, the last one of them (the longest when equal)
+    let own = ''
+    if (!parts.some((p) => p.sec.some((x) => x.role === 'reply'))) {
+      const c = {}; parts.forEach((p) => p.sec.forEach((x, i) => { if (x.role === 'other' && x.k && words(txt(x)).length >= 4) { const o = c[x.k] || (c[x.k] = { n: 0, at: 0, len: 0 }); o.n++; o.at += i / p.sec.length; o.len += txt(x).length } }))
+      const ks = Object.keys(c).filter((k) => parts.length > 1 && c[k].n >= parts.length * 0.8); ks.sort((x, y) => (c[y].at / c[y].n - c[x].at / c[x].n) || c[y].len - c[x].len); own = ks[0] || ''
+    }
+    for (const { t, sec } of parts) {
+      if (own) sec.forEach((x) => { if (x.role === 'other' && x.k === own) x.role = 'reply' })
+      let rs = sec.filter((x) => x.role === 'reply' && txt(x))
+      if (!rs.length) { // no known word for the reply: the longest text of a label that comes back in every item, else the words after the link
+        const pool = sec.filter((x) => x.role === 'other' && words(txt(x)).length >= 8), kk = pool.filter((x) => x.k); const best = (kk.length ? kk : pool.slice(-1)).sort((x, y) => txt(y).length - txt(x).length)[0]
+        if (best) { best.role = 'reply'; rs = [best]; if (at.length < 2 || !best.k) t.flags.push({ k: 'check', m: 'The report does not say which words are the reply. Check it.' }) }
+      }
+      const notes = []
+      rs.forEach((x) => {
+        let ls = x.t.slice(); while (ls.length && !ls[0].trim()) ls.shift()
+        for (let g = 0; g < 3 && ls.length; g++) { // a line for the poster before the words ("Post from an account with some karma")
+          let n = 1, line = ls[0].trim(); if (!R_INSTR.test(line) && ls[1] && R_INSTR.test(line + ' ' + ls[1].trim())) { n = 2; line += ' ' + ls[1].trim() }
+          if (!R_INSTR.test(line)) break
+          notes.push(line); ls = ls.slice(n); while (ls.length && !ls[0].trim()) ls.shift()
+        }
+        while (ls.length && (!ls[ls.length - 1].trim() || R_INSTR.test(ls[ls.length - 1].trim()))) { const z = ls.pop().trim(); if (z && !/^\d/.test(z)) notes.push(z) }
+        if (ls.filter((l) => l.trim()).length && ls.every((l) => !l.trim() || /^\s*>/.test(l))) ls = ls.map((l) => l.replace(/^\s*>\s?/, ''))
+        const r = pullNotes(unwrap(ls.join('\n'), width)); if (r.note) notes.push(r.note)
+        const body = unq(r.text); if (body) t.pieces.push({ kind: 'comment', body, links: [] })
+      })
+      const ti = sec.filter((x) => x.role === 'title').map((x) => cutDate(unwrap(x.t.filter((l) => l.trim()).join('\n'), width || 60).replace(/\s*\n\s*/g, ' '))).filter(Boolean)[0]
+      const why = sec.filter((x) => x.role === 'meta' && R_WHY.test(x.k)).map(txt).filter(Boolean).sort((x, y) => y.length - x.length)[0]
+      t.note = [ti && ti.length < 320 ? 'The post: ' + ti : '', why ? 'Why this post: ' + why.replace(/\s*\n\s*/g, ' ') : '', ...notes].filter(Boolean).join('\n')
+      if (!t.sub) t.sub = subOfLink(t.thread)
+      const tm = t.pieces.map((p) => p.body.match(/\b(?:part of|from|with|at|on|for)\s+(?:the\s+)?([A-Z][\w&'’ ]{1,30}?)\s+team\b/)).find(Boolean), bn = tm && extraBrands(opt).find((b) => S(b.name).toLowerCase() === tm[1].toLowerCase())
+      if (bn) { t.brandCode = bn.code; t.brandName = S(bn.name) }
+      tasks.push(t)
+    }
+    if (!tasks.some((t) => t.pieces.length)) return null
+    return tasks
+  }
   const unq = (b) => { const q = S(b).trim(), m1 = q.match(/^(["“”„«])([\s\S]*)(["“”»])$/); return m1 && !/["“”„«»]/.test(m1[2]) ? m1[2].trim() : q }
   function parseText(s, opt) {
     opt = opt || {}
     const shaped = shapePlan(S(s).replace(/\r/g, '').replace(/\*\*|__/g, ''), opt.label)
     if (shaped) { shaped.forEach(mediaOut); return shaped }
+    const rep = reportPlan(s, opt.label, opt)
+    if (rep) { rep.forEach(mediaOut); return rep }
     s = bareLabels(S(s).replace(/\r/g, '').replace(/\*\*|__/g, ''))
     const learned = opt.label
     const tasks = [], byKey = {}, byItem = {}
@@ -508,7 +734,7 @@
       const ls = S(x._loose).trim(); delete x._loose
       if (!ls || x.pieces.length || !x.thread) return
       const a = ls.split('\n'), rest = a.slice(1).join('\n').trim(), f = firstLabel(a[0], rest, learned, {})
-      if (f && !f.stop) { x.pieces.push({ kind: 'comment', body: ((f.inline ? f.inline + '\n' : '') + rest).trim(), links: [] }); if (f.note) x.note = (x.note ? x.note + '\n' : '') + f.note }
+      if (f && !f.stop) { x.pieces.push({ kind: 'comment', body: ((f.inline ? f.inline + '\n' : '') + a.slice(1).join('\n')).trim(), links: [] }); if (f.note) x.note = (x.note ? x.note + '\n' : '') + f.note }
       else x.pieces.push({ kind: 'comment', body: ls, links: [] })
     })
     tasks.forEach((x) => { x.pieces.forEach((p) => { if (p.kind === 'comment') p.body = unq(p.body); p.body = S(p.body).replace(/^\n+|\s+$/g, ''); if (p.ptitle != null) p.ptitle = S(p.ptitle).trim() }); x.note = S(x.note).trim(); mediaOut(x) })
@@ -678,6 +904,8 @@
   }
   // text from the original that no task uses (so nothing pasted is lost without you seeing it)
   function leftover(tasks, src) {
+    // a tool's report: the reasons, scores and page footers are left out on purpose, as long as every post link in it became a task
+    if (tasks.length && tasks.every((t) => t.report && t.pieces.length)) { const got = new Set(tasks.map((t) => t.thread)); if (linksIn(src).filter((u) => RTHREAD.test(u)).every((u) => got.has(normLink(u)))) return [] }
     const used = new Set()
     tasks.forEach((t) => t.pieces.forEach((p) => words((p.ptitle || '') + ' ' + p.body).forEach((w) => used.add(w))))
     return S(src).replace(/\r/g, '').split(/\n\s*\n/).map((b) => b.trim()).filter((b) => { const w = words(b.replace(WA, '').replace(RURL, ' ')); if (w.length < 6) return false; const n = w.filter((x) => used.has(x)).length; return n / w.length < 0.5 })
