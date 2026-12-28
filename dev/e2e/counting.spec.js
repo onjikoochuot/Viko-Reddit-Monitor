@@ -68,3 +68,14 @@ for (const ui of ['old', 'new']) test('Archive: a page with the live work that i
   await page.setViewportSize({ width: 390, height: 900 }); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
   await page.locator('#oldw button', { hasText: '← Current work' }).click(); await expect(cards).toHaveCount(1); expect(errors).toEqual([])
 })
+for (const ui of ['old', 'new']) test('report of the current batch: from the exact moment the count started (' + ui + ' design)', async ({ page }) => {
+  const errors = await H.open(page, { ui, db }); page.on('dialog', (d) => d.accept())
+  // the count starts one hour after the comment of 5 days ago: same day, but it belongs to the batch before
+  await page.evaluate(async () => { MOCK_DB.pieces.find((p) => p.id === 'y0').status = 'live'; await reload(); ST.tab = 'brands'; const p = ST.pieces.find((x) => x.id === 'y1'); await lrSave('round', 'b1', { from: new Date(Date.parse(p.published_at) + 1000).toISOString(), every: 0, next: null }); CNC.at = 0; openBrand('b1'); mkRepOpen('b1') })
+  const box = page.locator('.cb', { hasText: 'Make a report of work done' }); await box.locator('button', { hasText: 'Current batch' }).click()
+  await expect(box).toContainText('1 item'); await box.locator('button', { hasText: 'All time' }).click(); await expect(box).toContainText('5 items'); await box.locator('button', { hasText: 'Current batch' }).click()
+  if (process.env.SHOTS) await box.screenshot({ path: '/tmp/cb_' + ui + '.png' })
+  await box.locator('button', { hasText: 'Make the report' }).click()
+  await expect.poll(() => page.evaluate(() => (window.MOCK_LOG || []).filter((x) => x.table === 'report_jobs' && x.op === 'insert').length)).toBe(1)
+  const j = await page.evaluate(() => window.MOCK_LOG.find((x) => x.table === 'report_jobs' && x.op === 'insert').payload); expect(j.pairs.map((p) => p.piece_id)).toEqual(['y0']); expect(j.range_label).toMatch(/^Current batch \(/); expect(errors).toEqual([])
+})

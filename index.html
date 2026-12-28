@@ -3790,7 +3790,7 @@ async function start(){
 }
 
 /* ---- Make reports (admin only): screenshots of live posts and comments, built into a PDF by the GitHub worker ---- */
-const RP_PRESETS=[['today','Today'],['d7','Past 7 days'],['two','Past 14 days'],['week','This week'],['month','This month'],['all','All time'],['custom','Custom dates']];
+const RP_PRESETS=[['batch','Current batch'],['today','Today'],['d7','Past 7 days'],['two','Past 14 days'],['week','This week'],['month','This month'],['all','All time'],['custom','Custom dates']];
 const RQ=()=>ST.rq||(ST.rq={src:'brand',bid:'',preset:'week',from:'',to:'',kw:'',kwDone:false,title:'',titleDone:false,layout:'modern',rows:[],msg:'',jobs:null,jerr:'',timer:0,parsing:false});
 const RQ_LIBS={zip:'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js',pdf:'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js'};
 const rqLib=k=>new Promise((res,rej)=>{if(k==='zip'&&window.JSZip||k==='pdf'&&window.pdfjsLib)return res();const s=document.createElement('script');s.src=RQ_LIBS[k];s.onload=()=>{if(k==='pdf')pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';res()};s.onerror=()=>rej(new Error('Could not load the '+(k==='pdf'?'PDF':'Word')+' reader. Check your internet connection and try again.'));document.head.appendChild(s)});
@@ -3863,14 +3863,18 @@ async function rqFresh(bid,force){const q=RQ();if(!bid)return null;if(!force&&q.
  try{const[tasks,pieces]=await Promise.all([all(()=>sb.from('tasks').select('id,sub,thread,trashed_at').eq('brand_id',bid).order('id')),all(()=>sb.from('pieces').select('id,task_id,brand_id,kind,url,status,hist,published_at,score').eq('brand_id',bid).not('url','is',null).neq('status','todo').order('id'))]);
   await rrGet();q.fresh={bid,at:Date.now(),tasks,pieces};q.freshErr='';return q.fresh}
  catch(e){q.freshErr=String(e&&e.message||e);return null}}
-function rqRange(){const q=RQ();if(RR)return RR.rangeOf(q.preset||'today',q.from,q.to);const t=todayS();let a=t,z=t;
+/* Current batch: from the moment this brand's count started (its Counting choice) until today; a brand that counts everything: all its work */
+const rqCut=()=>{const q=RQ();return q.src==='brand'&&q.preset==='batch'&&q.bid?(cnReady(),cnFrom(q.bid)):0};
+function rqRange(){const q=RQ();if(q.preset==='batch'){const f=rqCut(),t=new Date(Date.now()+3*3600e3).toISOString().slice(0,10);return[f?new Date(f+3*3600e3).toISOString().slice(0,10):'',t]}if(RR)return RR.rangeOf(q.preset||'today',q.from,q.to);const t=todayS();let a=t,z=t;
  if(q.preset==='week'){const d=new Date(t+'T00:00:00');a=ymd(new Date(d.getFullYear(),d.getMonth(),d.getDate()-((d.getDay()+6)%7)))}
  else if(q.preset==='d7')a=addD(t,-6);else if(q.preset==='two')a=addD(t,-13);else if(q.preset==='all')a='';else if(q.preset==='month')a=t.slice(0,8)+'01';else if(q.preset==='custom'){a=q.from||'';z=q.to||t}
  return[a,z]}
-const rqRangeTxt=()=>{const q=RQ(),r=rqRange();return (RP_PRESETS.find(p=>p[0]===q.preset)||[0,''])[1]+(q.preset==='custom'||q.preset==='today'||q.preset==='all'?'':' ('+D_(r[0])+' to '+D_(r[1])+')').replace(/^ \(/,' (')};
+const rqRangeTxt=()=>{const q=RQ(),r=rqRange();return (RP_PRESETS.find(p=>p[0]===q.preset)||[0,''])[1]+(q.preset==='custom'||q.preset==='today'||q.preset==='all'?'':' ('+(r[0]?D_(r[0]):'start')+' to '+D_(r[1])+')').replace(/^ \(/,' (')};
 const RQINC=[['live','Only live'],['all','All (live and deleted)'],['gone','Only deleted']];
 const rqInc=()=>RQ().inc||'live';
-function rqBrandRows(){const q=RQ();if(!q.bid)return[];const[a,z]=rqRange(),inc=rqInc();
+/* on the first day of a batch, work from before the exact start belongs to the batch before */
+function rqBrandRows(){const rows=rqAllRows(),f=rqCut();if(!f)return rows;const q=RQ(),at={};(q.fresh&&q.fresh.bid===q.bid?q.fresh.pieces:ST.allP||[]).forEach(p=>{at[p.id]=Date.parse(p.published_at)});return rows.filter(r=>!r.piece_id||!(at[r.piece_id]<f))}
+function rqAllRows(){const q=RQ();if(!q.bid)return[];const[a,z]=rqRange(),inc=rqInc();
  if(RR&&q.fresh&&q.fresh.bid===q.bid)return RR.buildRows({tasks:q.fresh.tasks,pieces:q.fresh.pieces,brandId:q.bid,from:a,to:z,inc}).map(r=>Object.assign(r,{saved:r.truth}));
  const tk={};(ST.allT||[]).forEach(t=>{tk[t.id]=t}); /* until the fresh data and shared rules have loaded */
  const okSt=st=>inc==='live'?st==='live':inc==='gone'?st==='removed':(st==='live'||st==='removed'),inR=d=>!((a&&d<a)||(z&&d>z));
@@ -3895,9 +3899,9 @@ const rqAll=on=>{RQ().rows.forEach(r=>{if(!r.locked)r.on=on});rqDraw()};
 const needV14=()=>{if(ST.rq&&ST.rq.jerr==='v14'){alert('Run supabase_update_14.sql in Supabase first (SQL Editor), then reload this page.');return true}return false};
 function mkRepOpen(bid){const q=RQ(),b=(ST.allB||[]).find(x=>x.id===bid)||(ST.brands||[]).find(x=>x.id===bid);q.src='brand';if(q.bid!==bid){q.bid=bid;q.kw=b?b.name:'';q.title=b?b.name+' Reddit Engagement Report':'';q.kwDone=false;q.titleDone=false}q.msg='';pn('mkrep');rqFresh(bid,true).then(()=>{if(ST.panel==='mkrep')draw(true)})}
 /* links in the dates (Nairobi), from the fresh data when it is there */
-function rqPieceIds(bid,a,z){const q=RQ(),src=RR&&q.fresh&&q.fresh.bid===bid?q.fresh.pieces:(ST.allP||[]),day=p=>RR?RR.nbDay(p.published_at):ymd(p.published_at);
- return src.filter(p=>p.brand_id===bid&&p.url&&p.published_at&&p.status!=='todo').filter(p=>{const d=day(p);return!((a&&d<a)||(z&&d>z))}).map(p=>p.id)}
-function mkRepCount(bid){const[a,z]=rqRange();return rqPieceIds(bid,a,z).length}
+function rqPieceIds(bid,a,z){const q=RQ(),src=RR&&q.fresh&&q.fresh.bid===bid?q.fresh.pieces:(ST.allP||[]),day=p=>RR?RR.nbDay(p.published_at):ymd(p.published_at),f0=rqCut();
+ return src.filter(p=>p.brand_id===bid&&p.url&&p.published_at&&p.status!=='todo').filter(p=>{const d=day(p);return!((a&&d<a)||(z&&d>z))&&!(Date.parse(p.published_at)<f0)}).map(p=>p.id)}
+const mkRepCount=()=>rqBrandRows().filter(r=>r.on&&(r.comment||r.kind==='post')).length; /* exactly what the report will hold, with the Include choice */
 function mkRepHtml(b){if(ST.panel!=='mkrep')return '';const q=RQ();if(q.bid!==b.id)return '';const[a,z]=rqRange(),n=mkRepCount(b.id);
  return '<div class="cb"><div class="row" style="margin:0"><b>Make a report of work done</b><span style="flex:1"></span><button onclick="pn(\'\')">Close</button></div>'
  +'<p class="s" style="margin:6px 0 10px">The latest work in these dates (Nairobi time) is read, and the report starts at once. It opens every link as a logged-out visitor (the same check everyone uses), so live and deleted are decided right there, with a screenshot of each post and comment. You can watch it work and download a part-way copy at any time.</p>'
