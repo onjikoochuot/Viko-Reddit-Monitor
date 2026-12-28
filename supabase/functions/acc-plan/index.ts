@@ -84,6 +84,11 @@ Deno.serve(async (req) => {
     // 2b. a brand that reached its weekly target: its weekly report is ready (once per brand per week)
     if (Object.keys(targets).length) {
       const wk = ACC.build({ today, now, brands: D.brands, targets, tasks: D.tasks, pieces: D.pieces, drafts: [], profiles: D.profiles, set })
+      // a deleted post or comment that must be made again: told within the hour, and cleared once it is replaced
+      const redo = ACC.redoAlerts(wk.brands), rk = new Set(redo.map((a: { key: string }) => a.key))
+      for (const a of redo) if (await logOnce(a)) done.push('replace: ' + a.title)
+      const ro = await sb.from('rm_alerts').select('key').like('key', 'acc\\_redo\\_%').is('resolved_at', null)
+      for (const o of ro.data || []) if (!rk.has(o.key)) await sb.rpc('rm_alert_ok', { p_key: o.key })
       for (const b of ACC.metBrands(wk.brands)) {
         const key = 'acc_met_' + b.brand.id + '_' + b.week.start
         const seen = await sb.from('acc_alert_log').select('id').eq('key', key).limit(1)

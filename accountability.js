@@ -79,9 +79,10 @@
   function typeFor(p, t, tg) { const k = typeOf(p, t); return tg && tg.any_kind ? 'comment' : k === 'reply' && tg && +tg.comments > 0 && !(+tg.replies > 0) ? 'comment' : k }
   const nameFor = (k, tg) => (tg && tg.any_kind && k === 'comment' ? 'posts or comments' : TNAME[k])
   const stateOf = (p) => (!p.url ? 'todo' : p.status === 'live' ? 'live' : p.status === 'removed' ? 'deleted' : 'pending')
+  const stateIn = (p, t) => (p.kind === 'comment' && p.url && t && t._postGone ? 'deleted' : stateOf(p)) // our post is gone: the comment under it cannot be seen, so it is gone too
   function taskMap(tasks, pieces) {
     const m = {}; (tasks || []).forEach((t) => { m[t.id] = t })
-    ;(pieces || []).forEach((p) => { if (p.kind === 'post' && m[p.task_id]) m[p.task_id]._hasPost = true })
+    ;(pieces || []).forEach((p) => { if (p.kind === 'post' && m[p.task_id]) { m[p.task_id]._hasPost = true; m[p.task_id]._postGone = !!p.url && p.status === 'removed' } })
     return m
   }
 
@@ -93,7 +94,7 @@
       if (p.brand_id !== brandId || !p.url || !p.published_at) return
       const t = tm[p.task_id]; if (!t || t.trashed_at) return
       const d = dayOf(Date.parse(p.published_at), tz); if (d < week.start || d >= week.end || Date.parse(p.published_at) < since) return
-      const s = stateOf(p); c[typeFor(p, t, tg)][s === 'live' ? 'live' : s === 'deleted' ? 'deleted' : 'pending']++
+      const s = stateIn(p, t); c[typeFor(p, t, tg)][s === 'live' ? 'live' : s === 'deleted' ? 'deleted' : 'pending']++
     })
     return c
   }
@@ -126,7 +127,36 @@
     const buffer = bufferFor(tg, set, o.learned)
     const q = {}; TYPES.forEach((k) => { q[k] = quota(Object.assign({ target: T[k], buffer, workDays: wd, today: o.today }, cnt[k])) })
     const st = statusOf(q, o.brand.name, week.kind === 'week' ? '' : ' ' + week.label, tg)
-    return { brand: o.brand, week, period: week.kind, workDays: wd, buffer, q, status: st.status, reason: st.reason, ended: !!(tg.end_on && tg.end_on < o.today) || o.today >= week.end || o.today < week.start }
+    return { brand: o.brand, redo: redoOf(o.pieces, o.tm, o.brand.id, week, set.tz_min, tg, q), week, period: week.kind, workDays: wd, buffer, q, status: st.status, reason: st.reason, ended: !!(tg.end_on && tg.end_on < o.today) || o.today >= week.end || o.today < week.start }
+  }
+  /* what must be made again after a removal, for targets with our own posts:
+     the post was removed: a new post with its comments, always; only a comment was removed: a new comment under that post, or (their choice) a new post with its comment */
+  function redoOf(pieces, tm, brandId, week, tz, tg, q) {
+    const out = { posts: [], comments: [], per: Math.max(0, +(tg && tg.cpp_min) || 0) }; if (!tg || tg.any_kind || !(+tg.posts > 0)) return out
+    const since = tg.start_at ? Date.parse(tg.start_at) : 0, by = {}
+    ;(pieces || []).forEach((p) => { if (p.brand_id === brandId && p.url && p.published_at && tm[p.task_id] && !tm[p.task_id].trashed_at) (by[p.task_id] = by[p.task_id] || []).push(p) })
+    Object.keys(by).forEach((id) => {
+      const post = by[id].find((p) => p.kind === 'post'); if (!post) return
+      const at = Date.parse(post.published_at), d = dayOf(at, tz); if (d < week.start || d >= week.end || at < since) return
+      const it = { task_id: id, sub: subOf(tm[id].sub), url: post.url, at }, s = stateOf(post)
+      if (s === 'deleted') return out.posts.push(it)
+      const cs = by[id].filter((p) => p.kind === 'comment').map(stateOf), ok = cs.filter((k) => k !== 'deleted').length
+      if (cs.includes('deleted') && ok < out.per) out.comments.push(Object.assign(it, { n: out.per - ok }))
+    })
+    const newest = (a, b) => b.at - a.at, left = (k) => Math.max(0, q[k].target - q[k].live - q[k].pending)
+    out.posts = out.posts.sort(newest).slice(0, left('post')) // a removed post that was already replaced is not asked for again
+    let room = left('post_comment') - out.posts.length * out.per
+    out.comments = out.comments.sort(newest).filter((x) => { if (room <= 0) return false; x.n = Math.min(x.n, room); room -= x.n; return true })
+    return out
+  }
+  function redoLines(w) {
+    const r = w && w.redo; if (!r) return []; const where = (x) => (x.sub ? ' in r/' + x.sub : ''), com = (n) => n + ' comment' + (n === 1 ? '' : 's')
+    return r.posts.map((x) => ({ must: true, task_id: x.task_id, url: x.url, text: 'Post deleted' + where(x) + '. Required: 1 new post' + (r.per ? ' and ' + com(r.per) + ' under it' : '') + '.' }))
+      .concat(r.comments.map((x) => ({ must: false, task_id: x.task_id, url: x.url, text: 'Comment deleted, its post' + where(x) + ' is still live. Put ' + com(x.n) + ' under that post again, or make a new post with its comment (optional).' })))
+  }
+  function redoAlerts(rows) {
+    return (rows || []).filter((w) => !w.none && w.redo && !w.ended && (w.redo.posts.length || w.redo.comments.length)).map((w) => ({ key: 'acc_redo_' + w.brand.id + '_' + w.redo.posts.length + '_' + w.redo.comments.length, brand_id: w.brand.id, level: w.redo.posts.length ? 'problem' : 'warning',
+      title: 'Replace deleted work for ' + w.brand.name, detail: redoLines(w).map((l) => l.text).join(' ') }))
   }
   function bufferFor(tg, set, learned) {
     if (tg && tg.buffer !== null && tg.buffer !== '' && +tg.buffer === 0) return 0 // 0 = exactly the target; a deleted item is simply needed again
@@ -209,7 +239,7 @@
       if (post) {
         if (!post.url && !String(post.body || '').trim() && !String(post.ptitle || '').trim()) return
         if (!post.url) out.push(Object.assign({}, base, { type: 'post', piece_id: post.id, title: post.ptitle || '', body: post.body || '', links: post.links || [], att: (post.att || []).length, media: mediaOf(post.att), coms: coms.filter((c) => !c.url && String(c.body || '').trim()).map((c) => ({ piece_id: c.id, sort: c.sort || 0, body: c.body || '', links: c.links || [], att: (c.att || []).length, media: mediaOf(c.att) })) }))
-        else coms.filter((c) => !c.url && String(c.body || '').trim()).forEach((c) => out.push(Object.assign({}, base, { type: 'post_comment', piece_id: c.id, body: c.body || '', links: c.links || [], att: (c.att || []).length, media: mediaOf(c.att), thread: post.url, postTitle: post.ptitle || '' })))
+        else if (post.status !== 'removed') coms.filter((c) => !c.url && String(c.body || '').trim()).forEach((c) => out.push(Object.assign({}, base, { type: 'post_comment', piece_id: c.id, body: c.body || '', links: c.links || [], att: (c.att || []).length, media: mediaOf(c.att), thread: post.url, postTitle: post.ptitle || '' })))
       } else if (String(t.thread || '').trim()) coms.filter((c) => !c.url && String(c.body || '').trim()).forEach((c) => out.push(Object.assign({}, base, { type: isReplyLink(t.thread) ? 'reply' : 'comment', piece_id: c.id, body: c.body || '', links: c.links || [], att: (c.att || []).length, media: mediaOf(c.att), thread: t.thread || '' })))
     })
     ;(o.drafts || []).forEach((d) => {
@@ -706,6 +736,7 @@
       const parts = Object.keys(s.today).map((k) => s.today[k] + ' more ' + TNAME[k] + ' for today'), wk = Object.keys(s.week).map((k) => s.week[k] + ' ' + TNAME[k]), wkT = wk.length ? (parts.length ? 'in total ' : '') + wk.join(', ') + ' for the rest of this week' : ''
       if (parts.length || wk.length) out.push({ key: 'acc_short_' + s.brand_id, level: parts.length ? 'problem' : 'warning', title: 'Add more tasks for ' + s.name, detail: (set.owner || 'Elvis') + ', ' + s.name + ' needs ' + [parts.join(', '), wkT].filter(Boolean).join(' and ') + '. Add them (Find posts → Write a batch) or import them, then approve the drafts.' + (s.waiting ? ' ' + s.waiting + ' draft' + (s.waiting === 1 ? ' is' : 's are') + ' waiting for approval in Reddit work.' : '') })
     })
+    redoAlerts(r.brands).forEach((a) => out.push(a))
     r.brands.filter((b) => b.status === 'red').forEach((b) => out.push({ key: 'acc_behind_' + b.brand.id, level: 'problem', title: "We're behind on " + b.brand.name, detail: b.reason }))
     Object.values(r.learned.sub).filter((s) => s.recent >= 3 && s.recentRemoved >= 3 && s.recentRemoved / s.recent >= 0.4).forEach((s) => { const bn = (r.brands.find((b) => b.brand.id === s.brand_id) || { brand: { name: '' } }).brand.name; out.push({ key: 'acc_rm_' + s.brand_id + '_' + s.sub, level: 'warning', title: 'Too many removals in r/' + s.sub, detail: s.recentRemoved + ' of ' + s.recent + ' ' + (bn ? bn + ' ' : '') + 'items there were removed in the last 7 days. The plan puts this subreddit last; consider avoiding it.' }) })
     if (r.trimmed) out.push({ key: 'acc_capacity_over', level: 'warning', title: 'More work than the team can publish today', detail: 'The plan wanted ' + r.wanted + ' items but the team publishes about ' + r.capacity.total + ' a day, so ' + r.trimmed + ' were left for later. Add people or lower targets.' })
@@ -762,7 +793,7 @@
     ;(pieces || []).forEach((p) => {
       if ((brandId && p.brand_id !== brandId) || !p.url || !p.published_at) return; const t = tm[p.task_id]; if (!t || t.trashed_at) return
       const at = Date.parse(p.published_at); if (at < from || at >= to) return
-      const s = stateOf(p); c[typeFor(p, t, tg)][s === 'live' ? 'live' : s === 'deleted' ? 'deleted' : 'pending']++
+      const s = stateIn(p, t); c[typeFor(p, t, tg)][s === 'live' ? 'live' : s === 'deleted' ? 'deleted' : 'pending']++
     })
     const tot = { live: 0, pending: 0, deleted: 0 }; TYPES.forEach((k) => { tot.live += c[k].live; tot.pending += c[k].pending; tot.deleted += c[k].deleted })
     return Object.assign(c, { total: tot })
@@ -873,7 +904,7 @@
       short: res.short, capacity: { total: res.capacity.total, learned: res.capacity.learned, manual: res.capacity.manual, rows: res.capacity.rows }, wanted: res.wanted, trimmed: res.trimmed, left: res.left || [], leftText: res.leftText || [], choices: res.choicesText || '', notes: res.notes || [], rules: (res.rules || []).map(ruleText) }
   }
 
-  const ACC = { parseTarget, dayFromWords, targetText, ARRANGE, arrange, periodOf, targetShare, PNAME, MONTHS, weekReport, reportText, metBrands, problems, progress, actNow, countRange, past7, weeksBack, parseRule, activeRules, ruleText, applyRules, findBrandIn, summary, choicesOf, choicesText, parseChoices, trimTo, leftLine, TYPES, TNAME, TONE, DEF, MIN_GAP, assignParts, PART_CHARS, settings, dayOf, dayMs, addDays, dow, atTime, hhmm, weekOf, workDays, isReplyLink, typeOf, typeFor, nameFor, stateOf, taskMap, weekCount, targetsOf, quota, brandWeek, bufferFor, statusOf,
+  const ACC = { parseTarget, dayFromWords, targetText, ARRANGE, arrange, periodOf, targetShare, PNAME, MONTHS, weekReport, reportText, metBrands, problems, progress, actNow, countRange, past7, weeksBack, parseRule, activeRules, ruleText, applyRules, findBrandIn, summary, choicesOf, choicesText, parseChoices, trimTo, leftLine, TYPES, TNAME, TONE, DEF, MIN_GAP, assignParts, PART_CHARS, settings, dayOf, dayMs, addDays, dow, atTime, hhmm, weekOf, workDays, isReplyLink, typeOf, typeFor, nameFor, redoOf, redoLines, redoAlerts, stateOf, taskMap, weekCount, targetsOf, quota, brandWeek, bufferFor, statusOf,
     learn, capacity, units, mediaOf, anchors, order, pick, sequence, brandCode, build, spreadSubs, whoFits, pickBrands, resolveChoices, withoutUsed, takeOut, bringBack, toItem, taskLabel, head, itemText, planText, renumber, check, itemState, needsPopup, snoozeUntil, alerts, evening, comsOf }
   root.ACC = ACC
   if (typeof module !== 'undefined' && module.exports) module.exports = ACC

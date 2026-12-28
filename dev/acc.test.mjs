@@ -547,3 +547,16 @@ test('a total without an end date stays open; any kind counts as one; counting f
   assert.equal(w({ period: 'total', posts: 10, cpp_min: 0, buffer: 0, start_on: '2026-09-02' }).q.post.live, 1)
   const p = A.pick({ need: { comment: 2 }, weekLeft: { comment: 4 }, tg: { any_kind: true }, units: [{ type: 'post', coms: [{}] }, { type: 'reply' }] }); assert.equal(p.take.reply.length, 1); assert.equal(p.take.post.length, 1); assert.deepEqual(p.week, { comment: 2 })
 })
+
+test('3 posts with one comment each: a removed post needs a new post and comment; only a removed comment needs a comment', () => {
+  const br = { id: 'v', name: 'V' }, tg = { period: 'total', posts: 3, cpp_min: 1, cpp_max: 1, buffer: 0, start_on: '2026-12-28' }
+  const run = (st) => { const tasks = [], pieces = []; st.forEach(([p, c], i) => { tasks.push({ id: 't' + i, brand_id: 'v', kind: 'post', sub: 's' + i }); const mk = (k, s) => pieces.push({ id: k + i, task_id: 't' + i, brand_id: 'v', kind: k, url: 'https://www.reddit.com/' + k + i, status: s, published_at: '2026-12-28T1' + i + ':00:00Z' }); mk('post', p); if (c) mk('comment', c) }); return A.brandWeek({ brand: br, target: tg, pieces, tm: A.taskMap(tasks, pieces), today: '2026-12-29', set: {} }) }
+  const L = 'live', X = 'removed', n = (w) => [w.redo.posts.length, w.redo.comments.length, w.q.post.left, w.q.post_comment.left]
+  assert.deepEqual(n(run([[L, L], [L, L], [L, L]])), [0, 0, 0, 0])
+  let w = run([[L, L], [L, L], [X, L]]); assert.deepEqual(n(w), [1, 0, 1, 1]); assert.match(A.redoLines(w)[0].text, /Required: 1 new post and 1 comment under it/); assert.equal(A.redoAlerts([w])[0].level, 'problem') // its comment still says live, but its post is gone
+  assert.deepEqual(n(run([[L, L], [L, L], [X, X], [L, L]])), [0, 0, 0, 0]) // replaced: nothing asked again
+  w = run([[L, L], [L, L], [L, X]]); assert.deepEqual(n(w), [0, 1, 0, 1]); assert.match(A.redoLines(w)[0].text, /under that post again, or make a new post with its comment \(optional\)/); assert.equal(A.redoAlerts([w])[0].level, 'warning')
+  assert.deepEqual(n(run([[L, L], [L, L], [L, X], [L, L]])), [0, 0, 0, 0]) // the optional new post with its comment also settles it
+  assert.deepEqual(n(run([[X, X], [L, X]])), [1, 1, 2, 3]) // one of each, the third task was never made
+  assert.equal(A.units({ brandId: 'v', tm: {}, tasks: [{ id: 't', brand_id: 'v', kind: 'post' }], pieces: [{ id: 'p', task_id: 't', brand_id: 'v', kind: 'post', url: 'u', status: X }, { id: 'c', task_id: 't', brand_id: 'v', kind: 'comment', body: 'x' }] }).length, 0) // never a comment under a removed post
+})

@@ -778,13 +778,15 @@
       + '<div class="acc-g-f s">' + q.leftTarget + ' left' + (q.daysLeft ? ' · ' + q.daysLeft + ' working day' + (q.daysLeft === 1 ? '' : 's') + ' left · needs ' + Math.ceil(q.leftTarget / q.daysLeft) + '/day' : '') + (q.deleted ? ' · <span class="acc-red">' + q.deleted + ' deleted</span>' : '') + (q.behind ? ' · <span class="acc-red">behind by ' + q.behind + '</span>' : q.live >= q.target ? ' · <b style="color:#1E8A5E">target met</b>' : ' · on pace') + '</div></div>'
   }
   function sumQ(list) { const o = { target: 0, bt: 0, live: 0, pending: 0, deleted: 0, leftTarget: 0, expected: 0, behind: 0, daysLeft: 0 }; list.forEach((q) => { ['target', 'bt', 'live', 'pending', 'deleted', 'leftTarget', 'expected', 'behind'].forEach((k) => { o[k] += q[k] || 0 }); o.daysLeft = Math.max(o.daysLeft, q.daysLeft || 0) }); return o }
+  /* deleted work that has to be made again (a removed post: always; only its comment: a new comment, or a new post if they like) */
+  const redoHtml = (w) => A.redoLines(w).map((l) => '<div class="acc-al acc-al-' + (l.must ? 'problem' : 'warning') + '" style="margin-top:8px"><b>' + (l.must ? 'Required' : 'Replace the comment') + '</b><div>' + h(l.text) + ' <a href="' + hrefOk(l.url) + '" target="_blank" rel="noopener">See the post</a></div>' + '<button class="sm" onclick="openBrand(\'' + w.brand.id + '\');ST.tab=\'brands\';ST.panel=\'add\';draw()">Add the new work</button></div>').join('')
   const tlFor = (k, bid) => (k === 'comment' && (tmap()[bid] || {}).any_kind ? 'Posts or comments' : TL[k])
   function gauges(rows) {
     const live = rows.filter((b) => !b.none); if (!live.length) return ''
     const all = sumQ([].concat(...live.map((b) => A.TYPES.map((k) => b.q[k]))))
     let o = '<div class="acc-gs">' + bar(all, '<b>All brands</b>', 'all work, each brand in its own period', true)
     o += '<div class="acc-g-grid">' + live.map((b) => { const ks = A.TYPES.filter((k) => b.q[k].target)
-      return '<div class="acc-g-card">' + bar(sumQ(ks.map((k) => b.q[k])), dot(b.status) + '<b>' + h(b.brand.name) + '</b>', (b.week && b.week.label ? b.week.label + ' · ' : '') + 'buffer +' + b.buffer + '%') + ks.map((k) => bar(b.q[k], tlFor(k, b.brand.id), '')).join('') + '</div>' }).join('') + '</div>'
+      return '<div class="acc-g-card">' + bar(sumQ(ks.map((k) => b.q[k])), dot(b.status) + '<b>' + h(b.brand.name) + '</b>', (b.week && b.week.label ? b.week.label + ' · ' : '') + 'buffer +' + b.buffer + '%') + ks.map((k) => bar(b.q[k], tlFor(k, b.brand.id), '')).join('') + redoHtml(b) + '</div>' }).join('') + '</div>'
     return o + '<div class="s acc-g-key"><i class="acc-sw" style="background:#1E8A5E"></i> done (live) <i class="acc-sw" style="background:#4FA3AC"></i> being confirmed <i class="acc-sw" style="background:#BAC6C3"></i> still to do <i class="acc-sw acc-sw-buf"></i> buffer (extra to cover removals) <i class="acc-sw" style="background:#0E2A2E;width:3px"></i> where we should be today</div></div>'
   }
   function weekTable(rows) {
@@ -1091,7 +1093,7 @@
     const w = (U.resAll && U.resAll.brands || []).find((b) => b.brand.id === bid) || (U.res && U.res.brands || []).find((b) => b.brand.id === bid)
     if (!w) return ''
     let o = '<div class="cb acc-box"><div class="row" style="margin:0;align-items:center">' + dot(w.none ? 'none' : w.status) + '<b>Accountability</b><span class="s">' + h(w.reason) + '</span><span style="flex:1"></span><button class="sm" onclick="ACU.editT(\'' + bid + '\',1)">' + (w.none ? 'Set weekly targets' : 'Edit targets') + '</button><button class="sm" onclick="ST.tab=\'acc\';ST.bid=null;draw()">Open Accountability partner</button></div>'
-    if (!w.none) o += '<div class="acc-gs">' + A.TYPES.filter((k) => w.q[k].target).map((k) => bar(w.q[k], tlFor(k, bid), '')).join('') + '</div>'
+    if (!w.none) o += '<div class="acc-gs">' + A.TYPES.filter((k) => w.q[k].target).map((k) => bar(w.q[k], tlFor(k, bid), '')).join('') + '</div>' + redoHtml(w)
     if (false) o += '<div class="acc-mini">' + A.TYPES.filter((k) => w.q[k].target).map((k) => { const q = w.q[k]; return '<div><b>' + TL[k] + '</b><span>target ' + q.target + ' · with buffer ' + q.bt + ' · <b>done ' + q.live + '</b> · deleted ' + q.deleted + ' · left ' + q.leftTarget + '</span></div>' }).join('') + '</div>'
     try { const D = U.data, c = A.past7(D.pieces, A.taskMap(D.tasks, D.pieces), bid, Date.now()); o += '<div class="s" style="margin-top:6px"><b>Past 7 days:</b> ' + c.total.live + ' live · ' + c.total.pending + ' being confirmed · ' + c.total.deleted + ' deleted</div>' } catch (e) {}
     { const its = U.items.filter((x) => x.brand_id === bid), q = (k) => its.filter((x) => x.type === k).length
