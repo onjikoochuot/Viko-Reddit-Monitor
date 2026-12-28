@@ -502,3 +502,20 @@ https://admin.example.com/app/leads 2/2`
   })
   assert.match(r[0].note, /with very little space\?/)
 })
+
+// ---------- posts to make, under a subreddit heading ----------
+const PTS = (t) => X.vet(X.parseText(t)).map((x) => [x.num, x.sub, (x.pieces.find((p) => p.kind === 'post') || {}).ptitle || '', x.pieces.map((p) => p.body)])
+test('"1. r/name" headings with small labels: every post and comment is its own, blank line or not', () => {
+  const t = '1. r/tea\ntitle: do kettles get slower?\nbody: mine takes ages. is it the limescale?\ncomment:\nlimescale, most likely. try vinegar.\n\n\n2. r/dogs\ntitle: how long do you walk?\nbody: mine is never tired?\ncomment:\nan hour here.\n3. r/diy\ntitle: which paint?\nbody:\nbathroom wall.\nit gets wet every day.\ncomment:\na mould-proof one. ask in the shop.'
+  assert.deepEqual(PTS(t), [['1', 'tea', 'do kettles get slower?', ['mine takes ages. is it the limescale?', 'limescale, most likely. try vinegar.']], ['2', 'dogs', 'how long do you walk?', ['mine is never tired?', 'an hour here.']], ['3', 'diy', 'which paint?', ['bathroom wall.\nit gets wet every day.', 'a mould-proof one. ask in the shop.']]])
+  assert.equal(X.confident(X.vet(X.parseText(t)), t), true); assert.equal(X.leftover(X.parseText(t), t).length, 0)
+})
+test('posts and comments on existing threads in one list; a list of comments; a chat message; no labels', () => {
+  const th = 'https://www.reddit.com/r/dogs/comments/1abcd2/walks/'
+  const m = X.parseText('1. r/tea\ntitle: best kettle?\nbody: mine broke.\ncomment: steel\n2. r/dogs\n' + th + '\ncomment: an hour a day is fine')
+  assert.equal(m.length, 2); assert.equal(m[1].thread, 'https://www.reddit.com/r/dogs/comments/1abcd2/walks'); assert.deepEqual(m[1].pieces.map((p) => p.body), ['an hour a day is fine'])
+  assert.deepEqual(PTS('r/tea\nTitle: best kettle?\nBody: mine broke.\nComments:\n1. steel lasts\n2. glass looks nice')[0][3], ['mine broke.', 'steel lasts', 'glass looks nice'])
+  assert.equal(PTS('[28/12/2026, 03:10] Sam: 1. r/tea\ntitle: best kettle?\nbody: mine broke\ncomment: steel\n2. r/dogs\ntitle: walks?\nbody: how long\ncomment: one hour').length, 2)
+  const g = X.parseText('1. r/tea\nbest kettle?\nmine broke.\n\n2. r/dogs\nhow long do you walk?\nmine is 4.'); assert.deepEqual(g.map((x) => [x.sub, x.pieces[0].ptitle, x.guess]), [['tea', 'best kettle?', true], ['dogs', 'how long do you walk?', true]])
+  assert.equal(X.confident([{ pieces: [{ kind: 'post', ptitle: 'a', body: 'b' }, { kind: 'comment', body: 'words here.\n\n2. r/dogs' }] }]), false) // two tasks joined: never called sure
+})

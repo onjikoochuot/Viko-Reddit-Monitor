@@ -637,8 +637,154 @@
     return tasks
   }
   const unq = (b) => { const q = S(b).trim(), m1 = q.match(/^(["“”„«])([\s\S]*)(["“”»])$/); return m1 && !/["“”„«»]/.test(m1[2]) ? m1[2].trim() : q }
+  /* ---------- posts to make: a subreddit, a title, a body and comments, written in any of the usual ways ----------
+     "1. r/name", "Post 2 (r/name)", "Subreddit: name", or only "Title:" again and again; labels with a colon, a dash or alone on their line,
+     small or big letters, misspelt, or left out for the title and body. Returns null when the text is not this kind of list. */
+  const PL_T = '(?:(?:reddit |post |thread |suggested |draft |the )*(?:title|tittle|titel|tilte|titl|headline|heading|subject|subject line))', PL_B = '(?:(?:reddit |post |main |thread |suggested |draft |the )*(?:body|boddy|bdy|body text|post text|post content|content|text|description|self ?text|caption|copy|message)|post)', PL_C = '(?:(?:reddit |our |the |a |your |first |1st |second |2nd |third |3rd |top |seed(?:ed)? |brand |op |follow-?up |sample |suggested |draft |example |supporting |post |pinned )*(?:comments?|coments?|commnets?|commets?|comement|cmt|cmnt|reply|replies|response|answer)(?: text| copy| draft)?)'
+  const PL_NUM = '(?:\\s*(?:#|no\\.?)?\\s*\\d{1,2})?(?:\\s+of\\s+\\d{1,2})?(?:\\s+(?:under|for|on)\\s+(?:(?:the|this|my|our)\\s+)?(?:post|task)(?:\\s*#?\\s*\\d{1,3})?)?', PL_PAR = '(?:\\s*[(\\[][^)\\]\\n]{1,60}[)\\]])?', PL_PRE = '^\\s*(?:[-*•·▪►>]\\s*)*(?:\\d{1,3}\\s*[.)]\\s*|[a-d]\\s*[.)]\\s*)?(?:post\\s*#?\\d{1,3}\\s*[-–—:]?\\s*)?'
+  const PL_RE = [['T', PL_T], ['B', PL_B], ['C', PL_C]].map(([k, r]) => [k, new RegExp(PL_PRE + '(' + r + ')' + PL_NUM + PL_PAR + '\\s*[:：]\\s*(.*)$', 'i'), new RegExp(PL_PRE + '(' + r + ')' + PL_NUM + PL_PAR + '\\s*(?:\\s[-–—=|]+>?\\s+|[–—]\\s*|\\s*(?:->|=>|→)\\s*)(.*)$', 'i'), new RegExp(PL_PRE + '(' + r + ')' + PL_NUM + PL_PAR + '\\s*$', 'i')])
+  const PL_BARE = { T: /^(?:post |reddit )?(?:title|headline|tittle|titel)$/i, B: /^(?:post |reddit )?(?:body|body text|post text|post content|boddy)$/i, C: /^(?:(?:our|the|first|second|third|top|seed|brand|suggested|op|sample|1st|2nd|3rd) )?(?:comments?|coments?|commnets?|reply|replies)$/i }
+  const PL_LEAD = '(?:(?:(?:task|post|item|idea|draft|sample|option|thread|subreddit|sub|community|no\\.?|number|day|entry|topic|concept)\\s*)?[#(\\[]*\\s*(\\d{1,3})(?:\\s*(?:of|\\/)\\s*\\d{1,3})?(?:\\uFE0F?\\u20E3)?\\s*[.):\\]\\-–—|,/]*\\s*|[a-zA-Z]\\s*[.)]\\s*|[ivxIVX]{1,5}\\s*[.)]\\s*)?'
+  const PL_WORD = '(?:(?:target |the )?(?:subreddit|sub|community|post(?:ing|ed)?|post idea|draft|for|in|to|on|where(?: to post)?|place)(?:\\s+(?:name|post))?\\s*[:：–—-]?\\s*){0,3}'
+  const PL_SUBT = '[(\\[<"\']*(?:https?:\\/\\/)?(?:(?:www|old|new)\\.)?(?:reddit\\.com)?[\\/\\\\]?\\s?r\\s?[\\/\\\\]\\s?([A-Za-z0-9_]{2,21})\\/?[)\\]>"\']*'
+  const PL_H = new RegExp('^' + PL_LEAD + PL_WORD + PL_SUBT + '(?![\\w/])\\s*(.*)$', 'i'), PL_HN = new RegExp('^(?:subreddit|sub|community|target subreddit|subreddit name)\\s*(?:#?\\s*\\d{1,3})?\\s*(?:[:：=]|\\s[-–—]\\s)\\s*[\\/\\\\]?(?:r[\\/\\\\])?([A-Za-z0-9_]{2,21})\\s*$', 'i')
+  const PL_HT = /^(?:reddit\s+)?(?:task|post|item|idea|draft|sample|option|entry|concept)\s*(?:#|no\.?)?\s*(\d{1,3})(?:\s*(?:of|\/)\s*\d{1,3})?\s*[:.)\-–—]*\s*$/i, PL_HW = /^(\d{1,3})\s*[.):\-–—]\s*([A-Za-z0-9_]{3,21})\s*:?$/
+  const plClean = (l) => S(l).replace(/[\u200b-\u200d\u2060\ufeff]/g, '').replace(/\u00a0/g, ' ').replace(/^\s*(?:>\s?)+/, '').replace(/\*\*|__|`/g, '')
+  const plBare = (l) => plClean(l).replace(/^\s*#{1,6}\s*(?=\D|\d+\s*[.)])/, '').replace(/^[\s=~*•·▪►●○◆■□✅👉📌🔹🔸➡️–—-]+/u, '').replace(/[\s=~*–—-]+$/, '').trim()
+  function plLabel(l, short) {
+    const x = plClean(l).replace(/^\s*#{1,6}\s+/, '').replace(/^[\s●◆■📌👉🔹🔸📝💬✍️🗨️]+/u, '')
+    for (const [k, colon, dash, bare] of PL_RE) {
+      let m = x.match(colon); if (m) return { k, w: m[1].trim().toLowerCase(), v: m[2].trim() }
+      const strong = (w) => PL_BARE[k].test(w.trim())
+      m = x.match(dash); if (m && strong(m[1])) return { k, w: m[1].trim().toLowerCase(), v: m[2].trim() }
+      m = x.match(bare); if (m && strong(m[1])) return { k, w: m[1].trim().toLowerCase(), v: '' }
+    }
+    if (short) { const m = x.match(/^\s*(?:\d{1,3}\s*[.)]\s*)?([TBC])\s?\d?\s*(?:[:：]|[-–—](?=\s)|$)\s*(.*)$/i); if (m) return { k: m[1].toUpperCase(), w: m[1].toLowerCase(), v: m[2].trim() } }
+    return null
+  }
+  function plHead(l) {
+    const b = plBare(l); if (!b || b.length > 160) return null
+    let m = b.match(PL_HN); if (m) return { sub: m[1], num: (b.match(/^\D*(\d{1,3})\s*[:=]/) || [])[1] || '', tail: '', sure: true }
+    m = b.match(PL_H); if (m) {
+      const tail = m[3].replace(/^[\s:.,;|–—\-)\]]+/, '').trim(); if (tail && plLabel(tail)) return { sub: m[2], num: m[1] || '', tail }
+      if (tail && (tail.length > 70 || /[.!?]["”']?$/.test(tail) || /^[a-z]+\s+(?:is|are|was|has|have|and|or|for|to|where|because|people)\b/.test(tail) || (/^[a-z]/.test(tail) && !/^[\s:.,;|–—(\[-]/.test(m[3].trim()) && words(tail).length > 3))) return null
+      return { sub: m[2], num: m[1] || '', tail: '', note: tail }
+    }
+    m = b.match(PL_HT); if (m) return { sub: '', num: m[1], tail: '', sure: true }
+    m = b.match(PL_HW); if (m && !/^(?:title|body|comment|comments|reply|post|text)$/i.test(m[2])) return { sub: m[2], num: m[1], tail: '', weak: true }
+    return null
+  }
+  function postPlan(src, learned, opt) {
+    let L = S(src).replace(/\r/g, '').split('\n'); if (L.length < 2 && !/title/i.test(S(src))) return null
+    const full0 = L.filter((l) => l.trim()); if (full0.filter((l) => /^\s*>/.test(l)).length * 2 > full0.length) L = L.map((l) => l.replace(/^\s*>\s?/, '')) // everything is quoted
+    if (L.some((l) => WA.test(l)) || /\bSTEP\s*\d+\s*[:.\-–—]/i.test(S(src))) return null
+    // "title: ... body: ... comment: ..." on one line: one label a line
+    L = L.flatMap((l) => {
+      const h = plHead(l), o = []; let x = l; if (h && h.tail) { o.push((h.num ? h.num + '. ' : '') + 'r/' + h.sub); x = h.tail }
+      const a = plLabel(x); if (!a || a.k !== 'T') return o.concat(h && h.tail ? [x] : [l])
+      const b = x.search(/[\s|;,]+(?:post )?(?:body|text)\s*[:：]\s*\S/i), from = b < 0 ? 0 : b + 1, c = x.slice(from).search(/[\s|;,]+(?:first |our )?(?:comment|reply)\s*\d?\s*[:：]\s*\S/i), ce = c < 0 ? -1 : from + c
+      if (b < 0 && ce < 0) return o.concat([x]); const cut = (p, q) => x.slice(p, q).replace(/^[\s|;,]+|[\s|;,]+$/g, '')
+      o.push(cut(0, b < 0 ? ce : b)); if (b >= 0) o.push(cut(b, ce < 0 ? undefined : ce)); if (ce >= 0) cut(ce).split(/[\s|;]+(?=(?:comment|reply)\s*\d\s*[:：])/i).forEach((y) => o.push(y)); return o
+    })
+    const sl = L.map((l) => { const m = plClean(l).match(/^\s*(?:\d{1,3}\s*[.)]\s*)?([TBC])\s?\d?\s*(?:[:：]|[-–—]\s|$)/i); return m ? m[1].toUpperCase() : '' }), short = sl.includes('T') && sl.includes('B') && (sl.includes('C') || sl.filter((x) => x === 'T').length > 1 || L.some((l) => (plHead(l) || {}).sub))
+    const N = L.length, lb = L.map((l) => plLabel(l, short)), hd = L.map((l, i) => { if (!lb[i]) return plHead(l); const h = lb[i].k === 'B' && /^post$/.test(lb[i].w) ? plHead(l) : null; if (h && h.sub && !h.tail) { lb[i] = null; return h } return null }), hasT = lb.some((x) => x && x.k === 'T')
+    if (!lb.some((x) => x && x.k === 'T') && !(hd.some(Boolean) && lb.some((x) => x && (x.k === 'C' || x.k === 'B')))) return null
+    if (!lb.some((x) => x && x.k === 'T') && RTHREAD.test(S(src))) return null
+    // a link to a thread that is not inside a post or comment: work on existing posts, read by the other rules
+    if (L.some((l) => RTHREAD.test(l) && (/^\W*(?:https?:\/\/)?(?:[a-z]+\.)?reddit\.com\/\S+\s*$/i.test(plClean(l)) || (!plLabel(l, short) && /^[^:]{1,45}:\s*\S+\s*$/.test(plClean(l))) || /^\W*(?:https?:\/\/)?(?:[a-z]+\.)?reddit\.com\/\S+\s*$/i.test((plLabel(l, short) || {}).v || '')))) return null
+    const next = (i) => { let j = i + 1; while (j < N && /^\s*(?:[=_~*-]{3,}|[-–—])?\s*$/.test(L[j])) j++; return j }
+    const first = lb.findIndex(Boolean), other = (l) => { const m = plClean(l).match(/^\s*[-*•]?\s*([A-Za-z][A-Za-z0-9 #()/']{0,40}?)\s*:\s*(.*)$/); return m && !/^https?$/i.test(m[1]) ? lblField(m[1], learned, m[2]) : '' }
+    // which headings are real: a list of subreddits inside a comment is not
+    const shape = (l) => plClean(l).replace(/^(\s*(?:sub(?:reddit)?|community)\b[^:]*:\s*)\w+\s*$/i, '$1S').replace(/^\s*[a-z]([.)])/i, 'N$1').replace(/r\s?\/\s?\w+/i, 'S').replace(/\d+/g, 'N').trim(), shape1 = shape(L[hd.findIndex((h) => h && h.sub)] || '')
+    const okH = hd.map((h, i) => {
+      if (!h) return null; const j = next(i); if (h.sub && !h.sure && i && hd[i - 1] && hd[i - 1].sub) return null; if (j >= N || (hd[j] && !(h.sub ? !hd[j].sub : hd[j].sub))) return null
+      if (lb[j] ? (h.weak ? lb[j].k === 'T' : true) : false) return h
+      if (h.weak) return null; if (hd[j]) return h
+      if (other(L[j]) && other(L[j]) !== 'ignore') return h
+      if (/^(?:flair|account|karma|type|format|goal|angle|tone|status|day|date|topic|keywords?|audience|rules?|notes?|post type|time|image|media)\b[^:]{0,20}:/i.test(plBare(L[j]))) return h
+      // words with no label: fine when a label comes before the next heading, and the heading is not in the middle of a text
+      if (hasT) return null; let k = j; while (k < N && !lb[k] && !hd[k]) k++
+      return k < N && lb[k] && lb[k].k !== 'T' && (first > i || !L[i - 1] || !L[i - 1].trim() || h.num || shape(L[i]) === shape1) && plBare(L[j]).length <= 300 ? h : null
+    })
+    { const e = hd.findIndex((h, i) => h && h.sub && next(i) >= N); if (e > 0 && !okH[e] && first >= 0 && okH.findIndex(Boolean) > first && shape(L[e]) === shape1) okH[e] = hd[e] } // the subreddit comes after each post: also after the last one
+    const anyH = okH.some((h) => h && h.sub), items = []; let it = null, cur = null; const extra = []
+    const add = () => { it = { sub: '', num: '', T: null, B: null, C: [], pre: [], ex: [] }; items.push(it); cur = null; return it }, full = () => it && (it.T != null || it.B != null || it.C.length || it.pre.some((x) => x.trim()))
+    const firstH = okH.findIndex(Boolean), subLast = firstH > first && first >= 0
+    for (let i = 0; i < N; i++) {
+      const h = okH[i], l = lb[i]
+      if (h) {
+        if (subLast && !h.sub && full() && !it.sub && okH[next(i)] && okH[next(i)].sub) { it.num = it.num || h.num; continue }
+        if (!it || (full() && !(subLast && h.sub && !it.sub)) || (h.num && it.num && !(h.sub && !it.sub && h.num === it.num)) || (h.sub && it.sub)) add()
+        else if (subLast && full()) { it.sub = h.sub; cur = null; continue }
+        if (h.sub) it.sub = h.sub; if (h.num) it.num = h.num; cur = null; continue
+      }
+      if (l) {
+        const k = l.k
+        if (k === 'T') { if (!it || it.T != null || it.C.length || (it.B != null && !it.sub)) add(); if (it.pre.some((x) => x.trim())) it.pre = []; it.T = [l.v]; cur = it.T; it.tl = i; continue }
+        if (k === 'B' && (!it || it.B == null || it.C.length)) { if (it && it.B != null) { if (!okH.some(Boolean) && it.T == null) add(); else { cur && cur.push(L[i]); continue } } if (!it) add(); it.B = [l.v]; cur = it.B; continue }
+        if (k === 'C') { if (!it) add(); const u = plClean(L[i]).match(/^[^:]*\b(?:under|for|on)\s+(?:the\s+)?(?:post|task)\s*#?\s*(\d{1,3})/i); if (u && +u[1] !== +(it.num || items.length)) return null // the comments of all posts are listed after the posts
+          const c = [l.v]; c.pl = /s$/.test(l.w) || l.w === 'replies'; it.C.push(c); cur = c; continue }
+      }
+      const f = other(L[i]); if (it && f && ['brand', 'due', 'note', 'media', 'links', 'tasknum'].includes(f)) { extra.push(i); it.ex.push(plClean(L[i])); cur = f === 'note' ? it.ex : null; if (cur) it.exn = 1; continue }
+      if (cur && cur === (it && it.ex) && !L[i].trim()) { cur = null; continue }
+      if (cur) cur.push(L[i]); else if (it) it.pre.push(L[i])
+    }
+    const good = items.filter((x) => x.T != null || x.B != null || (x.C.length && x.pre.some((y) => y.trim()))); if (!good.length || (good.length < items.length && items.some((x) => x.C.length && !good.includes(x)))) return null
+    if (!anyH && good.length < 2) return null
+    const tidy = (a) => { const o = a.join('\n').replace(/\*\*|__/g, '').replace(/[\u200b-\u200d\u2060\ufeff]/g, '').replace(/\u00a0/g, ' ').split('\n'); while (o.length && (!o[o.length - 1].trim() || /^\s*(?:[=_~*-]{3,}|[-–—]\s*)\s*$/.test(o[o.length - 1]))) o.pop(); while (o.length && !o[0].trim()) o.shift(); return o.join('\n').replace(/[ \t]+$/gm, '').trim() }
+    const outT = good.map((x, n) => {
+      let title = '', body = x.B == null ? '' : tidy(x.B), guess = false
+      if (x.T != null) {
+        const a = x.T.slice(); while (a.length && !a[0].trim()) a.shift(); title = tidy([a.shift() || '']); let gap = false, r = []
+        a.forEach((l) => { if (!l.trim()) { gap = true; r.length && r.push(l); return } if (!gap && !r.length && (x.B != null || (title.length > 45 && /^\s*[a-z(]/.test(l) && !/[.!?]["”']?$/.test(title)))) title += ' ' + l.trim(); else r.push(l) })
+        const more = tidy(r); if (more) body = body ? more + '\n\n' + body : more
+      } else {
+        const p = tidy(x.pre).split('\n'), t0 = p[0] || ''
+        if (t0 && !/^(?:flair|account|karma|type|format|goal|angle|tone|status|day|date|topic|audience)\b[^:]{0,20}:/i.test(t0)) { title = t0; const m = tidy(p.slice(1)); if (m) body = body ? m + '\n\n' + body : m }
+        else if (body) { const q = body.split('\n'), rest = tidy(q.slice(1)); if (rest && q[0].length <= 300 && !q[1].trim()) { title = q[0].trim(); body = rest } }
+        if (!title) guess = true
+      }
+      title = unq(title); body = unq(body)
+      const cs = x.C.flatMap((c) => { // "Comments:" with a numbered or dashed list under it: each one is a comment
+        const t = tidy(c), ls = t.split('\n'), mk = c.pl && ls[0].match(/^\s*(?:(1)\s*[.)]|([-•*]))\s+/); if (!mk) return [t]
+        const o = []; let want = 1; ls.forEach((l) => { const m = l.match(mk[1] ? /^\s*(\d{1,2})\s*[.)]\s+(.*)$/ : /^\s*[-•*]\s+(.*)$/); if (m && (!mk[1] || +m[1] === want)) { o.push([mk[1] ? m[2] : m[1]]); want++ } else o[o.length - 1].push(l) }); return o.length > 1 ? o.map(tidy) : [t]
+      }).map((c) => unq(c)).filter(Boolean)
+      return { sub: x.sub, num: x.num || '', title, body, cs, guess, n, ex: x.ex }
+    })
+    if (outT.some((x) => !x.title && !x.body)) return null
+    if (extra.length) return { text: null, norm: outT.map((x, i) => 'Task ' + (x.num || i + 1) + (x.sub ? ' — r/' + x.sub : '') + '\n' + x.ex.map((l) => l + '\n').join('') + (x.title ? 'Title: ' + x.title + '\n' : '') + (x.body ? 'Body: ' + x.body + '\n' : '') + x.cs.map((c) => 'Comment: ' + c).join('\n')).join('\n\n') }
+    return { tasks: outT.map((x) => {
+      const t = newTask({ label: x.num ? 'Task ' + x.num : '', num: x.num, sub: x.sub ? cleanSubs('r/' + x.sub) : '' }), val = (y) => { const r = pullNotes(y); if (r.note) t.note = (t.note ? t.note + '\n' : '') + r.note; return S(r.text).trim() }
+      t.pieces.push({ kind: 'post', ptitle: x.title, body: val(x.body), links: [] }); x.cs.forEach((c) => t.pieces.push({ kind: 'comment', body: val(c), links: [] })); if (x.guess) t.guess = true; return t }) }
+  }
+
+  /* numbered subreddit headings ("1. r/name", "2. r/name", in order): each part is read by itself, so posts to make and
+     comments on existing threads can stand in one list, also inside a chat message, also with no labels at all */
+  function sectionPlan(src, opt) {
+    const L = S(src).replace(/\r/g, '').split('\n').map((l) => l.replace(WA, '')), at = []
+    L.forEach((l, i) => { const h = plHead(l); if (h && h.sub && !h.tail && !h.weak && /^\d{1,3}\s*[.)]/.test(plBare(l)) && !(i && (plHead(L[i - 1]) || {}).sub) && +h.num === at.length + 1 && L.slice(i + 1).some((x) => x.trim())) { const j = L.findIndex((x, k) => k > i && x.trim()), nh = plHead(L[j]); if (!(nh && nh.sub)) at.push({ i, h }) } })
+    if (at.length < 2) return null
+    const link = (l) => RTHREAD.test(l) && /^\s*(?:[^:]{1,45}:\s*)?\S+\s*$/.test(plClean(l)), parts = at.map((x, k) => ({ h: x.h, L: L.slice(x.i + 1, k + 1 < at.length ? at[k + 1].i : L.length) })), kind = parts.map((p) => (p.L.some(link) ? 'link' : p.L.some((l) => plLabel(l)) ? 'post' : 'plain'))
+    if (!S(src).split('\n').some((l) => WA.test(l)) && !kind.includes('link') && !kind.includes('plain')) return null // all posts with labels: postPlan reads them in one go
+    if (kind.includes('plain') && kind.some((k) => k !== 'plain')) return null
+    const out = []
+    for (let k = 0; k < parts.length; k++) {
+      const p = parts[k], n = p.h.num, sub = cleanSubs('r/' + p.h.sub), txt = p.L.join('\n').replace(/\*\*|__/g, '').trim(); if (!txt) return null
+      if (kind[k] === 'plain') { const a = txt.split('\n'); out.push(newTask({ label: 'Task ' + n, num: n, sub, guess: true, pieces: [{ kind: 'post', ptitle: a[0].trim(), body: a.slice(1).join('\n').trim(), links: [] }] })); continue }
+      const ts = parseText((kind[k] === 'post' ? n + '. r/' + p.h.sub + '\n' : '') + txt, opt)
+      ts.forEach((t) => { if (!t.sub) t.sub = sub; if (!t.num && ts.length === 1) { t.num = n; t.label = t.label || 'Task ' + n } out.push(t) })
+    }
+    return out
+  }
   function parseText(s, opt) {
     opt = opt || {}
+    const posts = postPlan(s, opt.label, opt)
+    if (posts && posts.tasks) { posts.tasks.forEach(mediaOut); return posts.tasks }
+    if (posts && posts.norm) s = posts.norm
+    else {
+      const secs = sectionPlan(s, opt)
+      if (secs) { secs.forEach((t) => { if (!t.media || !t.media.length) mediaOut(t) }); return secs }
+    }
     const shaped = shapePlan(S(s).replace(/\r/g, '').replace(/\*\*|__/g, ''), opt.label)
     if (shaped) { shaped.forEach(mediaOut); return shaped }
     const rep = reportPlan(s, opt.label, opt)
@@ -1049,6 +1195,7 @@
         if (!S(p.body).trim() && !(p.kind === 'post' && S(p.ptitle).trim())) return false
         if (LBLSTRIP.test(S(p.body)) || LBLSTRIP.test(S(p.ptitle))) return false
         if (isNoteSentence(p.body)) return false
+        if (/^\s*\d{1,3}\s*[.)]\s*\/?r\/[A-Za-z0-9_]{2,21}\s*$/m.test(S(p.body)) && /(?:^|\n)\s*\d{1,3}\s*[.)]\s*\/?r\/\w+\s*$/.test(S(p.body))) return false // ends with the heading of the next one: two tasks were joined
       }
     }
     if (src != null && S(src).trim() && leftover(tasks, src).length) return false
