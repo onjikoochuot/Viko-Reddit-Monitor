@@ -364,8 +364,37 @@ async function prep(page) {
   }).catch(() => {});
   await page.keyboard.press('Escape').catch(() => {});
 }
+// Reddit puts a sign-up card (and sometimes a picture) and a dimming layer over the page for logged-out visitors.
+// The exact post and comment we shoot are marked; any floating layer that is not part of them, and sits over them
+// or covers the whole page, is removed before the picture is taken.
+async function markKeep(els) {
+  for (const el of els) if (el) await el.evaluate((e) => e.setAttribute('data-keep', '1')).catch(() => {});
+}
+async function clearOverlays(page) {
+  return await page.evaluate(() => {
+    const SIGNUP = /get started|already have an account|join the reddit|sign up|continue with (google|apple|email)|log in to reddit/i;
+    const W = window.innerWidth, H = window.innerHeight;
+    const kept = [...document.querySelectorAll('[data-keep]')].map((k) => k.getBoundingClientRect()).filter((r) => r.width && r.height);
+    if (!kept.length) return 0;
+    const overKept = (r) => kept.some((k) => r.left < k.right && r.right > k.left && r.top < k.bottom && r.bottom > k.top);
+    const holdsKept = (e) => e.matches('[data-keep]') || e.closest('[data-keep]') || e.querySelector('[data-keep]') || (e.shadowRoot && e.shadowRoot.querySelector('[data-keep]'));
+    const every = (root, out) => { root.querySelectorAll('*').forEach((e) => { out.push(e); if (e.shadowRoot) every(e.shadowRoot, out); }); return out; };
+    let n = 0;
+    every(document, []).forEach((e) => {
+      if (!e.isConnected || e === document.body || e === document.documentElement || holdsKept(e)) return;
+      if (!['fixed', 'absolute', 'sticky'].includes(getComputedStyle(e).position)) return;
+      const r = e.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      const covers = r.width >= W * 0.9 && r.height >= H * 0.9, over = overKept(r);
+      const signup = SIGNUP.test((e.innerText || '').slice(0, 800));
+      const media = e.querySelector('img, video, picture, canvas, svg, lottie-player') !== null;
+      if (covers || signup || (over && media)) { e.remove(); n++; }
+    });
+    return n;
+  }).catch(() => 0);
+}
 function highlightFn(el, words) {
-  const esc2 = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const esc2 =(w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const list = words.filter(Boolean).sort((a, b) => b.length - a.length).map(esc2);
   if (!list.length) return 0;
   const re = new RegExp('(' + list.join('|') + ')', 'gi'), test = new RegExp('(' + list.join('|') + ')', 'i');
@@ -463,6 +492,8 @@ async function shoot(page, pair, words, layout, tag) {
   await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
   await prep(page);
   await page.waitForTimeout(600);
+  await markKeep([comEl, postEl]);
+  await clearOverlays(page);
   // what the exact comment shows to a logged-out visitor
   const state = await readEl(comEl, 'comment');
   if (RULES.pageSeen(state) === 'removed') return { pageState: 'removed', comText: state.text || '' };
@@ -472,6 +503,7 @@ async function shoot(page, pair, words, layout, tag) {
   await page.waitForTimeout(250);
   const postText = postEl ? await postEl.innerText().catch(() => '') : '', comText = await comEl.innerText().catch(() => '');
   await page.evaluate(() => (document.fonts && document.fonts.ready) || null).catch(() => {});
+  await clearOverlays(page);
   const post = postEl ? await snapEl(page, postEl) : null;
   const com = await snapEl(page, comEl);
   const sc = state.score != null && /^-?\d+$/.test(String(state.score)) ? +state.score : null;
@@ -486,11 +518,14 @@ async function shootPost(page, url, words, tag) {
   await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
   await prep(page);
   await page.waitForTimeout(600);
+  await markKeep([el]);
+  await clearOverlays(page);
   const info = await readEl(el, 'post'), seen = RULES.pageSeen(info);
   if (seen === 'removed') return { pageState: 'removed' };
   const nP = await page.evaluate(([e, w, f]) => (new Function('return ' + f))()(e, w), [await el.evaluateHandle((e) => e), words, highlightFn.toString()]);
   const postText = await el.innerText().catch(() => '');
   const ps = await el.getAttribute('score').catch(() => null);
+  await clearOverlays(page);
   return { pageState: seen, post: await snapEl(page, el), postText, hits: { post: nP, comment: 0 }, score: ps != null && /^-?\d+$/.test(ps) ? +ps : null };
 }
 
