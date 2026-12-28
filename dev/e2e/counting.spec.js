@@ -39,7 +39,7 @@ for (const ui of ['old', 'new']) test('previous batch: only the one just before,
   await page.evaluate(() => { ST.tab = 'brands'; openBrand('b1') }); await expect(page.locator('.kpi').first()).toBeVisible(); expect(await page.locator('#pb:visible').count()).toBe(0) // all work: no batches
   // work of 1, 5, 10, 20 and 40 days ago; counting from 7 days ago, every 7 days: the batch before is days 7 to 14
   const set = (rule) => page.evaluate(async (r) => { await lrSave('round', 'b1', r); CNC.at = 0; draw() }, rule), day = (n) => page.evaluate((n) => new Date(cnDay0() - n * 864e5).toISOString(), n)
-  await set({ from: await day(7), every: 7, next: await day(-1) }); await expect(page.locator('#pb')).toContainText('See the 1 item')
+  await set({ from: await day(7), every: 7, next: await day(-1) }); await expect(page.locator('#pb')).toHaveText('Show previous batch'); await page.locator('#pb button').click(); await page.locator('#pb button', { hasText: 'Hide' }).click(); await expect(page.locator('#pb')).toHaveText('Show previous batch'); await page.locator('#pb button').click(); await expect(page.locator('#pb')).toContainText('See the 1 item')
   // counting that has rolled on: the period just before, never the older ones
   await set({ from: await day(30), every: 7, next: await day(23) }); await expect(page.locator('#pb')).toContainText('See the 1 item'); expect(await page.evaluate(() => { const v = cnPrev('b1'); return [(cnDay0() - v.from) / 864e5, (cnDay0() - v.to) / 864e5] })).toEqual([9, 2])
   // counted once from a date: everything before it, or from where the count stood before
