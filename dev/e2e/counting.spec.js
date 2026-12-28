@@ -19,13 +19,13 @@ for (const ui of ['old', 'new']) test('choose a start and a repeat (' + ui + ' d
   if (process.env.SHOTS) await page.screenshot({ path: '/tmp/cn_' + ui + '.png' })
   await page.locator('#roundBox .p', { hasText: 'Save for this brand' }).click()
   await expect(page.locator('.kpi .k-live b').first()).toHaveText('3'); await expect(page.locator('#cnOld')).toContainText('2 older items are not counted')
-  expect(await page.locator('#bl .task').count()).toBe(3); await page.locator('#cnOld button').click(); expect(await page.locator('#bl .task').count()).toBe(5); expect(await live()).toBe('3')
+  expect(await page.locator('#bl .task').count()).toBe(3); await page.locator('#cnOld button').click(); await expect(page.locator('#oldw')).toContainText('Live (2)'); expect(await page.locator('#bl .task').count()).toBe(2); await page.evaluate(() => draw(true)); expect(await page.locator('#bl .task').count()).toBe(2); await page.locator('#oldw button', { hasText: 'Current work' }).click(); expect(await page.locator('#bl .task').count()).toBe(3); expect(await live()).toBe('3')
   const r = await page.evaluate(() => { const x = lrGet('round', 'b1').rule, D = 864e5, n = Date.parse(x.next); return { every: x.every, days: Math.round((n - cnDay0()) / D), later: [0, 1, 6.9, 7, 15].map((d) => Math.round((cnAt(x, n + d * D).from - n) / D)), before: cnAt(x, Date.now()).from === Date.parse(x.from), moved: ST.tasks.filter((t) => t.archived_at).length } })
   expect(r).toEqual({ every: 7, days: 7, later: [0, 0, 0, 7, 14], before: true, moved: 0 })
   // a number of days, own repeat, then every brand
   await page.evaluate(() => { if (ST.panel !== 'round') pn('round') }); await from('Past days'); await page.locator('#roundBox input[type=number]').first().fill('6'); await page.locator('#roundBox input[type=number]').first().dispatchEvent('change'); await expect(page.locator('#cnSay')).toContainText('2 published items count now')
   await ev('Every … days'); await page.locator('#roundBox input[type=number]').nth(1).fill('3'); await page.locator('#roundBox input[type=number]').nth(1).dispatchEvent('change'); await expect(page.locator('#cnSay')).toContainText('every 3 days')
-  await page.locator('#roundBox button', { hasText: 'Use for all brands' }).click(); await expect.poll(() => page.evaluate(() => !!cnRule('b2') && cnRule('b2').every)).toBe(3)
+  await page.locator('#roundBox button', { hasText: 'Use for all brands' }).click(); await expect.poll(() => page.evaluate(() => !!cnRule('b2') && cnRule('b2').every)).toBe(3); await page.waitForTimeout(400) // the save ends with its own redraw
   await from('Now'); await ev('Never'); await expect(page.locator('#cnSay')).toContainText('0 published items count now, 5 older ones do not'); await page.locator('#roundBox .p', { hasText: 'Save for this brand' }).click(); await expect(page.locator('#roundBox')).toContainText('does not start again by itself')
   await from('All work'); await page.locator('#roundBox .p', { hasText: 'Save for this brand' }).click(); await expect(page.locator('.kpi .k-live b').first()).toHaveText('5'); expect(await page.locator('#cnOld').count()).toBe(0)
   expect(errors).toEqual([])
@@ -56,4 +56,15 @@ for (const ui of ['old', 'new']) test('previous batch: only the one just before,
   const pl = await page.evaluate(() => { ST.cn = { bid: 'b1', k: 'now', n: 10, e: 0, en: 10 }; const old = roundOf('b1').from; return cnPlan(ST.brands.find((b) => b.id === 'b1')).rule.prev === old }); expect(pl).toBe(true)
   await page.setViewportSize({ width: 390, height: 900 }); expect(await page.evaluate(() => document.getElementById('pb').scrollWidth <= innerWidth)).toBe(true)
   expect(errors).toEqual([])
+})
+for (const ui of ['old', 'new']) test('Archive: a page with the live work that is not counted now (' + ui + ' design)', async ({ page }) => {
+  const errors = await H.open(page, { ui, db }); page.on('dialog', (d) => d.accept())
+  await page.evaluate(async () => { MOCK_DB.pieces.find((p) => p.id === 'y4').status = 'removed'; MOCK_DB.tasks.find((x) => x.id === 'x1').archived_at = new Date().toISOString(); await reload(); ST.tab = 'brands'; await lrSave('round', 'b1', { from: new Date(cnDay0() - 7 * 864e5).toISOString(), every: 0, next: null }); CNC.at = 0; openBrand('b1') })
+  await expect(page.locator('#bl .task')).toHaveCount(1); await page.locator('button', { hasText: /^Archive \(3 live\)$/ }).first().click()
+  const cards = page.locator('#bl .task'); await expect(cards).toHaveCount(3) // 10 and 20 days old, and the one archived by hand
+  await page.locator('#oldw .tb', { hasText: 'Deleted (1)' }).click(); await expect(cards).toHaveCount(1); await page.locator('#oldw .tb', { hasText: 'All (4)' }).click(); await expect(cards).toHaveCount(4)
+  await page.locator('#tq').fill('20 days'); await expect(cards).toHaveCount(1); await page.locator('#tq').fill('')
+  if (process.env.SHOTS) await page.screenshot({ path: '/tmp/arc_' + ui + '.png', fullPage: true })
+  await page.setViewportSize({ width: 390, height: 900 }); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
+  await page.locator('#oldw button', { hasText: '← Current work' }).click(); await expect(cards).toHaveCount(1); expect(errors).toEqual([])
 })

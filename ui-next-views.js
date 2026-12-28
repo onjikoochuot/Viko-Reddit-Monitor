@@ -149,7 +149,7 @@
     }) + d.innerHTML
   }
   window.listHtml = function (b) {
-    const s = ST(); if (s.xtv !== 'board' || !b) return oListHtml.apply(this, arguments)
+    const s = ST(); if (s.xtv !== 'board' || !b || s.panel === 'archive') return oListHtml.apply(this, arguments)
     const q = String(s.q || '').trim().toLowerCase()
     const ts = {}; (s.tasks || []).forEach((t) => { if (t.brand_id === b.id && !t.archived_at) ts[t.id] = t })
     const ps = (s.pieces || []).filter((p) => p.brand_id === b.id && !p._arc && ts[p.task_id] && (!q || ((p.ptitle || '') + ' ' + (p.body || '') + ' ' + (ts[p.task_id].sub || '') + ' ' + (p.url || '')).toLowerCase().includes(q)))
