@@ -290,7 +290,7 @@ let CSKU_NO = 0 // when none worked (asked again after 6 hours)
 const CACHE_MIN: Record<string, number> = { search: 180, read: 120 } // 11 Dec 2026: kept longer (3 h / 2 h) so repeated searches and reads are paid once
 let cacheSb: any = null
 const cacheDb = () => cacheSb || (cacheSb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!))
-const cacheKey = (op: string, b: any) => op + '|' + JSON.stringify(op === 'search' ? [String(b.query || '').trim().toLowerCase(), b.sort || '', b.timeframe || '', b.cursor || ''] : [String(b.url || '').trim().toLowerCase().replace(/^http:/, 'https:').replace(/[?#].*$/, '').replace(/\/$/, ''), Number(b.pages) || 3, !!b.deep])
+const cacheKey = (op: string, b: any) => (op === 'read' ? 'read2' : op) + '|' + JSON.stringify(op === 'search' ? [String(b.query || '').trim().toLowerCase(), b.sort || '', b.timeframe || '', b.cursor || ''] : [String(b.url || '').trim().toLowerCase().replace(/^http:/, 'https:').replace(/[?#].*$/, '').replace(/\/$/, ''), Number(b.pages) || 3, !!b.deep])
 async function cacheGet(op: string, b: any) {
   if (!CACHE_MIN[op] || b.fresh) return null
   try { const r = await cacheDb().from('api_cache').select('v,at').eq('k', cacheKey(op, b)).maybeSingle(); if (r.data && Date.now() - Date.parse(r.data.at) < (op === 'search' && b.sort === 'new' ? 5 : CACHE_MIN[op]) * 60000) return r.data.v } catch (_e) { /* no cache: ask AnyAPI */ }
