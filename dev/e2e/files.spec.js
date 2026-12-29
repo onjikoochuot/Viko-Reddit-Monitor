@@ -99,3 +99,29 @@ test('Reddit text is shown like on Reddit in the PDF, Word and text files; text 
 test('a file still works for very long text and many links', async ({ page }) => {
   await ready(page); const n = await page.evaluate(async () => { const f = await RMF.files('t', [{ k: 'h1', t: 'Long' }, { k: 'md', t: 'see [a](https://x.com/b) and **c** _d_ https://y.com/z '.repeat(1500) + 'x'.repeat(5000) }], 'Long'); return f.pages }); expect(n).toBeGreaterThan(5)
 })
+
+test('post files: one post per page, and never "no comments" when Reddit counts some (links and search)', async ({ page }) => {
+  await open(page, {}); await page.evaluate(fake, BODY)
+  const r = await page.evaluate(async () => {
+    const P = (n, c, x) => Object.assign({ id: 'q' + n, title: 'Title ' + n, subreddit: 'tools', author: 'ann', created_utc: 1790000000, score: n, num_comments: c, selftext: 'Text ' + n, permalink: '/r/tools/comments/q' + n + '/t/' }, x)
+    const c = (id, author, body, score) => ({ id, author, body, score, parent: 't3_q', top: true })
+    const D = [[P(1, 8), []], [P(2, 1), [c('a', 'AutoModerator', 'Welcome', 1)]], [P(3, 0), []], [P(4, 9), [c('d', '[deleted]', '[deleted]', 99)].concat([1, 2, 3, 4, 5, 6].map((k) => c('k' + k, 'u' + k, 'Real ' + k, 10 - k)))], [P(5, 0, { xpost: { sub: 'first' } }), []]]
+    const out = {}, get = async (k) => { const f = RMJ.get(k).files; return { txt: await f.txt.text(), pdf: Array.from(new Uint8Array(await f.pdf.arrayBuffer())) } }
+    const L = LK(); L.read = {}; L.res = D.map(([p]) => ({ url: 'u', full: 'https://www.reddit.com' + p.permalink, s: 'live', kind: 'post', post: p })); D.forEach(([p, cs], i) => { L.read['l' + i] = { post: p, comments: cs } }); L.sel = {}; await lkPdf(); out.links = await get('lk')
+    const S = RS(); S.q = 'tools'; S.res = D.map(([p]) => p); S.sel = {}; S.read = {}; D.forEach(([p, cs]) => { S.read[p.id] = { post: p, comments: cs } }); await rsPdf(); out.search = await get('rs')
+    return out
+  })
+  for (const k in r) {
+    const t = r[k].txt
+    expect(t, k).toContain('Reddit counts 8 comments here but did not hand over the text'); expect(t).toContain('Only automatic or deleted comments so far'); expect(t.match(/No comments yet/g)).toHaveLength(2)
+    expect(t).toMatch(/top comments \(5 of 9\)/i); expect(t).not.toContain('Welcome'); expect(t).toContain('shares one from r/first')
+    expect((Buffer.from(r[k].pdf).toString('latin1').match(/\/Type \/Page\b(?!s)/g) || []).length, k).toBe(6) // the list, then one page for each post
+  }
+})
+
+test('Excel files: links can be clicked and money has two decimals; counts stay whole', async ({ page }) => {
+  await open(page, {})
+  const r = await page.evaluate(() => { const c = (v) => ({ t: typeof v === 'number' ? 'n' : 's', v }), ws = { '!ref': 'A1:D4', A1: c('Brand'), B1: c('Qty'), C1: c('Amount'), D1: c('Link'), A2: c('Acme'), B2: c(3), C2: c(45), D2: c('https://www.reddit.com/r/a/comments/1/'), A4: c('Earnings'), B4: c(12.5) }
+    window.XLSX = window.XLSX || { utils: { decode_range: () => ({ s: { r: 0, c: 0 }, e: { r: 3, c: 3 } }), encode_cell: (a) => 'ABCD'[a.c] + (a.r + 1) } }; xlFix({ SheetNames: ['x'], Sheets: { x: ws } }); return ws })
+  expect(r.C2.z).toBe('#,##0.00'); expect(r.B2.z).toBeUndefined(); expect(r.B4.z).toBe('#,##0.00'); expect(r.D2.l.Target).toContain('reddit.com')
+})

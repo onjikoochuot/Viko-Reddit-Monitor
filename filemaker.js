@@ -149,10 +149,12 @@
   const INK = [14, 42, 46], TX = [31, 45, 48], MU = [98, 112, 114], OR = [214, 72, 18], BL = [24, 92, 178], LN = [216, 224, 223], GR = [24, 130, 86], RD = [190, 50, 66], CO = [88, 60, 110]
   const TONE = { live: GR, gone: RD, wait: MU, ink: INK, warn: OR }
   async function pdf(B, title) {
-    const F = await fonts(), used = F.map(() => new Map()), pages = [], pics = [], glyphs = new Map(), marks = {}, slots = [], book = []; let pg, y
+    const F = await fonts(), used = F.map(() => new Map()); let K = 1; const pages = [], pics = [], glyphs = new Map(), marks = {}, slots = [], book = []; let pg, y
     const g = document.createElement('canvas').getContext('2d'), FONT = '"Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji","Segoe UI","Noto Sans",system-ui,sans-serif'
     const page = () => { pg = { o: [], links: [], pics: new Set() }; pages.push(pg); y = pages.length === 1 ? M : TOP }, low = H - BOT, fresh = () => y <= (pages.length === 1 ? M : TOP) + 0.5
     const room = (h) => { if (y + h > low && !fresh()) page() }
+    // a short block stays on one page: draw it, and when it ran over the page end, take it back and draw it again on a new page
+    const whole = (fn) => { const p = pg, n = pages.length, y0 = y, a = pg.o.length, c = pg.links.length; fn(); if (pages.length === n + 1 && y0 > low - 330 && y - TOP + low - y0 < 330 && y0 > TOP + 1) { pages.length = n; pg = p; pg.o.length = a; pg.links.length = c; y = y0; page(); fn() } }
     const glyph = (ch, bold, col) => { const k = (bold ? 'b' : 'n') + col + ch; let x = glyphs.get(k); if (!x) { g.font = (bold ? '700 ' : '400 ') + '100px ' + FONT; x = { ch, bold, col, i: glyphs.size, w: Math.max(1, Math.round(g.measureText(ch).width * 10)) }; glyphs.set(k, x) } return x }
     const SP = /^[\u00A0\u2000-\u200A\u202F\u3000]$/
     // one letter -> { g: glyph number, w } of a font, or { d: a drawn letter, w }
@@ -188,7 +190,7 @@
     }
     // text in a column: x, width, size, bars on the left (quotes, comments)
     function flow(runs, o) {
-      const z = o.z, lh = z * (o.lh || 1.45), L = wrap(runsTo(runs, o), z, o.w), bars = o.bars || []; if (o.before && !fresh()) { bars.forEach((b) => rect(b[0], y, b[2] || 1.5, o.before, b[1])); y += o.before }
+      o = K === 1 ? o : Object.assign({}, o, { before: (o.before || 0) * K, after: (o.after || 0) * K }); const z = o.z * K, lh = z * (o.lh || 1.45), L = wrap(runsTo(runs, o), z, o.w), bars = o.bars || []; if (o.before && !fresh()) { bars.forEach((b) => rect(b[0], y, b[2] || 1.5, o.before, b[1])); y += o.before }
       if (L.length < 4) room(lh * L.length + (o.keep || 0)); else room(lh * 2 + (o.keep || 0))
       L.forEach((l, i) => {
         if (i === L.length - 2 && y + 2 * lh > low && y + lh <= low && L.length > 3) page(); room(lh); bars.forEach((b) => rect(b[0], y, b[2] || 1.5, lh, b[1]))
@@ -228,25 +230,31 @@
       body(parse(b)); y += 7
     }
     page()
-    B.forEach((b, bi) => {
+    const place = (b) => {
       if (b.k === 'br') { if (!fresh()) page(); return }
-      if (b.k === 'sep') { if (fresh()) return; if (y > low - 210) return page(); y += 14; rect(M, y, CW, 0.8, LN); y += 20; return }
+      if (b.k === 'sep') { if (fresh()) return; if (b.pg || y > low - 210) return page(); y += 14; rect(M, y, CW, 0.8, LN); y += 20; return }
       if (b.k === 'img') {
         const j = b.im && jpeg(b.im, 1500); if (!j) { if (b.u) text({ k: 'a', t: 'Open ' + (b.t || 'the picture').replace(/^P/, 'p'), u: b.u }); return }
         let k = Math.min(CW / j.w, 310 / j.h, 0.75); { const av = low - y - 24; if (j.h * k > av && av >= 150) k = av / j.h } const w = j.w * k, h = j.h * k; room(h + 22); const i = pics.push(j) - 1; pg.pics.add(i)
         pg.o.push('q ' + n2(w) + ' 0 0 ' + n2(h) + ' ' + n2(M) + ' ' + n2(H - y - h) + ' cm /P' + i + ' Do Q'); if (b.u) pg.links.push([M, y, w, h, b.u]); y += h + 6; if (b.t) text({ k: 'm', t: b.t }); else y += 6; return
       }
       if (b.k === 'toc') { b.rows.forEach((r) => { const z = 10, t = [{ t: clean(r.t) }].concat(r.s ? [{ t: '  ' + r.s, mu: 1 }] : []), U = runsTo([t[0]], { c: TX }).concat(t[1] ? runsTo([t[1]], { c: MU }) : []), L = wrap(U, z, CW - 62), lh = z * 1.4, y0 = y; room(lh * L.length + 5); const top = y; draw(wrap(runsTo([{ t: r.n + '.' }], { b: 1, c: OR }), z, 40)[0], M, y + z * 1.02, z); L.forEach((l) => { draw(l, M + 24, y + z * 1.02, z); y += lh }); if (r.id) { slots.push([pages.length - 1, top + z * 1.02, z, r.id]); pg.links.push([M, top, CW, y - top, null, r.id]) } y += 4; rect(M, y - 2, CW, 0.4, LN); y += 2 }); y += 8; return }
-      if (b.k === 'cm') {
+      if (b.k === 'cm') return whole(() => {
         const X = M + 14, bar = [[M + 2, b.hl ? OR : LN, b.hl ? 3 : 2]]; if (b.hl) flow(rt('The comment we are looking at'), { x: X, w: CW - 14, z: 8.5, b: 1, c: OR, bars: bar, keep: 40, after: 1 })
-        flow([{ t: clean(b.a), b: 1 }].concat(b.s ? [{ t: '   ' + b.s }] : []), { x: X, w: CW - 14, z: 9, c: MU, bars: bar, keep: 30, after: 2 }); const P = parse(b); body(P, { x: X, w: CW - 14, z: 10, bars: bar }); y += 11; return
-      }
+        flow([{ t: clean(b.a), b: 1 }].concat(b.s ? [{ t: '   ' + b.s }] : []), { x: X, w: CW - 14, z: 9, c: MU, bars: bar, keep: 46, after: 2 }); body(parse(b), { x: X, w: CW - 14, z: 10, bars: bar }); y += 11
+      })
       if (b.k === 'box') { const bar = [[M, OR, 3]], X = M + 14; y += 6; flow(rt(b.label), { x: X, w: CW - 14, z: 9.5, b: 1, c: OR, bars: bar, keep: 34, after: 4 }); body(parse(b), { x: X, w: CW - 14, bars: bar }); y += 12; return }
       if (b.k === 'table') { const rows = [b.head.map((c) => [{ t: String(c) }])].concat(b.rows.map((r) => r.map((c, i) => { const t = clean(c == null ? '' : c), u = b.link === i && /^https?:/i.test(t); return u ? [{ t: shortLink(t), u: t }] : [{ t, b: b.bold === i }] }))); table(rows, { x: M, w: CW, z: b.z || 8.5, cols: b.w }); return }
       if (b.k === 'tiles') { const n = b.rows.length, gp = 8, w = (CW - gp * (n - 1)) / n; room(60); b.rows.forEach((r, i) => { const x = M + i * (w + gp), c = TONE[r[2]] || INK; rect(x, y, w, 0.7, LN); rect(x, y + 50, w, 0.7, LN); rect(x, y, 0.7, 50.7, LN); rect(x + w - 0.7, y, 0.7, 50.7, LN); rect(x, y, w, 2.5, c); draw(wrap(runsTo([{ t: String(r[1]) }], { b: 1, c }), 19, w)[0], x + 9, y + 27, 19); draw(wrap(runsTo([{ t: r[0] }], { c: MU }), 8, w - 12)[0], x + 9, y + 41, 8) }); y += 64; return }
       if (b.k === 'bars') { const ch = 90; room(ch + 40); flow(rt(b.t), { x: M, w: CW, z: 9, c: MU, after: 6 }); const mx = Math.max(1, ...b.rows.map((r) => r.reduce((a, q) => a + q[0], 0))), bw = CW / b.rows.length, bb = Math.min(bw * 0.72, 34); b.rows.forEach((r, i) => { let yy = y + ch; r.forEach(([n, t]) => { if (!n) return; const h = (n / mx) * (ch - 4); yy -= h; rect(M + i * bw + (bw - bb) / 2, yy, bb, h, TONE[t] || INK) }) }); y += ch; rect(M, y, CW, 0.7, LN); y += 4; const e = wrap(runsTo([{ t: b.to }], { c: MU }), 8, 200)[0]; draw(wrap(runsTo([{ t: b.from }], { c: MU }), 8, 200)[0], M, y + 8, 8); draw(e, W - M - wOf(e, 8), y + 8, 8); y += 24; return }
       text(b)
-    })
+    }
+    for (let i = 0; i < B.length; i++) {
+      if (!(B[i].k === 'sep' && B[i].pg)) { place(B[i]); continue }
+      let e = i + 1; while (e < B.length && B[e].k !== 'sep' && B[e].k !== 'br') e++
+      place(B[i]); const G = B.slice(i + 1, e), n = pages.length, bk = book.length, pc = pics.length, run = (k) => { pages.length = n - 1; page(); book.length = bk; pics.length = pc; K = k; G.forEach(place); K = 1; return pages.length - n }
+      const over = run(1), left = y; if (over && left < TOP + 190 && ![0.96, 0.92, 0.88].some((k) => run(k) < over)) run(1); i = e - 1
+    }
     slots.forEach(([p, yy, z, id]) => { const m = marks[id]; if (!m) return; pg = pages[p]; const l = wrap(runsTo([{ t: String(m[0] + 1) }], { c: MU }), z, 60)[0]; draw(l, W - M - wOf(l, z), yy, z) })
     const short = (t, z, w) => { let l = wrap(runsTo([{ t }], { c: MU }), z, 1e5)[0]; if (wOf(l, z) <= w) return l; while (l.length && wOf(l, z) > w - 8) l.pop(); return l.concat(runsTo([{ t: '…' }], { c: MU })) }
     pages.forEach((p, i) => { pg = p; const l = wrap(runsTo([{ t: 'Page ' + (i + 1) + ' of ' + pages.length }], { c: MU }), 8, 200)[0]; draw(l, W - M - wOf(l, 8), H - 28, 8); if (i) { draw(short(clean(title || ''), 8, CW - 20), M, 40, 8); rect(M, 47, CW, 0.5, LN) } })
@@ -323,8 +331,10 @@
       if (p.k === 'h') return para(p.lv < 3 ? 'Heading3' : 'Heading4', runs(C), br + ind(base)); if (p.k === 'code') return para('Code', run({ t: p.t }), ind(base + 200))
       if (p.k === 'li') { const l = base + 360 + p.lv * 360; return para('', p.n ? run({ t: p.n }) + '<w:r><w:tab/></w:r>' + runs(C) : '<w:r><w:t>' + (p.lv % 2 ? '–' : '•') + '</w:t></w:r><w:r><w:tab/></w:r>' + runs(C), br + '<w:tabs><w:tab w:val="left" w:pos="' + l + '"/></w:tabs>' + sp + ind(l, 360)) }
       return para('', runs(C), br + sp + ind(base)) }).join('') }
+    let nextPg = ''
     const one = (b) => {
-      if (b.k === 'br') return '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'
+      if (b.k === 'br' || (b.k === 'sep' && b.pg)) { nextPg = '<w:pageBreakBefore/>'; return '' }
+      const pb = nextPg; nextPg = ''; if (pb && b.k !== 'h2') return '<w:p><w:r><w:br w:type="page"/></w:r></w:p>' + one(b)
       if (b.k === 'sep') return para('', '', '<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="D8E0DF"/></w:pBdr><w:spacing w:before="120" w:after="200"/>')
       if (b.k === 'img') {
         const j = b.im && jpeg(b.im, 1500); if (!j) return b.u ? para('Small', runs([{ t: 'Open ' + (b.t || 'the picture').replace(/^P/, 'p'), u: b.u }])) : ''
@@ -338,8 +348,8 @@
       if (b.k === 'table') { const rows = [b.head.map((c) => [{ t: String(c) }])].concat(b.rows.map((r) => r.map((c, i) => { const t = clean(c == null ? '' : c); return b.link === i && /^https?:/i.test(t) ? [{ t: shortLink(t), u: t }] : [{ t }] }))); return table(rows, b.w || share(rows)) }
       if (b.k === 'tiles') return table([b.rows.map((r) => [{ t: r[0] }]), b.rows.map((r) => [{ t: String(r[1]), b: 1, z: 32 }])])
       if (b.k === 'bars') return ''
-      if (b.k === 'h2' && b.id) { bmk++; return para('Heading2', '<w:bookmarkStart w:id="' + bmk + '" w:name="' + b.id + '"/>' + (b.n ? run({ t: b.n + '.  ', col: 'D64812' }) : '') + run({ t: clean(b.t) }) + '<w:bookmarkEnd w:id="' + bmk + '"/>') }
-      const s = { h1: 'Heading1', h2: 'Heading2', h3: 'Heading3', m: 'Small' }[b.k]; if (s) return para(s, runs(b.k === 'm' ? autolink(clean(b.t), {}) : [{ t: (b.n ? b.n + '.  ' : '') + clean(b.t) }]), b.kn ? '<w:keepNext/>' : '')
+      if (b.k === 'h2' && b.id) { bmk++; return para('Heading2', '<w:bookmarkStart w:id="' + bmk + '" w:name="' + b.id + '"/>' + (b.n ? run({ t: b.n + '.  ', col: 'D64812' }) : '') + run({ t: clean(b.t) }) + '<w:bookmarkEnd w:id="' + bmk + '"/>', pb) }
+      const s = { h1: 'Heading1', h2: 'Heading2', h3: 'Heading3', m: 'Small' }[b.k]; if (s) return para(s, runs(b.k === 'm' ? autolink(clean(b.t), {}) : [{ t: (b.n ? b.n + '.  ' : '') + clean(b.t) }]), pb || (b.kn ? '<w:keepNext/>' : ''))
       return body(parse(b))
     }
     const bd = B.map(one).join('')

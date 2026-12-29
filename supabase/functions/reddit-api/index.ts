@@ -208,6 +208,15 @@ function imagesOf(root: any, max = 8): string[] {
   walk(root, 0, '')
   return [...best.values()].sort((a, b) => a.o - b.o).map((x) => x.u).slice(0, max)
 }
+// a post that shares another Reddit post (a crosspost): where the first one is
+function xpostOf(p: any, id: string): { sub: string; url: string } | null {
+  const l = p && (p.crosspost_parent_list || p.crosspostParentList), o = Array.isArray(l) ? l[0] : null
+  for (const v of [o && o.permalink, p && p.url, p && p.url_overridden_by_dest, p && p.link, p && p.contentUrl]) {
+    const m = str(v).match(/^(?:https?:\/\/(?:www\.|old\.|new\.)?reddit\.com)?\/r\/(\w+)\/comments\/(\w+)/i)
+    if (m && id && m[2].toLowerCase() !== id.toLowerCase()) return { sub: m[1], url: 'https://www.reddit.com/r/' + m[1] + '/comments/' + m[2] + '/' }
+  }
+  return null
+}
 function normPost(p: any) {
   const permalink = str(pick(p, ['permalink', 'postUrl', 'url', 'link', 'postLink']))
   const full = /^https?:/i.test(permalink) ? permalink : permalink ? 'https://www.reddit.com' + permalink : ''
@@ -233,6 +242,7 @@ function normPost(p: any) {
     quarantine: bool(pick(p, ['quarantine', 'isQuarantined'])),
     removed: bool(pick(p, ['removed', 'isRemoved', 'is_removed'])),
     images: imagesOf(p),
+    xpost: xpostOf(p, id),
     subs_n: (() => { const v = Number(pick(p, ['subredditSubscribers', 'subreddit_subscribers', 'subredditMembers', 'communityMembers', 'subscribers'])); return Number.isFinite(v) && v > 0 ? v : null })(),
     // where a link post points to (another website), if anywhere
     link: (() => { for (const k of ['url_overridden_by_dest', 'urlOverriddenByDest', 'url', 'link', 'externalUrl', 'linkUrl', 'contentUrl']) { const v = str(p && p[k]); if (/^https?:\/\//i.test(v) && !/^https?:\/\/([a-z0-9-]+\.)?(reddit\.com|redd\.it|reddituploads\.com)\//i.test(v)) return v } return '' })(),
@@ -507,7 +517,7 @@ async function readDeep(url: string, key: string, acc: { cost: number; log?: str
   //    only part of a thread (often no replies). Ask the other sources too and put everything together.
   //    (The API has no "sort" for comments, so asking for "newest first" gives the same answer: that is not used.)
   const others: string[] = []
-  const short = () => n > 0 && all.length < n - Math.max(2, Math.ceil(n * 0.03))
+  const short = () => n > 0 && (!all.length || all.length < n - Math.max(2, Math.ceil(n * 0.03)))
   const tried = new Set<string>()
   for (const id of (SRC_IDS['reddit.post_comments'] || [])) {
     if (!short() || enough() || req >= 40 || tried.size >= 4) break
@@ -857,10 +867,16 @@ Deno.serve(async (req) => {
         let post: any = null
         { const pj = await call('reddit.post', { url: pu }, key, acc); const po = pj && postObj(pj); if (po) post = normPost(po) }
         const n = post && Number(post.num_comments) || 0
-        const g = b.deep ? await readDeep(pu, key, acc, n, '', '', Date.now() + 90000) : await commentsOf(pu, key, acc, pages)
+        let g: any = b.deep ? await readDeep(pu, key, acc, n, '', '', Date.now() + 90000) : await commentsOf(pu, key, acc, pages)
+        if (!b.deep && n > 0 && !g.comments.length) g = await readDeep(pu, key, acc, n, '', '', Date.now() + 60000) // the post has comments but none came: ask the other sources
         if ((!post || !post.title) && g.post) post = g.post
+        if (post && g.post) { if (!post.xpost) post.xpost = g.post.xpost; if (!String(post.selftext || '').trim()) post.selftext = g.post.selftext || '' }
+        if (post && post.xpost && !String(post.selftext || '').trim()) { // a shared post: its text is in the first one
+          const xj = await call('reddit.post', { url: post.xpost.url }, key, acc); const xo = xj && postObj(xj), x = xo && normPost(xo)
+          if (x) { post.selftext = x.selftext || ''; if (!(post.images || []).length) post.images = x.images }
+        }
         const res = { ok: true, post: post || null, comments: g.comments, more: !g.done && !(n && g.comments.length >= n * 0.9), total: n, cost: acc.cost }
-        return out(post ? await cachePut('read', b, res) : res)
+        return out(post && !(n > 0 && !g.comments.length) ? await cachePut('read', b, res) : res) // comments missing: not kept, so the next read tries again
       } catch (e) { const c = (e as any).code; return out({ ok: false, code: c || 'error', message: (e as Error).message }) }
     }
 

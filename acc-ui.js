@@ -1013,7 +1013,7 @@
       const s1 = XLSX.utils.aoa_to_sheet(sum); s1['!cols'] = [30, 30, 8, 8, 16, 8, 6].map((w) => ({ wch: w })); XLSX.utils.book_append_sheet(wb, s1, 'Summary')
       const all = [['Brand', '#', 'Date', 'Work', 'Subreddit', 'Status', 'Title or text', 'Link']]; r.brands.forEach((b) => rows(b).forEach((x) => all.push([b.name].concat(x))))
       const s2 = XLSX.utils.aoa_to_sheet(all); s2['!cols'] = [24, 4, 11, 26, 20, 14, 60, 60].map((w) => ({ wch: w })); XLSX.utils.book_append_sheet(wb, s2, 'Links')
-      return XLSX.writeFile(wb, name + '.xlsx')
+      return XLSX.writeFile(window.xlFix ? window.xlFix(wb) : wb, name + '.xlsx')
     }
     const met = (x) => (x.met === true ? 'Yes' : x.met === false ? 'No' : '-'), ttl = 'Weekly report', B = [{ k: 'h1', t: r.brands.length === 1 ? r.brands[0].name : ttl }, { k: 'p', t: (r.brands.length === 1 ? ttl + ', ' : '') + fmtD(r.week.start) + ' to ' + fmtD(r.week.end) + '.' },
       { k: 'tiles', rows: [['Live', r.live, 'live'], ['Target', r.target, 'ink']].concat(r.pending ? [['Being confirmed', r.pending, 'wait']] : [], r.deleted ? [['Deleted', r.deleted, 'gone']] : [], r.withTargets > 1 ? [['Targets met', r.met + ' of ' + r.withTargets, 'warn']] : []) }]
