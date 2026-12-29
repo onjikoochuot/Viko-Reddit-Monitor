@@ -180,49 +180,26 @@
   function helpFor(q) { const t = String(q || '').toLowerCase(); const hit = HELP.filter(([r]) => r.test(t)).map((x) => x[1]); return hit.length ? hit.slice(0, 3).join('\n\n') : 'The side menu has: Overview, Brands, Clients, Team, Earnings, Make reports, Reddit work, Reddit search, Messages, Trash and Settings. Tell me what you want to do and I will point you there.' }
 
   /* ---------- the PDF report (made in the browser) ---------- */
-  function loadScript(src) { return new Promise((ok, no) => { if (document.querySelector('script[src="' + src + '"]')) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('Could not load ' + src)); document.head.appendChild(s) }) }
   async function makeReport(a) {
     const b = findBrand(a.brand); if (!b) return { error: 'No brand called "' + a.brand + '".' }
     const r = rangeOf(a), withGone = a.include_deleted !== false
     const rows = workIn(b.id, r, {}).filter((x) => x.p.url && (withGone || x.p.status !== 'removed'))
     if (!rows.length) return { error: 'Nothing was published for ' + b.name + ' in ' + r.label + '.' }
-    await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js')
-    await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js')
-    const { jsPDF } = window.jspdf, doc = new jsPDF({ unit: 'pt', format: 'a4' }), W = doc.internal.pageSize.getWidth(), M = 40
-    const s = statsOf(rows), INK = [14, 42, 46], OR = [232, 93, 31], GR = [30, 138, 94], RD = [194, 59, 78], MU = [82, 102, 106]
-    // header band
-    doc.setFillColor(...INK); doc.rect(0, 0, W, 96, 'F'); doc.setFillColor(...OR); doc.rect(0, 96, W, 4, 'F')
-    doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.text('REDDIT WORK REPORT', M, 34)
-    doc.setFontSize(24); doc.text(b.name, M, 64); doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.text(r.label + '  ·  made ' + fmtD(Date.now()), M, 84)
-    // totals
-    const tiles = [['Posts', s.posts, INK], ['Comments', s.comments, INK], ['Live', s.live, GR], ['Deleted', s.deleted, RD], ['Being confirmed', s.confirming, MU]]
-    const tw = (W - 2 * M - 4 * 10) / 5
-    tiles.forEach(([l, n, c], i) => { const x = M + i * (tw + 10); doc.setDrawColor(220, 228, 226); doc.setFillColor(247, 249, 248); doc.roundedRect(x, 120, tw, 58, 6, 6, 'FD'); doc.setTextColor(...c); doc.setFont('helvetica', 'bold'); doc.setFontSize(20); doc.text(String(n), x + 10, 150); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...MU); doc.text(l.toUpperCase(), x + 10, 168) })
-    const pct = s.live + s.deleted ? Math.round((s.live / (s.live + s.deleted)) * 100) : 0
-    doc.setFontSize(10); doc.setTextColor(...INK); doc.text(pct + '% of checked work is still live.', M, 200)
-    // chart: published per day or week, live vs deleted
-    const span = Math.max(1, Math.ceil((Math.min(r.to, Date.now() + DAYMS) - (r.from || Math.min(...rows.map((x) => +new Date(x.p.published_at))))) / DAYMS))
-    const step = span > 45 ? 7 : 1, start = r.from || Math.min(...rows.map((x) => +new Date(x.p.published_at))), nb = Math.min(60, Math.ceil(span / step))
-    const bins = Array.from({ length: nb }, () => ({ live: 0, gone: 0, other: 0 }))
-    rows.forEach(({ p }) => { const i = Math.min(nb - 1, Math.max(0, Math.floor((+new Date(p.published_at) - start) / (step * DAYMS)))); p.status === 'live' ? bins[i].live++ : p.status === 'removed' ? bins[i].gone++ : bins[i].other++ })
-    const cx = M, cy = 222, cw = W - 2 * M, ch = 120, max = Math.max(1, ...bins.map((x) => x.live + x.gone + x.other)), bw = cw / nb
-    doc.setFontSize(9); doc.setTextColor(...MU); doc.text('Published per ' + (step === 7 ? 'week' : 'day') + ' (green live, red deleted, grey being confirmed)', cx, cy - 4)
-    doc.setDrawColor(220, 228, 226); doc.line(cx, cy + ch, cx + cw, cy + ch)
-    bins.forEach((x, i) => { let y = cy + ch; const put = (n, c) => { if (!n) return; const h = (n / max) * (ch - 6); y -= h; doc.setFillColor(...c); doc.rect(cx + i * bw + bw * 0.15, y, Math.max(1, bw * 0.7), h, 'F') }; put(x.live, GR); put(x.gone, RD); put(x.other, [160, 170, 172]) })
-    doc.setFontSize(7); doc.text(fmtD(start), cx, cy + ch + 11); doc.text(fmtD(Math.min(r.to, Date.now()) - DAYMS), cx + cw, cy + ch + 11, { align: 'right' })
-    // per community
+    const s = statsOf(rows), pct = s.live + s.deleted ? Math.round((s.live / (s.live + s.deleted)) * 100) : 0
+    // published per day or week, live and deleted
+    const start = r.from || Math.min(...rows.map((x) => +new Date(x.p.published_at))), span = Math.max(1, Math.ceil((Math.min(r.to, Date.now() + DAYMS) - start) / DAYMS)), step = span > 45 ? 7 : 1, nb = Math.min(60, Math.ceil(span / step))
+    const bins = Array.from({ length: nb }, () => [[0, 'live'], [0, 'gone'], [0, 'wait']])
+    rows.forEach(({ p }) => { const i = Math.min(nb - 1, Math.max(0, Math.floor((+new Date(p.published_at) - start) / (step * DAYMS)))); bins[i][p.status === 'live' ? 0 : p.status === 'removed' ? 1 : 2][0]++ })
     const bySub = {}; rows.forEach(({ t, p }) => { const k = t.sub ? 'r/' + t.sub : '?'; const o = (bySub[k] = bySub[k] || { n: 0, live: 0 }); o.n++; if (p.status === 'live') o.live++ })
-    // table: posts first with their comments under them
+    // posts first with their comments under them
     const body = []; let postN = 0; const postNo = {}
-    rows.forEach((x) => { const pub = String(x.p.published_at).slice(0, 10), what = x.role === 'post' ? 'Post ' + (postNo[x.t.id] = ++postN) : x.role === 'comment under our post' ? '   ↳ Comment ' + x.n + ' of ' + x.of + (postNo[x.t.id] ? ' under post ' + postNo[x.t.id] : ' under our post') : 'Comment'; body.push([what, x.t.sub ? 'r/' + x.t.sub : '', pub, stWord[x.p.status] || x.p.status, x.p.url]) })
-    doc.autoTable({ startY: cy + ch + 28, head: [['What', 'Community', 'Published', 'Status', 'Link']], body, margin: { left: M, right: M }, styles: { fontSize: 7.5, cellPadding: 4, overflow: 'linebreak' }, headStyles: { fillColor: INK, textColor: 255 }, columnStyles: { 0: { cellWidth: 118 }, 1: { cellWidth: 80 }, 2: { cellWidth: 56 }, 3: { cellWidth: 60 }, 4: { textColor: [30, 111, 120] } },
-      didParseCell: (d) => { if (d.section === 'body' && d.column.index === 3) d.cell.styles.textColor = /live/.test(d.cell.raw) ? GR : /deleted/.test(d.cell.raw) ? RD : MU },
-      didDrawCell: (d) => { if (d.section === 'body' && d.column.index === 4 && d.cell.raw) doc.link(d.cell.x, d.cell.y, d.cell.width, d.cell.height, { url: d.cell.raw }) } })
-    let y = doc.lastAutoTable.finalY + 22; if (y > 760) { doc.addPage(); y = 50 }
-    doc.setFontSize(10); doc.setTextColor(...INK); doc.setFont('helvetica', 'bold'); doc.text('By community', M, y); doc.setFont('helvetica', 'normal')
-    doc.autoTable({ startY: y + 8, head: [['Community', 'Published', 'Still live']], body: Object.entries(bySub).sort((p, q) => q[1].n - p[1].n).map(([k, o]) => [k, o.n, o.live]), margin: { left: M, right: M }, styles: { fontSize: 8 }, headStyles: { fillColor: INK, textColor: 255 }, tableWidth: 300 })
-    const n = doc.internal.getNumberOfPages(); for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFontSize(7); doc.setTextColor(...MU); doc.text(b.name + ' · Reddit work report · page ' + i + ' of ' + n, W / 2, 826, { align: 'center' }) }
-    const blob = doc.output('blob'), url = URL.createObjectURL(blob), file = (b.name + ' Reddit report ' + r.label).replace(/[^\w\- ]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 80) + '.pdf'
+    rows.forEach((x) => { const what = x.role === 'post' ? 'Post ' + (postNo[x.t.id] = ++postN) : x.role === 'comment under our post' ? 'Comment ' + x.n + ' of ' + x.of + (postNo[x.t.id] ? ' under post ' + postNo[x.t.id] : ' under our post') : 'Comment'; body.push([what, x.t.sub ? 'r/' + x.t.sub : '', fmtD(x.p.published_at), String(stWord[x.p.status] || x.p.status || '').replace(/^./, (c) => c.toUpperCase()), x.p.url]) })
+    const B = [{ k: 'h1', t: b.name }, { k: 'p', t: 'Reddit work report, ' + r.label + '.' }, { k: 'm', t: 'Made on ' + fmtD(Date.now()) + '. ' + pct + '% of the checked work is still live.' },
+      { k: 'tiles', rows: [['Posts', s.posts, 'ink'], ['Comments', s.comments, 'ink'], ['Live', s.live, 'live'], ['Deleted', s.deleted, 'gone']].concat(s.confirming ? [['Being confirmed', s.confirming, 'wait']] : []) }]
+    if (nb > 1) B.push({ k: 'bars', t: 'Published per ' + (step === 7 ? 'week' : 'day') + (s.deleted || s.confirming ? ': green is live' + (s.deleted ? ', red is deleted' : '') + (s.confirming ? ', grey is being confirmed' : '') : ''), rows: bins, from: fmtD(start), to: fmtD(Math.min(r.to, Date.now())) })
+    B.push({ k: 'h3', t: 'All the work' }, { k: 'table', head: ['What', 'Community', 'Published', 'Status', 'Link'], rows: body, w: [0.22, 0.23, 0.13, 0.14, 0.28], link: 4 }, { k: 'h3', t: 'By community' }, { k: 'table', head: ['Community', 'Published', 'Still live'], rows: Object.entries(bySub).sort((p, q) => q[1].n - p[1].n).map(([k, o]) => [k, o.n, o.live]), w: [0.5, 0.25, 0.25] })
+    const pdfBlob = await RMF.pdf(B, b.name + ': Reddit work report')
+    const blob = pdfBlob, url = URL.createObjectURL(blob), file = (b.name + ' Reddit report ' + r.label).replace(/[^\w\- ]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 80) + '.pdf'
     V.lastPdf = { url, file }
     return { ok: true, pdf: true, done: 'PDF ready: ' + s.posts + ' post(s), ' + s.comments + ' comment(s); ' + s.live + ' live, ' + s.deleted + ' deleted' + (s.confirming ? ', ' + s.confirming + ' being confirmed' : '') + ' (' + r.label + ').', download: file }
   }

@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Hanken+Grotesk:wght@300..700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="importer.js?v=8"></script><script src="files.js?v=1"></script>
+<script src="importer.js?v=8"></script><script src="filemaker.js?v=1"></script><script src="files.js?v=2"></script>
 <style>:root{--ink:#0E2A2E;--ink2:#16383D;--tx:#1B3438;--mu:#52666A;--soft:#7E8F8E;--bg:#F0F3F2;--ln:#DCE4E2;--bl:#1E6F78;--bl2:#165860;--blbg:#DDEDEE;--co:#C77D1A;--gr:#1E8A5E;--grbg:#DDF2E7;--rd:#C23B4E;--rdbg:#FBE3E6;--am:#B7791F;--ambg:#FBF0D6;--sh:0 1px 2px rgba(14,42,46,.08),0 10px 28px rgba(14,42,46,.07)}
 *{box-sizing:border-box}
 body{margin:0;font:500 15px/1.55 "Plus Jakarta Sans","Segoe UI",system-ui,-apple-system,Roboto,sans-serif;color:var(--tx);background:var(--bg)}
@@ -1300,7 +1300,7 @@ async function delPc(id){const p=pieceOf(id);if(p&&p.url)return alert('This item
 /* ---------- download tasks / import tasks ---------- */
 const MJ='https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js',PJ='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',PW='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 const lsc=u=>new Promise((res,rej)=>{if(document.querySelector('script[src="'+u+'"]'))return res();const s=document.createElement('script');s.src=u;s.onload=res;s.onerror=()=>rej(new Error('Could not load the file reader. Check your internet connection.'));document.head.appendChild(s)});
-function fsave(name,data,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),500)}
+function fsave(name,data,type){if(type==='text/plain'&&window.RMF)return RMF.save(name,RMF.txtBlob(data));const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),500)}
 const stamp=()=>new Date().toISOString().slice(0,10);
 const subTxt=s=>String(s||'').split(/\s*,\s*/).filter(Boolean).map(x=>'r/'+x.replace(/^\/?r\//i,'')).join(', '); // one or several subreddits
 let EXP_ONLY=null; // a set of task ids: only these are downloaded (ticked drafts)
@@ -1715,10 +1715,10 @@ function rsCard(p,i){const r=RS(),u=rsUrl(p),op=r.open[p.id];
 function rsRows(L){const r=RS();return L.map(p=>{const R=r.read[p.id]||{},P=R.post||p;return{p,P,R,url:rsUrl(p)}})}
 function rsDl(kind){const r=RS(),L0=rsShown(),T=L0.filter(p=>r.sel[p.id]),L=T.length?T:L0;if(!L.length)return alert('Nothing to download.');const rows=rsRows(L),name='reddit-search-'+r.q.trim().replace(/[^a-z0-9]+/gi,'-').slice(0,40).toLowerCase()+'.'+(kind==='csv'?'csv':'txt');let blob;
  if(kind==='csv'){const c=v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"';const H=['#','Title','Community','Author','Posted','Upvotes','Comments','Link','Post text','Comments read'];
-  blob=new Blob(['﻿'+[H].concat(rows.map((x,i)=>[i+1,x.p.title,'r/'+x.p.subreddit,x.p.author,rsT(x.p.created_utc),x.p.score,x.p.num_comments,x.url,x.P.selftext||'',(x.R.comments||[]).map(c=>'u/'+(c.author||'?')+' ('+(c.score||0)+'): '+c.body).join('\n---\n')])).map(r=>r.map(c).join(',')).join('\r\n')],{type:'text/csv'})}
- else{const o=[];rows.forEach((x,i)=>{o.push('==== '+(i+1)+'. '+x.p.title+' ====','r/'+x.p.subreddit+' | u/'+(x.p.author||'')+' | '+rsT(x.p.created_utc)+' | '+(x.p.score||0)+' upvotes | '+(x.p.num_comments||0)+' comments',x.url,'',String(x.P.selftext||'(no text)'),'');
-   if(x.R.comments){o.push('--- COMMENTS ('+x.R.comments.length+') ---');rsTree(x.R.comments).forEach(([c,d])=>o.push('  '.repeat(d)+'u/'+(c.author||'?')+' ('+(c.score||0)+'): '+String(c.body).replace(/\n+/g,' ')))}o.push('','')});
-  blob=new Blob([o.join('\r\n')],{type:'text/plain'})}
+  blob=new Blob(['﻿'+[H].concat(rows.map((x,i)=>[i+1,RMF.clean(x.p.title),'r/'+x.p.subreddit,x.p.author,rsT(x.p.created_utc),x.p.score,x.p.num_comments,x.url,RMF.plain(x.P.selftext),(x.R.comments||[]).map(c=>'u/'+(c.author||'?')+' ('+(c.score||0)+'): '+RMF.plain(c.body)).join('\n---\n')])).map(r=>r.map(c).join(',')).join('\r\n')],{type:'text/csv'})}
+ else{const o=[];rows.forEach((x,i)=>{o.push('==== '+(i+1)+'. '+RMF.clean(x.p.title)+' ====','r/'+x.p.subreddit+' | u/'+(x.p.author||'')+' | '+rsT(x.p.created_utc)+' | '+(x.p.score||0)+' upvotes | '+(x.p.num_comments||0)+' comments',x.url,'',RMF.plain(x.P.selftext)||'(no text)','');
+   if(x.R.comments){o.push('--- COMMENTS ('+x.R.comments.length+') ---');rsTree(x.R.comments).forEach(([c,d])=>o.push('  '.repeat(d)+'u/'+(c.author||'?')+' ('+(c.score||0)+'): '+RMF.plain(c.body).replace(/\n+/g,' ')))}o.push('','')});
+  blob=RMF.txtBlob(o.join('\n'))}
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500)}
 function rsCopy(){const r=RS(),L0=rsShown(),T=L0.filter(p=>r.sel[p.id]),L=T.length?T:L0;const t=L.map(rsUrl).join('\n');(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>toast(L.length+' link'+(L.length==1?'':'s')+' copied')).catch(()=>prompt('Copy these links:',t))}
 async function rsPdf(){if(RS().busy)return;const r=RS(),L0=rsShown(),T=L0.filter(p=>r.sel[p.id]),L=T.length?T:L0;if(!L.length)return alert('Nothing to put in the PDF.');
@@ -4156,8 +4156,8 @@ function fqRulesAppendix(subs){const list=fqRuleSubs(subs);if(!list.length)retur
  list.forEach(s=>{L.push('r/'+s);const a=gwRulesAuto(s),m=gwRulesMine(s);if(a.length)a.forEach((x,i)=>L.push('  '+(i+1)+'. '+x.n+(x.d?' - '+x.d:'')));else L.push('  The written rules were not collected. Read them at https://www.reddit.com/r/'+s+'/about/rules');if(m.trim())L.push('  Our notes: '+m.trim());L.push('')});return L}
 function fqRulesCsv(subs){const list=fqRuleSubs(subs);if(!list.length)return [];const rows=[[],['APPENDIX: COMMUNITY RULES'],['Community','Rule','Details']];
  list.forEach(s=>{const a=gwRulesAuto(s),m=gwRulesMine(s);if(a.length)a.forEach((x,i)=>rows.push(['r/'+s,(i+1)+'. '+x.n,x.d||'']));else rows.push(['r/'+s,'Rules not collected','Read them at https://www.reddit.com/r/'+s+'/about/rules']);if(m.trim())rows.push(['r/'+s,'Our notes',m.trim()])});return rows}
-function fqLinks(id){const j=(FQ().jobs||[]).find(x=>x.id===id);if(!j)return;const t=(j.results||[]).map((r,i)=>(i+1)+'. '+r.title+'\r\n'+r.url+'\r\n'+'r/'+r.sub+' - posted '+String(r.created||'').slice(0,10)+' - fit '+r.relevance).join('\r\n\r\n');
- const b=new Blob([j.brand_name+' - Reddit posts to engage ('+D_(j.date_from)+' to '+D_(j.date_to)+')\r\n\r\n'+t+fqRulesAppendix((j.results||[]).map(r=>r.sub)).join('\r\n')],{type:'text/plain'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=(j.brand_name||'posts').replace(/[^\w\- ]+/g,'').trim().replace(/\s+/g,'_')+'_post_links_'+ymd(j.created_at)+'.txt';document.body.appendChild(a);a.click();a.remove()}
+function fqLinks(id){const j=(FQ().jobs||[]).find(x=>x.id===id);if(!j)return;const t=(j.results||[]).map((r,i)=>(i+1)+'. '+RMF.clean(r.title)+'\r\n'+r.url+'\r\n'+'r/'+r.sub+' - posted '+String(r.created||'').slice(0,10)+' - fit '+r.relevance).join('\r\n\r\n');
+ const b=RMF.txtBlob(j.brand_name+' - Reddit posts to engage ('+D_(j.date_from)+' to '+D_(j.date_to)+')\r\n\r\n'+t+fqRulesAppendix((j.results||[]).map(r=>r.sub)).join('\r\n')),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=(j.brand_name||'posts').replace(/[^\w\- ]+/g,'').trim().replace(/\s+/g,'_')+'_post_links_'+ymd(j.created_at)+'.txt';document.body.appendChild(a);a.click();a.remove()}
 function fqCopy(id){const j=(FQ().jobs||[]).find(x=>x.id===id);if(!j)return;const t=(j.results||[]).map(r=>r.url).join('\n');
  (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>{FQ().msg='Copied '+(j.results||[]).length+' links.';fqDraw()}).catch(()=>prompt('Copy these links:',t))}
 function fqCsv(id){const j=(FQ().jobs||[]).find(x=>x.id===id);if(!j)return;const c=v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"';
@@ -4197,27 +4197,31 @@ async function ppPics(list,prog){const want=[];list.forEach(r=>{r._pics=[];(r.im
    if(!im){im=await load(u,1)}
    PP_IMGC.set(u,im?{im}:{err:g.err||'could not be loaded'});done++}))}
  list.forEach(r=>(r._pics||[]).forEach(x=>{const c=PP_IMGC.get(x.url)||{};x.im=c.im||null;x.err=c.err||''}))}
-/* The document of a list of posts, as simple blocks (files.js turns them into a PDF with real text, a Word file and a text file). */
-function ppBlocks(job,list,opts){opts=opts||{};const B=[],site=opts.site||'',pre=site?'':'r/',N=n=>(+n||0).toLocaleString('en-US'),fmtD=d=>{try{const x=new Date(d);return isNaN(x)?'':x.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}catch(e){return ''}},brand=String(job.brand_name||'Reddit').trim();
- B.push({k:'h1',t:brand},{k:'p',t:opts.sub||'Live Reddit posts where people are asking for what '+brand+' offers'+(job.range_label?' ('+job.range_label+')':'')+(job.date_from?', '+fmtD(job.date_from+'T00:00:00')+' to '+fmtD(job.date_to+'T00:00:00'):'')+'.'},{k:'m',t:list.length+' post'+(list.length===1?'':'s')+'. Copied from '+(site||'Reddit')+' on '+fmtD(new Date())+'. The link under each title opens the live post.'},{k:'h3',t:'Posts in this document'});
- list.forEach((r,i)=>B.push({k:'p',t:(i+1)+'. '+String(r.title||'(no title)').replace(/\s+/g,' ')+(r.sub?' ('+pre+r.sub+')':'')}));
- list.forEach((r,i)=>{B.push({k:'br'},{k:'h2',t:(i+1)+'. '+String(r.title||'(no title)').replace(/\s+/g,' ')});if(r.url)B.push({k:'a',t:r.url,u:r.url});
-  const facts=[r.sub?pre+r.sub:'',r.author?(site?'by ':'posted by u/')+r.author:'',r.created?fmtD(r.created):''].concat(r.mine!=null&&!r.upvotes&&!r.comments?[]:[N(r.upvotes)+(site?' like':' upvote')+(+r.upvotes===1?'':'s'),r.views!=null?N(r.views)+' views':'',N(r.comments)+' comment'+(+r.comments===1?'':'s')],r.relevance?['fit '+(r.relevance>=60?'high':r.relevance>=40?'medium':'low')+' '+r.relevance]:[]).filter(Boolean);if(facts.length)B.push({k:'m',t:facts.join('  |  ')});
-  if(r.why&&r.why.length)B.push({k:'m',t:(r.mine!=null?'':'Notes: ')+r.why.join(' | ')});
-  const body=String(r.body||r.snippet||'').trim(),pics=r._pics||[];B.push({k:'h3',t:'Post'},{k:'p',t:body||(pics.length?'(This post has no text. Its pictures are below.)':'(This post has no text. It may be a link or an image post.)')});
-  pics.forEach((p,k)=>B.push({k:'img',im:p.im,u:p.url,t:'Picture '+(k+1)+' of '+pics.length+(r.images&&r.images.length>pics.length&&k===pics.length-1?' (the post has '+r.images.length+'; open the link to see all)':'')}));
-  if(r.read){const C=r.top||[];B.push({k:'h3',t:C.length?'Top comments ('+C.length+')':'Comments'});if(!C.length)B.push({k:'p',t:'No comments yet when this post was read.'});
-   C.forEach((c,k)=>B.push({k:'m',t:(k+1)+'. '+(c.a?(site?'':'u/')+c.a:'a commenter')+'  |  '+(c.s||0)+(site?' like':' point')+((c.s||0)===1?'':'s')+(c.hl?'  |  THE COMMENT WE ARE LOOKING AT':'')},{k:'p',t:c.t}))}
-  else if((+r.comments||0)>0)B.push({k:'m',t:'The comments on this post were not read. Read the post in full first to include them.'});
-  if(r.mine)B.push({k:'h3',t:r.mineLabel||'Your comment to post'},{k:'p',t:r.mine})});
- const subs=site?[]:fqRuleSubs(list.map(r=>r.sub));
- if(subs.length&&opts.rules!==false){B.push({k:'br'},{k:'h2',t:'Community rules'},{k:'m',t:'Check these again before posting. Moderators change the rules.'});
-  subs.forEach(s=>{const a=gwRulesAuto(s),m=String(gwRulesMine(s)||'').trim();B.push({k:'h3',t:'r/'+s});if(a.length)a.forEach((x,k)=>B.push({k:'p',t:(k+1)+'. '+x.n+(x.d?' - '+x.d:'')}));else B.push({k:'p',t:'The written rules were not collected. Read them at https://www.reddit.com/r/'+s+'/about/rules before posting.'});if(m)B.push({k:'p',t:'Our notes: '+m})})}
+/* The document of a list of posts, as simple blocks (filemaker.js turns them into a PDF with real text, a Word file and a text file).
+   Reddit text is shown the way Reddit shows it; text to publish ('box') stays exactly as it was written. */
+function ppBlocks(job,list,opts){opts=opts||{};const B=[],site=opts.site||'',pre=site?'':'r/',N=n=>(+n||0).toLocaleString('en-US'),pl=(n,w)=>N(n)+' '+w+(+n===1?'':'s'),fmtD=d=>{try{const x=new Date(d);return isNaN(x)?'':x.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}catch(e){return ''}},brand=String(job.brand_name||'Reddit').trim(),T1=r=>RMF.clean(r.title||'(no title)').replace(/\s+/g,' ').trim();
+ B.push({k:'h1',t:brand},{k:'p',t:opts.sub||'Live Reddit posts where people are asking for what '+brand+' offers'+(job.range_label?' ('+job.range_label+')':'')+(job.date_from?', '+fmtD(job.date_from+'T00:00:00')+' to '+fmtD(job.date_to+'T00:00:00'):'')+'.'},{k:'m',t:opts.what==='draft'?'Made on '+fmtD(new Date())+'. The text beside an orange line is what to post, exactly as written.':pl(list.length,opts.what||'post')+', copied from '+(site||'Reddit')+' on '+fmtD(new Date())+'. The link under each title opens the live post.'});
+ if(list.length>1)B.push({k:'h3',t:'In this document'},{k:'toc',rows:list.map((r,i)=>({n:i+1,t:T1(r),s:r.sub?pre+r.sub:'',id:'item'+(i+1)}))});
+ list.forEach((r,i)=>{B.push({k:'sep'},{k:'h2',n:i+1,t:T1(r),id:'item'+(i+1)});
+  const facts=[r.sub?pre+r.sub:'',r.author?(site?'by ':'u/')+r.author:'',r.created?fmtD(r.created):''].concat(r.mine!=null&&!r.upvotes&&!r.comments?[]:[pl(r.upvotes,site?'like':'upvote'),r.views!=null?N(r.views)+' views':'',pl(r.comments,'comment')],r.relevance?['fit '+(r.relevance>=60?'high':r.relevance>=40?'medium':'low')+' '+r.relevance+'%']:[]).filter(Boolean);if(facts.length)B.push({k:'m',kn:1,t:facts.join('   ·   ')});
+  const why=(r.why||[]).filter(w=>!/comment we are looking at/i.test(w));if(why.length)B.push({k:'m',t:(r.mine!=null?'':'Notes: ')+why.join(', ')});if(r.url)B.push({k:'a',t:r.url,u:r.url});
+  const pics=r._pics||[];let body=String(r.body||r.snippet||'').trim();
+  if(pics.length)body=body.split('\n').filter(l=>!/^\s*(?:!?\[[^\]]*\]\()?https?:\/\/(?:preview|i|external-preview)\.redd\.it\/\S+\)?\s*$/i.test(l)).join('\n').trim(); // the pictures themselves come next
+  if(body)B.push(site?{k:'p',t:body}:{k:'md',t:body});else if(!pics.length&&r.mine==null)B.push({k:'m',t:'This post has no text. It may be a link, a video or a picture post.'});
+  pics.forEach((p,k)=>B.push({k:'img',im:p.im,u:p.url,t:pics.length>1||!p.im?'Picture '+(k+1)+' of '+pics.length+(r.images&&r.images.length>pics.length&&k===pics.length-1?' (the post has '+r.images.length+'; open the link to see all)':''):''}));
+  if(r.read){const bot=c=>!c.hl&&(/^(AutoModerator|.+-ModTeam)$/i.test(c.a||'')||/^\s*\[(removed|deleted)\]\s*$/i.test(c.t||'')||!String(c.t||'').trim()),C=(r.top||[]).filter(c=>!bot(c));B.push({k:'h3',t:C.length?(+r.comments>C.length?'Top comments ('+C.length+' of '+N(r.comments)+')':'Comments ('+C.length+')'):'Comments'});if(!C.length)B.push({k:'m',t:'No comments yet when this post was read.'});
+   C.forEach(c=>B.push({k:'cm',a:c.a?(site?'':'u/')+c.a:'a commenter',s:pl(c.s||0,site?'like':'point'),t:c.t,hl:!!c.hl,plain:!!site}))}
+  else if((+r.comments||0)>0&&r.mine==null)B.push({k:'m',t:'The comments on this post were not read. Read the post in full first to include them.'});
+  if(r.mine){const l=String(r.mineLabel||'Your comment to post');B.push({k:'box',label:l===l.toUpperCase()?l[0]+l.slice(1).toLowerCase():l,t:r.mine})}});
+ const subs=site?[]:fqRuleSubs(list.map(r=>r.sub)),has=subs.filter(s=>gwRulesAuto(s).length||String(gwRulesMine(s)||'').trim()),no=subs.filter(s=>!has.includes(s));
+ if(has.length&&opts.rules!==false){B.push({k:'br'},{k:'h2',t:'Community rules',id:'rules'},{k:'m',t:'Check these again before posting. Moderators change the rules.'});
+  has.forEach(s=>{const a=gwRulesAuto(s),m=String(gwRulesMine(s)||'').trim();B.push({k:'h3',t:'r/'+s});if(a.length)B.push({k:'md',t:a.map((x,k)=>(k+1)+'. **'+String(x.n).replace(/([*_\[\]])/g,'\\$1')+'**'+(x.d?'\n   '+String(x.d).replace(/\n+/g,' '):'')).join('\n')});if(m)B.push({k:'p',t:'Our notes: '+m})});
+  if(no.length)B.push({k:'m',t:'Rules not collected yet: '+no.map(s=>'r/'+s).join(', ')+'. Read them on each community\'s page before posting.'})}
  return B}
 /* Makes the files of a list of posts, with its progress, then shows the download buttons (key: which page asked for it). */
 async function ppMake(key,name,job,list,opts){const j=RMJ.start(key,'Making the files...');
  try{await ppPics(list,(t,n,of)=>j.step(n,of+1,t));j.step(9,10,'Putting the files together...');await new Promise(r=>setTimeout(r,40));
-  const f=RMF.files(name,ppBlocks(job,list,opts),job.brand_name);j.done('Files ready: '+list.length+' '+((opts&&opts.what)||'post')+(list.length===1?'':'s')+'. Choose how to download them:',f);return f}
+  const f=await RMF.files(name,ppBlocks(job,list,opts),job.brand_name);j.done('Files ready: '+list.length+' '+((opts&&opts.what)||'post')+(list.length===1?'':'s')+'. Choose how to download them:',f);return f}
  catch(e){j.fail('Could not make the files: '+String((e&&e.message)||e).slice(0,140)+'. Press the button to try again.');return null}}
 /* Reads things one by one with its progress. one(i) returns true when that one was read. */
 async function rdMany(key,n,one){const j=RMJ.start(key,'Reading 1 of '+n+'...');let ok=0;for(let i=0;i<n;i++){j.step(i,n,'Reading '+(i+1)+' of '+n+'...');let r=false;try{r=await one(i)}catch(e){}if(r)ok++}
@@ -4526,9 +4530,9 @@ async function fqDeep(id){const q=FQ(),j=(q.jobs||[]).find(x=>x.id===id);if(!j)r
  fqDraw();{const e0=$('fq_jobs');if(e0)e0.innerHTML=fqJobsHtml()}}
 function fqPack(id){const j=(FQ().jobs||[]).find(x=>x.id===id);if(!j)return;const R=Array.isArray(j.results)?j.results:[],m=fqSelOf(j);let L=R.filter((r,i)=>m[i]);if(!L.length)L=R;
  const t=[j.brand_name+' - full text of Reddit posts ('+D_(j.date_from)+' to '+D_(j.date_to)+')','Posts: '+L.length+(L.some(r=>!r.read)?'. Posts marked "not read in full" only have the text saved by the search; use "Read ticked posts in full" to add all of it and the top 5 comments.':''),''];
- L.forEach((r,i)=>{t.push('=== '+(i+1)+'. '+r.title,r.url,'r/'+r.sub+' - posted '+String(r.created||'').slice(0,10)+' - '+(r.upvotes||0)+' upvotes - '+(r.comments||0)+' comments - fit '+r.relevance+(r.read?'':' - not read in full'),'','POST TEXT:',String(r.body||r.snippet||'(no text, link or image post)'),'');
-  if(r.read){t.push('TOP COMMENTS:');if(r.top&&r.top.length)r.top.forEach((c,k)=>t.push((k+1)+'. '+(c.a?'u/'+c.a:'')+' ('+(c.s||0)+' points): '+c.t));else t.push('(no comments yet)');t.push('')}});
- const b=new Blob([t.join('\r\n')+fqRulesAppendix(L.map(r=>r.sub)).join('\r\n')],{type:'text/plain'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=(j.brand_name||'posts').replace(/[^\w\- ]+/g,'').trim().replace(/\s+/g,'_')+'_full_text_'+ymd(j.created_at)+'.txt';document.body.appendChild(a);a.click();a.remove()}
+ L.forEach((r,i)=>{t.push('=== '+(i+1)+'. '+RMF.clean(r.title),r.url,'r/'+r.sub+' - posted '+String(r.created||'').slice(0,10)+' - '+(r.upvotes||0)+' upvotes - '+(r.comments||0)+' comments - fit '+r.relevance+(r.read?'':' - not read in full'),'','POST TEXT:',RMF.plain(r.body||r.snippet)||'(no text, link or image post)','');
+  if(r.read){t.push('TOP COMMENTS:');if(r.top&&r.top.length)r.top.forEach((c,k)=>t.push((k+1)+'. '+(c.a?'u/'+c.a:'')+' ('+(c.s||0)+' points): '+RMF.plain(c.t)));else t.push('(no comments yet)');t.push('')}});
+ const b=RMF.txtBlob(t.join('\n')+fqRulesAppendix(L.map(r=>r.sub)).join('\n')),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=(j.brand_name||'posts').replace(/[^\w\- ]+/g,'').trim().replace(/\s+/g,'_')+'_full_text_'+ymd(j.created_at)+'.txt';document.body.appendChild(a);a.click();a.remove()}
 /* ---- live or deleted: the Reddit API first, the old ways as back-up ---- */
 async function apiLiveMany(items,onWhy){const none=()=>items.map(()=>null);if(API().on===false||!items.length)return none();
  try{const out=[];for(let i=0;i<items.length;i+=20){const d=await apiCall({op:'check',items:items.slice(i,i+20)});(d.results||[]).forEach(r=>{if(r&&r.s==='unknown'&&onWhy)onWhy(String(r.why||''));out.push(r&&r.s&&r.s!=='unknown'?r:null)})}
@@ -4885,7 +4889,7 @@ function gwDl(kind){const q=FQ(),T=gwTargets(),ds=T.list.filter(d=>d.kind==='com
    if(d.kind==='comment'){L.push('Post link: '+(d.thread_url||''));L.push('Post title: '+(d.thread_title||''));L.push('');L.push('YOUR COMMENT:');L.push(String(d.body||''))}
    else{L.push('');L.push('POST TITLE:');L.push(String(d.title||''));L.push('');L.push('POST TEXT:');L.push(String(d.body||''));gwComs(d).filter(c=>String(c).trim()).forEach((c,i)=>{L.push('');L.push('COMMENT '+(i+1)+' UNDER YOUR POST:');L.push(String(c))})}
    if((d.links||[]).length){L.push('');L.push('Media: '+d.links.join(' '))}L.push('');L.push('')});
-  gwSaveFile([L.join('\r\n')],'text/plain','txt')}
+  gwSaveFile([RMF.txtBlob(L.join('\n'))],'text/plain;charset=utf-8','txt')}
  else{if(RMJ.running('gw'))return;q.err='';q.msg='Making the files...';fqDraw();setTimeout(async()=>{try{
    const list=ds.map(d=>d.kind==='comment'?{title:d.thread_title||'Comment',url:d.thread_url||'',sub:String(d.sub||'').replace(/^r\//i,''),created:'',comments:0,upvotes:0,relevance:0,why:[gwNum(d)+' \u00b7 '+gwStName(d)],snippet:String(d.thread_body||'').slice(0,6000),mine:String(d.body||''),mineLabel:'YOUR COMMENT TO POST'}
     :{title:d.title||'New post',url:'',sub:String(d.sub||'').replace(/^r\//i,''),created:'',comments:0,upvotes:0,relevance:0,why:[gwNum(d)+' \u00b7 '+gwStName(d)],snippet:'',mine:String(d.body||'')+(gwComTxt(d)?'\n\n'+gwComTxt(d):''),mineLabel:'YOUR POST TEXT'});
@@ -5012,7 +5016,7 @@ async function gwTrainSet(id,on){const d=(FQ().drafts||[]).find(x=>x.id===id);if
 function gwTrainDl(){const q=FQ(),b=gwBrand(),L=(q.drafts||[]).filter(d=>d.training);if(!L.length)return;
  const t=[(b?b.name:'Brand')+' - TRAINING EXAMPLES','For learning tone and structure only. Not for posting.',''];
  L.forEach(d=>{t.push('=== '+gwNum(d)+' (r/'+gwSubKey(d.sub)+')');if(d.kind==='post'){t.push('Title: '+(d.title||''),'Body: '+(d.body||''));gwComs(d).filter(c=>String(c).trim()).forEach((c,i)=>t.push('Comment '+(i+1)+' under the post: '+c))}else{if(d.thread_title)t.push('Post being answered: '+d.thread_title);t.push('Comment: '+(d.body||''))}if(String(d.notes||'').trim())t.push('Notes: '+d.notes);t.push('')});
- const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t.join('\r\n')],{type:'text/plain'}));a.download=((b&&b.name)||'brand').replace(/[^\w\- ]+/g,'').trim().replace(/\s+/g,'_')+'_training_examples_'+ymd(new Date().toISOString())+'.txt';document.body.appendChild(a);a.click();a.remove()}
+ const a=document.createElement('a');a.href=URL.createObjectURL(RMF.txtBlob(t.join('\n')));a.download=((b&&b.name)||'brand').replace(/[^\w\- ]+/g,'').trim().replace(/\s+/g,'_')+'_training_examples_'+ymd(new Date().toISOString())+'.txt';document.body.appendChild(a);a.click();a.remove()}
 function gwRulesNote(d){const k=gwSubKey(d.sub);if(!k)return '';const a=gwRulesAuto(k),m=gwRulesMine(k);
  if(!a.length&&!m.trim())return '<div class="s" style="margin-top:8px">No rules saved for r/'+esc(k)+' yet. Add them under <b>Community rules</b> so they travel with your drafts.</div>';
  return '<details style="margin-top:8px"><summary><b>Rules for r/'+esc(k)+'</b> ('+(a.length+(m.trim()?1:0))+')</summary><div class="s" style="margin-top:6px">'+a.map((x,i)=>esc((i+1)+'. '+x.n+(x.d?' - '+x.d:''))).join('<br>')+(m.trim()?'<br><b>Our notes:</b> '+esc(m.trim()):'')+'</div></details>'}
@@ -5698,7 +5702,7 @@ async function bootClient(tok){
   let m='';try{m=localStorage.getItem('rm_sbmin')||''}catch(e){}setMin(!!m);new MutationObserver(fix).observe(nv,{childList:true});fix()};
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go()})();
 </script>
-<script src="viko-agent.js?v=3"></script><script src="accountability.js?v=17"></script><script src="report-reader.js?v=1"></script><script src="acc-ui.js?v=42"></script><script src="pwa.js?v=1"></script><script src="ui.js?v=1"></script><script src="fixes.js?v=2">
+<script src="viko-agent.js?v=4"></script><script src="accountability.js?v=17"></script><script src="report-reader.js?v=1"></script><script src="acc-ui.js?v=43"></script><script src="pwa.js?v=1"></script><script src="ui.js?v=1"></script><script src="fixes.js?v=2">
 /* the import preview learns from the owner's corrections (brand, kind): saved as learned_rules for the next reading */
 ;['impBrand','impKind'].forEach(n=>{const f0=window[n];if(typeof f0!=='function')return;window[n]=function(i){let b=null;try{const t=impT(i);b=t?JSON.parse(JSON.stringify(t)):null}catch(e){}const r=f0.apply(this,arguments);try{const t2=impT(i);if(b&&t2&&IMPX.learnFix)IMPX.learnFix(b,t2).forEach(x=>lrSave(x.kind,x.key,x.rule))}catch(e){}return r}});
 </script><script src="ui-next-views.js?v=8"></script><script src="nav-back.js?v=3"></script><script src="downloads.js?v=2"></script><script src="desktop-links.js?v=1"></script></body></html>

@@ -701,17 +701,14 @@
     if (!U.items.length) return alert('There is no plan to download yet.')
     const name = 'todays-work-' + today()
     if (fmt === 'txt') return fsave(name + '.txt', text(), 'text/plain')
-    if (fmt === 'doc') {
-      const body = text().split('\n').map((l) => /^PART \d/.test(l) ? '<h2>' + h(l) + '</h2>' : /^\d+\. /.test(l) ? '<p><b>' + h(l) + '</b></p>' : /^NOTES FROM/.test(l) || l === planTitle() ? '<h1>' + h(l) + '</h1>' : l ? '<p>' + h(l) + '</p>' : '').join('')
-      return fsave(name + '.doc', '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><style>body{font-family:Calibri,Arial;font-size:11pt}h1{font-size:16pt}h2{font-size:13pt;color:#C2410C;margin-top:18pt}p{margin:0 0 4pt}</style></head><body>' + body + '</body></html>', 'application/msword')
-    }
+    if (fmt === 'doc') return RMF.save(name + '.docx', RMF.docx(planBlocks(), planTitle()))
     if (fmt === 'pdf') return pdf(name)
   }
-  function loadScript(src) { return new Promise((ok, no) => { if (document.querySelector('script[src="' + src + '"]')) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('Could not load the PDF maker. Check the internet connection.')); document.head.appendChild(s) }) }
-  function pdf(name) { // real text (files.js), so it can be copied and read without OCR
-    const B = text().split('\n').filter((l) => l.trim()).map((l) => ({ k: l === planTitle() ? 'h1' : /^PART \d/.test(l) ? 'h2' : /^\d+\. /.test(l) || /^NOTES FROM/.test(l) ? 'h3' : 'p', t: l }))
-    RMF.save(name + '.pdf', RMF.pdf(B, planTitle()))
+  function planBlocks() { // the text to publish stays exactly as it is written
+    const B = []; let run = []; const end = () => { if (run.join('').trim()) B.push({ k: 'raw', t: run.join('\n') }); run = [] }
+    text().split('\n').forEach((l) => { const k = l === planTitle() ? 'h1' : /^PART \d+ /.test(l) ? 'h2' : /^\d+\. /.test(l) || /^NOTES FROM/.test(l) ? 'h3' : ''; if (!k) return run.push(l); end(); B.push({ k, t: l }) }); end(); return B
   }
+  async function pdf(name) { try { RMF.save(name + '.pdf', await RMF.pdf(planBlocks(), planTitle())) } catch (e) { alert(e.message) } }
 
   /* ---------- the page ---------- */
   const dot = (s) => '<i class="acc-dot acc-' + (s || 'none') + '" aria-hidden="true"></i>'
@@ -1008,7 +1005,7 @@
   async function dlReport(r, fmt, who) {
     const name = ('weekly-report-' + who + '-' + r.week.start).replace(/[^\w\-]+/g, '-'), tz = A.settings({}).tz_min
     if (fmt === 'txt') return fsave(name + '.txt', A.reportText(r, tz), 'text/plain')
-    const rows = (b) => b.items.map((x, i) => [i + 1, A.dayOf(x.at, tz), A.TONE[x.type], 'r/' + x.sub, x.state === 'live' ? 'Live' : x.state === 'deleted' ? 'Deleted' : 'Being confirmed', x.title || String(x.text || '').slice(0, 90), x.url])
+    const rows = (b) => b.items.map((x, i) => [i + 1, A.dayOf(x.at, tz), A.TONE[x.type], 'r/' + x.sub, x.state === 'live' ? 'Live' : x.state === 'deleted' ? 'Deleted' : 'Being confirmed', x.title ? RMF.clean(x.title) : RMF.words(x.text).slice(0, 110), x.url])
     if (fmt === 'xlsx') {
       if (typeof XLSX === 'undefined') return alert('The Excel maker is not loaded. Check the internet connection and refresh.')
       const wb = XLSX.utils.book_new(), sum = [['Weekly report', r.week.start + ' to ' + r.week.end], [], ['Brand', 'Work', 'Target', 'Live', 'Being confirmed', 'Deleted', 'Met?']]
@@ -1018,25 +1015,15 @@
       const s2 = XLSX.utils.aoa_to_sheet(all); s2['!cols'] = [24, 4, 11, 26, 20, 14, 60, 60].map((w) => ({ wch: w })); XLSX.utils.book_append_sheet(wb, s2, 'Links')
       return XLSX.writeFile(wb, name + '.xlsx')
     }
-    if (fmt === 'doc') {
-      let b0 = '<h1>Weekly report: ' + h(fmtD(r.week.start)) + ' – ' + h(fmtD(r.week.end)) + '</h1><p>All brands: <b>' + r.live + '</b> live of <b>' + r.target + '</b> target. Targets met: ' + r.met + ' of ' + r.withTargets + ' brands.</p>'
-      r.brands.forEach((b) => { b0 += '<h2>' + h(b.name) + ' — ' + (b.met === true ? 'target met' : b.met === false ? 'target not met' : 'no target') + ' (' + b.live + ' of ' + b.target + ')</h2><p>' + b.types.map((t) => h(t.name) + ': ' + t.live + ' of ' + t.target + (t.deleted ? ' (' + t.deleted + ' deleted)' : '')).join('<br>') + '</p>'
-        if (b.items.length) b0 += '<table border="1" cellpadding="4" style="border-collapse:collapse;font-size:9pt"><tr><th>#</th><th>Date</th><th>Work</th><th>Subreddit</th><th>Status</th><th>Title or text</th><th>Link</th></tr>' + rows(b).map((x) => '<tr>' + x.map((c, i) => '<td>' + (i === 6 ? '<a href="' + h(c) + '">' + h(c) + '</a>' : h(c)) + '</td>').join('') + '</tr>').join('') + '</table>' })
-      return fsave(name + '.doc', '<html><head><meta charset="utf-8"><style>body{font-family:Calibri,Arial;font-size:11pt}h1{font-size:17pt}h2{font-size:13pt;color:#C2410C;margin-top:16pt}</style></head><body>' + b0 + '</body></html>', 'application/msword')
-    }
-    try { await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'); await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js') } catch (e) { return alert(e.message) }
-    const doc = new window.jspdf.jsPDF({ unit: 'pt', format: 'a4' }), M = 40, W = doc.internal.pageSize.getWidth(), clean = (t) => String(t == null ? '' : t).replace(/[—–]/g, '-').replace(/[^\x00-\xFF]/g, '')
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text(clean('Weekly report: ' + fmtD(r.week.start) + ' - ' + fmtD(r.week.end)), M, 52)
-    doc.setFont('helvetica', 'normal'); doc.setFontSize(11); doc.text(clean('All brands: ' + r.live + ' live of ' + r.target + ' target. Targets met: ' + r.met + ' of ' + r.withTargets + ' brands.'), M, 72)
-    doc.autoTable({ startY: 86, head: [['Brand', 'Target', 'Live', 'Confirming', 'Deleted', 'Met?']], body: r.brands.map((b) => [clean(b.name), b.target, b.live, b.pending, b.deleted, b.met === true ? 'Yes' : b.met === false ? 'No' : '-']), margin: { left: M, right: M }, styles: { fontSize: 9 }, headStyles: { fillColor: [14, 42, 46] } })
+    const met = (x) => (x.met === true ? 'Yes' : x.met === false ? 'No' : '-'), ttl = 'Weekly report', B = [{ k: 'h1', t: r.brands.length === 1 ? r.brands[0].name : ttl }, { k: 'p', t: (r.brands.length === 1 ? ttl + ', ' : '') + fmtD(r.week.start) + ' to ' + fmtD(r.week.end) + '.' },
+      { k: 'tiles', rows: [['Live', r.live, 'live'], ['Target', r.target, 'ink']].concat(r.pending ? [['Being confirmed', r.pending, 'wait']] : [], r.deleted ? [['Deleted', r.deleted, 'gone']] : [], r.withTargets > 1 ? [['Targets met', r.met + ' of ' + r.withTargets, 'warn']] : []) }]
+    if (r.brands.length > 1) B.push({ k: 'table', head: ['Brand', 'Target', 'Live', 'Confirming', 'Deleted', 'Met?'], rows: r.brands.map((b) => [b.name, b.target, b.live, b.pending, b.deleted, met(b)]), w: [0.4, 0.12, 0.12, 0.13, 0.12, 0.11], z: 9.5 })
     r.brands.forEach((b) => {
-      let y = doc.lastAutoTable.finalY + 26; if (y > doc.internal.pageSize.getHeight() - 90) { doc.addPage(); y = 52 }
-      doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor(194, 65, 12); doc.text(clean(b.name + ' - ' + (b.met === true ? 'target met' : b.met === false ? 'target not met' : 'no target') + ' (' + b.live + ' of ' + b.target + ')'), M, y); doc.setTextColor(20, 30, 32)
-      doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.text(clean(b.types.map((t) => t.name + ': ' + t.live + '/' + t.target).join('   ')), M, y + 14)
-      doc.autoTable({ startY: y + 22, head: [['#', 'Date', 'Work', 'Subreddit', 'Status', 'Title or text', 'Link']], body: rows(b).map((x) => x.map(clean)), margin: { left: M, right: M }, styles: { fontSize: 7.5, cellPadding: 3, overflow: 'linebreak' }, headStyles: { fillColor: [30, 111, 120] }, columnStyles: { 0: { cellWidth: 18 }, 1: { cellWidth: 52 }, 5: { cellWidth: 120 }, 6: { cellWidth: 130, textColor: [30, 111, 120] } },
-        didDrawCell: (d) => { if (d.section === 'body' && d.column.index === 6 && d.cell.raw) doc.link(d.cell.x, d.cell.y, d.cell.width, d.cell.height, { url: d.cell.raw }) } })
+      if (r.brands.length > 1) B.push({ k: 'sep' }, { k: 'h2', t: b.name, id: 'b' + r.brands.indexOf(b) }); if (b.target) B.push({ k: 'p', t: (b.met === true ? 'Target met' : 'Target not met') + ': ' + b.live + ' of ' + b.target + ' live. ' + b.types.filter((t) => t.target).map((t) => t.name[0].toUpperCase() + t.name.slice(1) + ': ' + t.live + ' of ' + t.target + (t.deleted ? ' (' + t.deleted + ' deleted)' : '')).join(', ') + '.' })
+      if (b.items.length) B.push({ k: 'table', head: ['#', 'Date', 'Work', 'Community', 'Status', 'Title or text', 'Link'], rows: rows(b).map((x) => { x = x.slice(); x[1] = fmtD(x[1]).replace(/ \d{4}$/, ''); x[2] = x[2][0].toUpperCase() + x[2].slice(1); x[5] = RMF.words(x[5]).slice(0, 110); return x }), w: [0.045, 0.085, 0.15, 0.215, 0.105, 0.22, 0.18], link: 6, z: 8 }); else B.push({ k: 'm', t: 'Nothing was published in this week.' })
     })
-    doc.save(name + '.pdf')
+    if (fmt === 'doc') return RMF.save(name + '.docx', RMF.docx(B, ttl))
+    try { RMF.save(name + '.pdf', await RMF.pdf(B, ttl + (r.brands.length === 1 ? ': ' + r.brands[0].name : ''))) } catch (e) { alert(e.message) }
   }
 
   /* ---------- the client page: a weekly report for the brand (Monday to Sunday), with downloads ---------- */

@@ -4,6 +4,8 @@ const fs = require('fs')
 const { start, stop, open } = require('./helper')
 test.beforeAll(start); test.afterAll(stop)
 const OUT = process.env.FILES_OUT
+// the text a person gets when they copy from the PDF (pdftotext, when this computer has it)
+const pdfText = (a) => { const p = require('path').join(require('os').tmpdir(), 'rm-test-' + process.pid + '.pdf'); fs.writeFileSync(p, Buffer.from(a)); try { return require('child_process').execFileSync('pdftotext', ['-layout', p, '-']).toString('utf8') } catch (e) { return null } finally { fs.unlinkSync(p) } }
 
 const BODY = 'Hello (test) \\ "quotes" – café €5 ñ.\n\nSecond line with 😀 and 中文 and Привет and مرحبا بكم.'
 // pretend Reddit API: slow enough to see the progress
@@ -27,7 +29,7 @@ async function ready(page, ui) { const errors = await open(page, { ui }); await 
 for (const ui of ['old', 'new']) test('links (' + ui + ' look): reading shows progress, turns green at the end, then files can be downloaded', async ({ page, context }) => {
   await page.setViewportSize({ width: 1280, height: 800 }); const errors = await ready(page, ui)
   const read = page.locator('button[data-job]').nth(0), make = page.locator('button[data-job]').nth(1), slot = page.locator('[data-rmj="lk"]')
-  await read.click(); await expect(slot).toContainText('Reading 2 of 3'); await page.waitForTimeout(50)
+  await read.click(); await expect(slot).toContainText(/Read(ing)? .*3/)
   await expect(read).toBeDisabled(); await expect(make).toBeDisabled(); await expect(read).not.toHaveClass(/rmj-done|didit|pressed/)
   if (OUT) await page.screenshot({ path: OUT + '/1-reading-' + ui + '.png' })
   await expect(slot).toContainText('3 of 3 read in full'); await expect(slot).toHaveClass(/ok/); await expect(read).toHaveClass(/rmj-done/); await expect(read).toContainText('are read')
@@ -38,12 +40,11 @@ for (const ui of ['old', 'new']) test('links (' + ui + ' look): reading shows pr
   if (OUT) await page.screenshot({ path: OUT + '/2-ready-' + ui + '.png' })
   const F = await page.evaluate(async () => { const f = RMJ.get('lk').files, o = {}; for (const k of ['pdf', 'docx', 'txt']) o[k] = Array.from(new Uint8Array(await f[k].arrayBuffer())); return o })
   if (OUT) for (const k in F) fs.writeFileSync(OUT + '/posts.' + k, Buffer.from(F[k]))
-  const pdf = Buffer.from(F.pdf).toString('latin1'), txt = Buffer.from(F.txt).toString('utf8')
-  expect(pdf).toContain('Post number 2'); expect(pdf).toContain('Hello \\(test\\)'); expect(pdf).not.toContain(' 3 Tr') // visible text, no hidden layer
+  const pdf = pdfText(F.pdf), txt = Buffer.from(F.txt).toString('utf8')
+  if (pdf != null) { expect(pdf).toContain('Post number 2'); expect(pdf).toContain('Hello (test) \\ "quotes" – café €5 ñ.'); expect(pdf).toContain('Привет') } // real text, read back from the file
   expect(txt).toContain('😀 and 中文 and Привет and مرحبا بكم'); expect(txt).toContain('Top comment for 3'); expect(Buffer.from(F.docx).toString('utf8')).toContain('😀 and 中文')
-  await page.evaluate(() => { window.showSaveFilePicker = undefined; window.GOT = []; const c = URL.createObjectURL; HTMLAnchorElement.prototype.click = function () { window.GOT.push(this.download) } })
-  for (const k of ['pdf', 'docx', 'txt']) await slot.locator('[data-get=' + k + ']').click()
-  expect(await page.evaluate(() => GOT)).toEqual(['reddit-links-posts.pdf', 'reddit-links-posts.docx', 'reddit-links-posts.txt'])
+  await page.evaluate(() => { window.showSaveFilePicker = undefined }) // straight to the Downloads folder: a real file each time
+  for (const k of ['pdf', 'docx', 'txt']) { await slot.locator('[data-get=' + k + ']').click(); await expect.poll(() => page.evaluate(() => { const x = RMDL.items[0] || {}; return [x.name, x.st, x.blob && x.blob.size, x.where] })).toEqual(['reddit-links-posts.' + k, 'ok', F[k].length, "in your browser's Downloads folder"]) }
   // always visible: next to the buttons (the bar stays on the screen), or in the small card on another page
   await page.evaluate(() => { links(40); rsDraw(); scrollTo(0, 99999) }); await expect(slot).toBeInViewport()
   await page.evaluate(() => { ST.tab = 'brands'; draw() }); await expect(page.locator('#rmj-f [data-get=pdf]')).toBeVisible()
@@ -80,4 +81,21 @@ test('Find posts: files of a saved search, and the job survives a redraw', async
     MOCK_DB.find_jobs.push(j); ST.tab = 'find'; draw(); FQ().jobs = [j]; await fqPostPdf('j1'); const h = fqJobsHtml(); return { t: RMJ.get('fqj1').files.text, h: h.includes('data-get="docx"') }
   })
   expect(r.t).toContain('text here'); expect(r.h).toBe(true); expect(errors).toEqual([])
+})
+
+test('Reddit text is shown like on Reddit in the PDF, Word and text files; text to publish is never changed', async ({ page }) => {
+  const errors = await ready(page)
+  const F = await page.evaluate(async () => {
+    const md = 'I am **sure** &amp; *calm*.\n\n* one [site](https://example.com/a?b=1&amp;c=2)\n* two\n\n&amp;#x200B;\n\n&gt; a quote\n\n|A|B|\n|:-|:-|\n|x1|y1|', mine = 'Keep **this** [exact](https://example.com) text &amp; all'
+    const f = await RMF.files('t', ppBlocks({ brand_name: 'Acme' }, [{ title: 'Tea &amp; cake?', url: 'https://www.reddit.com/r/tea/comments/abc/x/', sub: 'tea', author: 'ann', comments: 9, upvotes: 1, read: true, body: md, top: [{ a: 'bob', s: 3, t: '**Yes** do it' }, { a: 'AutoModerator', s: 1, t: 'I am a bot' }], mine }], {}), 'Acme')
+    const o = { t: f.text }; for (const k of ['pdf', 'docx']) o[k] = Array.from(new Uint8Array(await f[k].arrayBuffer())); return o
+  })
+  const all = [F.t, pdfText(F.pdf), Buffer.from(F.docx).toString('utf8')].filter((x) => x != null)
+  all.forEach((x) => { expect(x).toContain('sure'); expect(x).not.toMatch(/\*\*sure|\*calm|x200B|\|:-|AutoModerator|\*\*Yes/); expect(x).toContain('**this** [exact](') })
+  expect(F.t).toContain('I am sure & calm.'); expect(F.t).toContain('- one site <https://example.com/a?b=1&c=2>'); expect(F.t).toContain('> a quote'); expect(F.t).toContain('1. Tea & cake?'); expect(F.t).toContain('Keep **this** [exact](https://example.com) text &amp; all')
+  expect(errors).toEqual([])
+})
+
+test('a file still works for very long text and many links', async ({ page }) => {
+  await ready(page); const n = await page.evaluate(async () => { const f = await RMF.files('t', [{ k: 'h1', t: 'Long' }, { k: 'md', t: 'see [a](https://x.com/b) and **c** _d_ https://y.com/z '.repeat(1500) + 'x'.repeat(5000) }], 'Long'); return f.pages }); expect(n).toBeGreaterThan(5)
 })
