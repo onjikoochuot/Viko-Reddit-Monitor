@@ -115,7 +115,8 @@ test('post files: one post per page, and never "no comments" when Reddit counts 
     const t = r[k].txt
     expect(t, k).toContain('Reddit counts 8 comments here but did not hand over the text'); expect(t).toContain('Only automatic or deleted comments so far'); expect(t.match(/No comments yet/g)).toHaveLength(2)
     expect(t).toMatch(/top comments \(5 of 9\)/i); expect(t).not.toContain('Welcome'); expect(t).toContain('shares one from r/first')
-    expect((Buffer.from(r[k].pdf).toString('latin1').match(/\/Type \/Page\b(?!s)/g) || []).length, k).toBe(6) // the list, then one page for each post
+    expect(t).toMatch(/community rules/i); expect(t).toContain('reddit.com/r/tools/about/rules'); expect(t).toContain('1. u/u1')
+    expect((Buffer.from(r[k].pdf).toString('latin1').match(/\/Type \/Page\b(?!s)/g) || []).length, k).toBe(7) // the list, one page for each post, the rules
   }
 })
 

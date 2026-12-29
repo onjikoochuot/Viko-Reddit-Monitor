@@ -47,11 +47,24 @@
     D.items.unshift(it); D.items.splice(KEEP).forEach((x) => { x.blob = null }); D.open = true; paint()
     run(it)
   }
+  // the save box: it knows the kind of file, so a name typed without an ending still gets it ("offer" is saved as "offer.pdf")
+  const KIND = { pdf: ['PDF', 'application/pdf'], docx: ['Word', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'], doc: ['Word', 'application/msword'], xlsx: ['Excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'], xls: ['Excel', 'application/vnd.ms-excel'], csv: ['CSV', 'text/csv'], txt: ['Text', 'text/plain'], md: ['Text', 'text/markdown'], html: ['Web page', 'text/html'], json: ['JSON', 'application/json'], zip: ['ZIP', 'application/zip'], png: ['Picture', 'image/png'], jpg: ['Picture', 'image/jpeg'], jpeg: ['Picture', 'image/jpeg'], webp: ['Picture', 'image/webp'], svg: ['Picture', 'image/svg+xml'] }
+  const extOf = (n) => ((String(n).match(/\.([a-z0-9]{1,5})$/i) || [])[1] || '').toLowerCase()
+  async function askWhere(it) {
+    const x = extOf(it.name), k = KIND[x], o = { id: 'rm-reports', suggestedName: it.name, startIn: 'downloads' }
+    if (k) { o.types = [{ description: k[0] + ' file', accept: { [k[1]]: ['.' + x] } }]; o.excludeAcceptAllOption = true }
+    const f = await window.showSaveFilePicker(o), got = extOf(f.name)
+    if (!x || got === x || (/^jpe?g$/.test(x) && /^jpe?g$/.test(got))) return f
+    // some browsers still leave the ending out: a file like that does not open, so save it the normal way with its full name
+    it.name = f.name + '.' + x
+    try { if (!(await f.getFile()).size && f.remove) await f.remove() } catch (e) { /* the empty one stays */ }
+    return null
+  }
   async function run(it) {
     // the question "where?" comes first, while the browser still counts this as the person's own click
     let file = null; const m = mode()
     if (m === 'ask') {
-      try { file = await window.showSaveFilePicker({ id: 'rm-reports', suggestedName: it.name, startIn: 'downloads' }) }
+      try { file = await askWhere(it) }
       catch (e) { if (e && e.name === 'AbortError') { try { await body(it) } catch (x) {} it.st = it.blob ? 'cancel' : 'err'; return paint() } } // closed without choosing; any other reason: the normal way
     }
     try {
@@ -108,7 +121,7 @@
     const it = D.items.find((x) => x.id === id); if (!it) return
     if (it.st === 'err' && !it.blob) { it.st = 'work'; it.pct = 0; paint(); return run(it) }
     if (!canAsk()) { native(it); it.st = 'ok'; it.where = "in your browser's Downloads folder"; return paint() }
-    try { const f = await window.showSaveFilePicker({ id: 'rm-reports', suggestedName: it.name, startIn: 'downloads' }); it.st = 'work'; it.pct = 0; paint(); await write(it, f); it.st = 'ok'; it.pct = 100; it.name = f.name; it.where = 'as ' + f.name } catch (e) { if (!e || e.name !== 'AbortError') it.st = 'err' }
+    try { const f = await askWhere(it); if (!f) { native(it); it.st = 'ok'; it.pct = 100; it.where = "in your browser's Downloads folder"; return paint() } it.st = 'work'; it.pct = 0; paint(); await write(it, f); it.st = 'ok'; it.pct = 100; it.name = f.name; it.where = 'as ' + f.name } catch (e) { if (!e || e.name !== 'AbortError') it.st = 'err' }
     paint()
   }
 

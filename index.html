@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Hanken+Grotesk:wght@300..700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="importer.js?v=8"></script><script src="filemaker.js?v=2"></script><script src="files.js?v=2"></script>
+<script src="importer.js?v=8"></script><script src="filemaker.js?v=3"></script><script src="files.js?v=2"></script>
 <style>:root{--ink:#0E2A2E;--ink2:#16383D;--tx:#1B3438;--mu:#52666A;--soft:#7E8F8E;--bg:#F0F3F2;--ln:#DCE4E2;--bl:#1E6F78;--bl2:#165860;--blbg:#DDEDEE;--co:#C77D1A;--gr:#1E8A5E;--grbg:#DDF2E7;--rd:#C23B4E;--rdbg:#FBE3E6;--am:#B7791F;--ambg:#FBF0D6;--sh:0 1px 2px rgba(14,42,46,.08),0 10px 28px rgba(14,42,46,.07)}
 *{box-sizing:border-box}
 body{margin:0;font:500 15px/1.55 "Plus Jakarta Sans","Segoe UI",system-ui,-apple-system,Roboto,sans-serif;color:var(--tx);background:var(--bg)}
@@ -4214,17 +4214,18 @@ function ppBlocks(job,list,opts){opts=opts||{};const B=[],site=opts.site||'',pre
   const pics=r._pics||[];let body=String(r.body||r.snippet||'').trim();
   if(pics.length)body=body.split('\n').filter(l=>!/^\s*(?:!?\[[^\]]*\]\()?https?:\/\/(?:preview|i|external-preview)\.redd\.it\/\S+\)?\s*$/i.test(l)).join('\n').trim(); // the pictures themselves come next
   if(r.from&&r.from.sub)B.push({k:'m',t:'This post shares one from r/'+r.from.sub+(body?'. The text below is from that post.':'.')});
+  if(r.mine==null&&(body||pics.length))B.push({k:'h3',t:'Post'});
   if(body)B.push(site?{k:'p',t:body}:{k:'md',t:body});else if(!pics.length&&r.mine==null)B.push({k:'m',t:'This post has no text. It may be a link, a video or a picture post.'});
   pics.forEach((p,k)=>B.push({k:'img',im:p.im,u:p.url,t:pics.length>1||!p.im?'Picture '+(k+1)+' of '+pics.length+(r.images&&r.images.length>pics.length&&k===pics.length-1?' (the post has '+r.images.length+'; open the link to see all)':''):''}));
   if(r.read){const C=(r.top||[]).filter(c=>c.hl||!ppBot(c)),n=+r.comments||0;B.push({k:'h3',t:C.length?(n>C.length?'Top comments ('+C.length+' of '+N(n)+')':'Comments ('+C.length+')'):'Comments'});
    if(!C.length)B.push({k:'m',t:!n?'No comments yet when this post was read.':r.auto?'Only automatic or deleted comments so far, so there is nothing to show here.':(site||'Reddit')+' counts '+pl(n,'comment')+' here but did not hand over the text when this post was read. Open the link above to see '+(n===1?'it':'them')+'.'});
-   C.forEach(c=>B.push({k:'cm',a:c.a?(site?'':'u/')+c.a:'a commenter',s:pl(c.s||0,site?'like':'point'),t:c.t,hl:!!c.hl,plain:!!site}))}
+   C.forEach((c,k)=>B.push({k:'cm',a:(k+1)+'. '+(c.a?(site?'':'u/')+c.a:'a commenter'),s:pl(c.s||0,site?'like':'point'),t:c.t,hl:!!c.hl,plain:!!site}))}
   else if((+r.comments||0)>0&&r.mine==null)B.push({k:'m',t:'The comments on this post were not read. Read the post in full first to include them.'});
   if(r.mine){const l=String(r.mineLabel||'Your comment to post');B.push({k:'box',label:l===l.toUpperCase()?l[0]+l.slice(1).toLowerCase():l,t:r.mine})}});
  const subs=site?[]:fqRuleSubs(list.map(r=>r.sub)),has=subs.filter(s=>gwRulesAuto(s).length||String(gwRulesMine(s)||'').trim()),no=subs.filter(s=>!has.includes(s));
- if(has.length&&opts.rules!==false){B.push({k:'br'},{k:'h2',t:'Community rules',id:'rules'},{k:'m',t:'Check these again before posting. Moderators change the rules.'});
+ if(subs.length&&opts.rules!==false){B.push({k:'br'},{k:'h2',t:'Community rules',id:'rules'},{k:'m',t:'Check these again before posting. Moderators change the rules.'});
   has.forEach(s=>{const a=gwRulesAuto(s),m=String(gwRulesMine(s)||'').trim();B.push({k:'h3',t:'r/'+s});if(a.length)B.push({k:'md',t:a.map((x,k)=>(k+1)+'. **'+String(x.n).replace(/([*_\[\]])/g,'\\$1')+'**'+(x.d?'\n   '+String(x.d).replace(/\n+/g,' '):'')).join('\n')});if(m)B.push({k:'p',t:'Our notes: '+m})});
-  if(no.length)B.push({k:'m',t:'Rules not collected yet: '+no.map(s=>'r/'+s).join(', ')+'. Read them on each community\'s page before posting.'})}
+  no.forEach(s=>B.push({k:'h3',t:'r/'+s},{k:'m',t:'Read the rules on Reddit before posting:'},{k:'a',t:'https://www.reddit.com/r/'+s+'/about/rules',u:'https://www.reddit.com/r/'+s+'/about/rules'}))}
  return B}
 /* Makes the files of a list of posts, with its progress, then shows the download buttons (key: which page asked for it). */
 async function ppMake(key,name,job,list,opts){const j=RMJ.start(key,'Making the files...');
@@ -5713,4 +5714,4 @@ async function bootClient(tok){
 <script src="viko-agent.js?v=4"></script><script src="accountability.js?v=17"></script><script src="report-reader.js?v=1"></script><script src="acc-ui.js?v=44"></script><script src="pwa.js?v=1"></script><script src="ui.js?v=1"></script><script src="fixes.js?v=2">
 /* the import preview learns from the owner's corrections (brand, kind): saved as learned_rules for the next reading */
 ;['impBrand','impKind'].forEach(n=>{const f0=window[n];if(typeof f0!=='function')return;window[n]=function(i){let b=null;try{const t=impT(i);b=t?JSON.parse(JSON.stringify(t)):null}catch(e){}const r=f0.apply(this,arguments);try{const t2=impT(i);if(b&&t2&&IMPX.learnFix)IMPX.learnFix(b,t2).forEach(x=>lrSave(x.kind,x.key,x.rule))}catch(e){}return r}});
-</script><script src="ui-next-views.js?v=8"></script><script src="nav-back.js?v=3"></script><script src="downloads.js?v=2"></script><script src="desktop-links.js?v=1"></script></body></html>
+</script><script src="ui-next-views.js?v=8"></script><script src="nav-back.js?v=3"></script><script src="downloads.js?v=3"></script><script src="desktop-links.js?v=1"></script></body></html>

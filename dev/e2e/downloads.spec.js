@@ -62,3 +62,12 @@ for (const width of [390, 360]) test('on a phone ' + width + ' wide the box and 
   await expect(page.locator('#rmdl')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1)
 })
+
+test('a name typed without an ending is still saved as a PDF that opens', async ({ page }) => {
+  await page.addInitScript(fakeFs); await open(page)
+  const [d] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => { window.OPTS = null; const p = window.showSaveFilePicker; window.showSaveFilePicker = (o) => { window.OPTS = o; return p(o) }; window.AS = 'cccu'; RMF.save('reddit-links-posts.pdf', new Blob(['%PDF-1.5 x'], { type: 'application/pdf' })) })])
+  expect(d.suggestedFilename()).toBe('cccu.pdf'); await expect(page.locator('#rmdl')).toContainText('cccu.pdf')
+  expect(await page.evaluate(() => [OPTS.types[0].accept['application/pdf'], OPTS.excludeAcceptAllOption, 'cccu' in SAVED])).toEqual([['.pdf'], true, false])
+  await page.evaluate(() => { window.AS = 'cccu.pdf'; RMF.save('reddit-links-posts.pdf', new Blob(['%PDF-1.5 y'], { type: 'application/pdf' })) }) // what Chrome does by itself
+  await expect.poll(() => page.evaluate(() => SAVED['cccu.pdf'])).toBe('%PDF-1.5 y')
+})
