@@ -73,7 +73,7 @@
   function typeOf(p, t) {
     if (p.kind === 'post') return 'post'
     if (t && (t.kind === 'post' || (t._hasPost))) return 'post_comment'
-    return isReplyLink(t && t.thread) ? 'reply' : 'comment'
+    return (t && t.reply_to) || isReplyLink(t && t.thread) ? 'reply' : 'comment'
   }
   /* the line of the target a piece counts for. Any kind counts: all in one line. No target for replies: a reply is a comment on an existing post too */
   function typeFor(p, t, tg) { const k = typeOf(p, t); return tg && tg.any_kind ? 'comment' : k === 'reply' && tg && +tg.comments > 0 && !(+tg.replies > 0) ? 'comment' : k }
@@ -233,14 +233,14 @@
       if (t.brand_id !== o.brandId || t.archived_at || t.trashed_at) return
       const ps = (byT[t.id] || []).slice().sort((a, b) => (a.kind === 'post' ? -1 : 0) - (b.kind === 'post' ? -1 : 0) || (a.sort || 0) - (b.sort || 0))
       const post = ps.find((p) => p.kind === 'post'), coms = ps.filter((p) => p.kind === 'comment')
-      const base = { src: 'task', task_id: t.id, seq: t.seq || null, kind: t.kind || (post ? 'post' : 'comment'), sub: subOf(t.sub), due: t.due_on || null, at: Date.parse(t.created_at || 0) || 0 }
+      const base = { src: 'task', task_id: t.id, seq: t.seq || null, kind: t.kind || (post ? 'post' : 'comment'), sub: subOf(t.sub), reply_to: t.reply_to || '', due: t.due_on || null, at: Date.parse(t.created_at || 0) || 0 }
       // never plan empty work: a post's comments wait for their post (e.g. while it is sent back for changes), a comment needs text and a link
       if (!post && t.kind === 'post') return
       if (post) {
         if (!post.url && !String(post.body || '').trim() && !String(post.ptitle || '').trim()) return
         if (!post.url) out.push(Object.assign({}, base, { type: 'post', piece_id: post.id, title: post.ptitle || '', body: post.body || '', links: post.links || [], att: (post.att || []).length, media: mediaOf(post.att), coms: coms.filter((c) => !c.url && String(c.body || '').trim()).map((c) => ({ piece_id: c.id, sort: c.sort || 0, body: c.body || '', links: c.links || [], att: (c.att || []).length, media: mediaOf(c.att) })) }))
         else if (post.status !== 'removed') coms.filter((c) => !c.url && String(c.body || '').trim()).forEach((c) => out.push(Object.assign({}, base, { type: 'post_comment', piece_id: c.id, body: c.body || '', links: c.links || [], att: (c.att || []).length, media: mediaOf(c.att), thread: post.url, postTitle: post.ptitle || '' })))
-      } else if (String(t.thread || '').trim()) coms.filter((c) => !c.url && String(c.body || '').trim()).forEach((c) => out.push(Object.assign({}, base, { type: isReplyLink(t.thread) ? 'reply' : 'comment', piece_id: c.id, body: c.body || '', links: c.links || [], att: (c.att || []).length, media: mediaOf(c.att), thread: t.thread || '' })))
+      } else if (String(t.thread || '').trim()) coms.filter((c) => !c.url && String(c.body || '').trim()).forEach((c) => out.push(Object.assign({}, base, { type: t.reply_to || isReplyLink(t.thread) ? 'reply' : 'comment', piece_id: c.id, body: c.body || '', links: c.links || [], att: (c.att || []).length, media: mediaOf(c.att), thread: t.thread || '' })))
     })
     ;(o.drafts || []).forEach((d) => {
       if (d.brand_id !== o.brandId || d.trashed_at || d.training || d.status !== 'approved' || d.task_id) return
@@ -260,7 +260,9 @@
   /* ---------- pick today's work for one brand ---------- */
   function pick(o) { // o: {need:{post,post_comment,comment,reply}, units, tg, weekLeft}
     const cmin = Math.max(0, +(o.tg && o.tg.cpp_min) || 0), cmax = Math.max(cmin, +(o.tg && o.tg.cpp_max) || cmin)
-    const avail = (k) => o.units.filter((u) => u.type === k)
+    // no target for replies: a reply is a comment on an existing post too, so it can fill that line (plain comments first)
+    const asCom = !!(o.tg && !o.tg.any_kind && +o.tg.comments > 0 && !(+o.tg.replies > 0))
+    const avail = (k) => (asCom && k === 'reply' ? [] : o.units.filter((u) => u.type === k).concat(asCom && k === 'comment' ? o.units.filter((u) => u.type === 'reply') : []))
     const take = { post: [], post_comment: [], comment: [], reply: [] }, short = {}, week = {}
     const posts = avail('post').slice(0, o.need.post || 0)
     let pcPlanned = 0
@@ -490,7 +492,7 @@
     const u = it.unit, c = it.com
     const o = { pos: it.pos, part: it.part, at: it.at, brand_id: it.brand_id, code, type: it.type, step: it.step, src: u.src, task_id: u.task_id || null, draft_id: u.draft_id || null, seq: u.seq, kind: u.kind, sub: u.sub,
       piece_id: c ? c.piece_id || null : u.piece_id || null, src_sort: c ? c.sort : 0, title: it.type === 'post' ? u.title : '', body: c ? c.body : u.body, links: c ? c.links || [] : u.links || [], att: c ? c.att || 0 : u.att || 0, media: (c ? c.media : u.media) || {},
-      thread: it.type === 'post' ? '' : it.type === 'post_comment' && it.parent ? '' : u.thread || '', post_title: u.postTitle || (c ? u.title : ''), parent_pos: it.parent_pos || null, account: it.account || '', notes: '' }
+      thread: it.type === 'post' ? '' : it.type === 'post_comment' && it.parent ? '' : u.thread || '', post_title: u.postTitle || (c ? u.title : ''), parent_pos: it.parent_pos || null, account: it.account || '', notes: '', reply_to: it.type === 'reply' ? u.reply_to || '' : '' }
     const used = authors[String(u.sub || '').toLowerCase()]
     if (used && used.size && it.type !== 'post_comment') o.notes = 'Accounts used in r/' + u.sub + ' in the last 2 days: ' + [...used].slice(0, 4).join(', ') + '. Prefer another one.'
     return o
@@ -502,7 +504,7 @@
     const L = taskLabel(it)
     if (it.type === 'post') return L + ' — STEP 1: NEW POST in r/' + it.sub
     if (it.type === 'post_comment') return it.parent_pos ? L + ' — STEP 2: COMMENT on the post from item ' + it.parent_pos : L + ' — COMMENT under our post'
-    if (it.type === 'reply') return L + ' — REPLY to a comment'
+    if (it.type === 'reply') return L + ' — REPLY to ' + (it.reply_to ? 'u/' + it.reply_to : 'a comment')
     return L + ' — COMMENT on existing thread'
   }
   const shortLink = (u) => String(u || '').replace(/^https?:\/\/(www\.|old\.|new\.)?reddit\.com\//i, '').replace(/\?.*$/, '') || '(thread link missing)'
@@ -546,7 +548,10 @@
       if (more.length) add('Add ' + (more.length === 1 ? 'this link' : 'these links') + ' in the body text ' + linkHow + ':', ...more)
     } else {
       if (it.type === 'post_comment' && it.parent_pos) add('Go to the post you made in item ' + it.parent_pos + ' (r/' + it.sub + ').', 'Use a different account from the one that made the post' + ((x) => x ? ' and from the one' + (/,/.test(x[1]) ? 's' : '') + ' that commented in item' + (/,/.test(x[1]) ? 's ' : ' ') + x[1] + '.' : '.')(String(it.account || '').match(/ and items? ([\d, ]+)$/)))
-      else if (it.type === 'reply') add('Go to this comment:', 'Link to comment: ' + (it.thread || '(link missing)'))
+      else if (it.type === 'reply' && it.reply_to && !isReplyLink(it.thread)) {
+        add('Go to this post:', 'Link to post: ' + (it.thread || '(link missing)'))
+        add('Find the comment by u/' + it.reply_to + ' and press Reply under it.', 'Do not write in the main comment box: this is an answer to that person.')
+      } else if (it.type === 'reply') add(it.reply_to ? 'Go to this comment by u/' + it.reply_to + ' and press Reply under it:' : 'Go to this comment:', 'Link to comment: ' + (it.thread || '(link missing)'))
       else add(it.type === 'post_comment' ? 'Go to our post:' : 'Go to this post:', 'Link to post: ' + (it.thread || '(link missing)'))
       add(it.type === 'reply' ? 'Then reply with this:' : 'Then leave this comment:', body || '(text missing)')
       anchorSteps(it.type === 'reply' ? 'reply' : 'comment')

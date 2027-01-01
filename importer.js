@@ -178,7 +178,7 @@
   }
 
   // ---------- AI rows (all parts, in order) to tasks; a post in part 1 keeps its comments from part 2 ----------
-  function newTask(o) { return Object.assign({ label: '', num: '', sub: '', thread: '', pieces: [], flags: [], brandName: '', due: '', dueText: '', note: '', media: [], reply: false }, o || {}) }
+  function newTask(o) { return Object.assign({ replyTo: '', label: '', num: '', sub: '', thread: '', pieces: [], flags: [], brandName: '', due: '', dueText: '', note: '', media: [], reply: false }, o || {}) }
   function fromAI(rows, opt) {
     opt = opt || {}
     const tasks = [], byKey = {}
@@ -936,7 +936,9 @@
     ;(rows || []).forEach((r) => {
       const g = get(r, 'task')[0] || '', ty = (get(r, 'type')[0] || '').toLowerCase()
       let sub = cleanSubs(get(r, 'sub').join(', '))
-      let thAll = get(r, 'thread').join(' '), th = threadIn(thAll)
+      // "Reply to" can hold a person instead of a link
+      const whoCol = cols.find((c) => map[c] === 'thread' && !threadIn(r[c]) && userName(r[c]) && (/^\s*(?:\/?u(?:ser)?\/|@)/i.test(S(r[c])) || /\b(?:reply|replying|respond|responding|answer)\b.*\bto\b/i.test(c) && /[_\d-]|[a-z][A-Z]/.test(S(r[c])))), who = whoCol ? userName(r[whoCol]) : ''
+      let thAll = cols.filter((c) => map[c] === 'thread' && c !== whoCol).map((c) => S(r[c]).trim()).filter(Boolean).join(' '), th = threadIn(thAll)
       const notes = []
       // one text cell: "Responding to comment: <link> Actual Comment: <text>" gives the parent link; label words and seeding notes come off
       const cell = (c) => { const u = unwrapCell(c); if (u.link && !th) th = normLink(u.link); const x = pullNotes(stripLead(u.text, opt.label)); if (x.note) notes.push(x.note); return x.text }
@@ -954,10 +956,10 @@
       let tk
       if (kind === 'comment' && underKey && groups[underKey]) tk = groups[underKey]
       else if (g && groups[keyOf(g)] && !(kind === 'post' && groups[keyOf(g)].pieces.some((p) => p.kind === 'post'))) tk = groups[keyOf(g)]
-      else if (!g && kind === 'comment' && t && !ti && (!th ? !underKey : t.thread === th)) tk = t
+      else if (!g && kind === 'comment' && t && !ti && (!th ? !underKey : t.thread === th) && S(t.replyTo).toLowerCase() === who.toLowerCase()) tk = t
       else { tk = newTask({ label: g && isNaN(g) ? g : '', num: (g.match(/\d+/) || [''])[0], sub, thread: kind === 'comment' && th ? th : '' }); if (g) applyCode(tk, g, opt); tasks.push(tk); if (g) groups[keyOf(g)] = tk }
       if (!tk.sub) tk.sub = sub
-      if (kind === 'comment' && th && !tk.pieces.some((p) => p.kind === 'post')) { tk.thread = th; if (isReplyLink(th) || /repl/.test(ty)) tk.reply = true }
+      if (kind === 'comment' && th && !tk.pieces.some((p) => p.kind === 'post')) { tk.thread = th; if (isReplyLink(th) || who || /repl/.test(ty)) tk.reply = true; if (who) tk.replyTo = who }
       const cm = cms.slice()
       if (kind === 'post') {
         let body = bd || tx
@@ -1090,12 +1092,58 @@
       t.flags = (t.flags || []).filter((f) => f.k !== 'dup')
       const keys = t.pieces.map((p) => nz(p.kind === 'post' ? ((p.ptitle || '') + ' ' + p.body) : p.body))
       const inApp = t.pieces.length && t.pieces.every((p, i) => { const k = nz(p.kind === 'post' ? (p.body || p.ptitle) : p.body); return (k.length >= 20 && txt.has(k)) || (t.thread && thr.has(normLink(t.thread) + '|' + k)) })
-      const sig = normLink(t.thread) + '#' + keys.join('|')
+      const sig = normLink(t.thread) + '#' + S(t.replyTo).toLowerCase() + '#' + keys.join('|')
       if (inApp) { t.flags.push({ k: 'dup', m: 'Already in the app (the same text)' }); n++ }
       else if (keys.join('').length >= 10 && seen.has(sig)) { t.flags.push({ k: 'dup', m: 'The same task is twice in this list' }); n++ }
       seen.add(sig)
     })
     return n
+  }
+  // "Reply to u/Name (tags u/Other):" says whose comment the text answers. Works after the free reading and after the AI.
+  const userName = (x) => { const m = S(x).trim().match(/^(?:https?:\/\/(?:\w+\.)?reddit\.com)?\/?(?:u(?:ser)?\/|@)?([A-Za-z0-9_-]{3,20})\/?$/i); return m ? m[1] : '' }
+  const R_TO = /^[ \t]*(?:[-*•#][ \t]*)*(?:\*\*)?(?:repl(?:y|ying)|respond(?:ing)?|answer(?:ing)?)[ \t]+to[ \t]*:?[ \t]*(?:(?:the[ \t]+)?(?:comment|reply|user)[ \t]+(?:by|from|of)[ \t]*:?[ \t]*|(?:the[ \t]+)?user[ \t]*:?[ \t]*)?(?:\*\*)?[ \t]*(?:\/?u\/|@)([A-Za-z0-9_-]{3,20})\b(?:['’]s(?:[ \t]+(?:comment|reply))?)?[ \t]*(?:\*\*)?[ \t]*(\([^)\n]*\))?[ \t]*(?:\*\*)?[ \t]*(?:[:\-–—][ \t]*(.*))?$/i
+  const postIdOf = (u) => ((S(u).match(/\/comments\/([a-z0-9]+)/i) || [])[1] || '').toLowerCase()
+  function attachReply(tasks, src) {
+    const L = S(src).replace(/\r/g, '').split('\n'), marks = []
+    L.forEach((l, i) => { const m = l.match(R_TO); if (m) marks.push({ i, who: m[1] }) })
+    if (!marks.length) return tasks
+    const linkAt = L.map((l) => postIdOf(threadIn(l)))
+    marks.forEach((m, n) => {
+      const prev = n ? marks[n - 1].i : -1, next = n + 1 < marks.length ? marks[n + 1].i : L.length
+      for (let j = m.i; j > prev && !m.id; j--) m.id = linkAt[j]
+      // no link of its own: the link under it, else the same post as the reply above
+      if (!m.id) { const near = linkAt.slice(m.i + 1, Math.min(next, m.i + 4)).find(Boolean); m.id = near || (n ? marks[n - 1].id : '') }
+      // the answer ends where the next work starts: another reply, another link, or the next numbered task
+      let end = m.i + 1, own = linkAt.slice(prev + 1, m.i + 1).some(Boolean)
+      for (; end < next; end++) { if (/^\s*(?:[#*]+\s*)?task\s*#?\s*\d+/i.test(L[end])) break; if (linkAt[end]) { if (own) break; own = true } }
+      m.text = nz(L.slice(m.i, end).join('\n'))
+    })
+    const unquote = (b) => { const ls = S(b).split('\n'); return ls.some((x) => x.trim()) && ls.every((x) => !x.trim() || /^\s*>/.test(x)) ? ls.map((x) => x.replace(/^\s*>\s?/, '')).join('\n').trim() : b }
+    const out = []
+    ;(tasks || []).forEach((t) => {
+      if (t.pieces.some((p) => p.kind === 'post') || !t.thread) { out.push(t); return }
+      const id = postIdOf(t.thread), groups = [], ps = []
+      // one block that holds answers to several people: cut it at each "Reply to" line
+      t.pieces.forEach((p) => {
+        const ls = S(p.body).split('\n'), at = ls.map((l, i) => (R_TO.test(l) ? i : -1)).filter((i) => i > 0)
+        if (!at.length) { ps.push(p); return }
+        const cut = [0].concat(at); cut.forEach((a, n) => { const body = ls.slice(a, cut[n + 1]).join('\n').trim(); if (body && !/^[\d.)\s*#-]*$/.test(body)) ps.push(Object.assign({}, p, { body, links: n ? [] : p.links })) })
+      })
+      t.pieces = ps
+      t.pieces.forEach((p) => {
+        const first = S(p.body).split('\n')[0], own = first.match(R_TO)
+        if (own) p.body = [own[3] || '', S(p.body).split('\n').slice(1).join('\n')].filter((x) => x.trim()).join('\n').trim()
+        const key = nz(unquote(p.body)).slice(0, 60)
+        const m = marks.find((x) => x.id === id && key.length >= 3 && x.text.includes(key))
+        const who = own ? own[1] : m ? m.who : t.replyTo || ''
+        if (who) p.body = unquote(p.body)
+        const g = groups.find((x) => x.who.toLowerCase() === who.toLowerCase()); if (g) g.ps.push(p); else groups.push({ who, ps: [p] })
+      })
+      // answers to different people are different tasks, even on one post
+      groups.forEach((g, n) => { const x = n ? Object.assign({}, t, { pieces: g.ps, flags: [], media: [] }) : Object.assign(t, { pieces: g.ps }); x.replyTo = g.who; if (g.who) x.reply = true; out.push(x) })
+      if (!groups.length) out.push(t)
+    })
+    return out
   }
   const blocking = (t) => (t.flags || []).some((f) => ['needlink', 'empty'].includes(f.k))
   const needsLook = (t) => (t.flags || []).some((f) => ['check', 'dup'].includes(f.k))
@@ -1202,7 +1250,7 @@
     return true
   }
 
-  const IMPX = { cleanSubs, RTHREAD, RURL, RMEDIA, MAXP, normLink, linksIn, threadIn, isReplyLink, subOfLink, stream, findSpan, nz, clean, parseDue, blocks, split, taskAsk, doneAsk, parseJson, fromAI, parseText, textLabels, lblField, LBL, IF, colGuess, rowsToTasks, sheetsToTasks, rowsText, learnFix, pastExamples, confident, applyCode, pullNotes, stripLead, verify, leftover, vet, place, dupes, blocking, needsLook, kindOf, summary, examples, newTask }
+  const IMPX = { attachReply, userName, cleanSubs, RTHREAD, RURL, RMEDIA, MAXP, normLink, linksIn, threadIn, isReplyLink, subOfLink, stream, findSpan, nz, clean, parseDue, blocks, split, taskAsk, doneAsk, parseJson, fromAI, parseText, textLabels, lblField, LBL, IF, colGuess, rowsToTasks, sheetsToTasks, rowsText, learnFix, pastExamples, confident, applyCode, pullNotes, stripLead, verify, leftover, vet, place, dupes, blocking, needsLook, kindOf, summary, examples, newTask }
   root.IMPX = IMPX
   if (typeof module !== 'undefined' && module.exports) module.exports = IMPX
 })(typeof window !== 'undefined' ? window : globalThis)

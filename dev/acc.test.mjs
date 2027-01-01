@@ -560,3 +560,14 @@ test('3 posts with one comment each: a removed post needs a new post and comment
   assert.deepEqual(n(run([[X, X], [L, X]])), [1, 1, 2, 3]) // one of each, the third task was never made
   assert.equal(A.units({ brandId: 'v', tm: {}, tasks: [{ id: 't', brand_id: 'v', kind: 'post' }], pieces: [{ id: 'p', task_id: 't', brand_id: 'v', kind: 'post', url: 'u', status: X }, { id: 'c', task_id: 't', brand_id: 'v', kind: 'comment', body: 'x' }] }).length, 0) // never a comment under a removed post
 })
+
+test('a reply to one person: planned on a comments-only target, and the instructions say whose comment', () => {
+  const t = { id: 't1', brand_id: 'b', kind: 'comment', seq: 4, sub: 'diy', thread: 'https://www.reddit.com/r/diy/comments/1aa6bb6/', reply_to: 'Anna_1' }, p = { id: 'p1', task_id: 't1', brand_id: 'b', kind: 'comment', body: 'good point', status: 'todo' }
+  const us = A.units({ brandId: 'b', tasks: [t], pieces: [p], drafts: [] })
+  assert.equal(us[0].type, 'reply'); assert.equal(us[0].reply_to, 'Anna_1')
+  const r = A.pick({ need: { comment: 1 }, units: us, tg: { comments: 7 } }); assert.equal(r.take.comment.length, 1); assert.equal(r.short.comment, undefined)
+  assert.equal(A.pick({ need: { reply: 1 }, units: us, tg: { comments: 7, replies: 2 } }).take.reply.length, 1)
+  const txt = A.itemText({ pos: 1, code: 'AC', type: 'reply', kind: 'comment', seq: 4, sub: 'diy', thread: t.thread, reply_to: 'Anna_1', body: 'good point', links: [] })
+  assert.match(txt, /REPLY to u\/Anna_1/); assert.match(txt, /Find the comment by u\/Anna_1 and press Reply/); assert.match(txt, /Link to post: /)
+  assert.match(A.itemText({ pos: 1, type: 'reply', kind: 'comment', sub: 'diy', thread: 'https://www.reddit.com/r/diy/comments/1/comment/c9/', body: 'x', links: [] }), /REPLY to a comment/)
+})

@@ -163,7 +163,7 @@
     let el = document.getElementById('xpeek'); if (!el) { el = document.createElement('aside'); el.id = 'xpeek'; el.setAttribute('aria-label', 'Details'); document.body.appendChild(el) }
     const link = p.url ? (typeof window.fullLink === 'function' ? window.fullLink(p.url) : p.url) : ''
     const pub = !!link && !/#(post-removed|marked-deleted)$/.test(p.url)
-    el.innerHTML = '<div class="xpk-h">' + pill(p.status) + '<b>' + (p.kind === 'post' ? 'Post' : 'Comment') + ' in r/' + esc(t.sub || '?') + '</b><button class="xpk-x" aria-label="Close" onclick="document.getElementById(\'xpeek\').classList.remove(\'on\')">✕</button></div><div class="xpk-b">'
+    el.innerHTML = '<div class="xpk-h">' + pill(p.status) + '<b>' + (p.kind === 'post' ? 'Post' : t.reply_to ? 'Reply to u/' + esc(t.reply_to) : 'Comment') + ' in r/' + esc(t.sub || '?') + '</b><button class="xpk-x" aria-label="Close" onclick="document.getElementById(\'xpeek\').classList.remove(\'on\')">✕</button></div><div class="xpk-b">'
       + (p.ptitle ? '<h2>' + esc(p.ptitle) + '</h2>' : '') + '<div class="xpk-text">' + esc(p.body || '') + '</div>'
       + (t.thread ? '<div class="xkv"><span>Thread</span><a href="' + esc(safeU(t.thread)) + '" target="_blank" rel="noopener">' + esc(t.thread) + '</a></div>' : '')
       + (link ? '<div class="xkv"><span>Our link</span><a href="' + esc(safeU(link)) + '" target="_blank" rel="noopener">' + esc(link) + '</a></div>' : '')

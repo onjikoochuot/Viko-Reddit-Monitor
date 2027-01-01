@@ -519,3 +519,21 @@ test('posts and comments on existing threads in one list; a list of comments; a 
   const g = X.parseText('1. r/tea\nbest kettle?\nmine broke.\n\n2. r/dogs\nhow long do you walk?\nmine is 4.'); assert.deepEqual(g.map((x) => [x.sub, x.pieces[0].ptitle, x.guess]), [['tea', 'best kettle?', true], ['dogs', 'how long do you walk?', true]])
   assert.equal(X.confident([{ pieces: [{ kind: 'post', ptitle: 'a', body: 'b' }, { kind: 'comment', body: 'words here.\n\n2. r/dogs' }] }]), false) // two tasks joined: never called sure
 })
+
+// ---------- replies to one person ----------
+const rto = (s) => X.attachReply(X.parseText(s), s).map((t) => [t.replyTo, t.reply, t.pieces.map((p) => p.body)])
+const PL = 'https://www.reddit.com/r/diy/comments/1aa6bb6/'
+test('"Reply to u/Name (tags u/Other):" is a reply to that person, the quote mark comes off, the tags stay in the text', () => {
+  assert.deepEqual(rto(`Task 1\nLink: ${PL}\nReply to u/Blue_Planter (tags u/QuietOak9):\n> u/Blue_Planter is right, and u/QuietOak9 too.\nTask 2\nLink: https://www.reddit.com/r/tools/comments/zz9/\nReply to u/Fern-473:\n> good point about the trail.`),
+    [['Blue_Planter', true, ['u/Blue_Planter is right, and u/QuietOak9 too.']], ['Fern-473', true, ['good point about the trail.']]])
+})
+test('two people on one post are two tasks; a plain comment stays plain; words inside a comment do not count', () => {
+  assert.deepEqual(rto(`Task 1\nLink: ${PL}\nReply to u/Anna_1:\n> first answer for anna\nReply to u/Ben-22:\n> second answer for ben`).map((x) => [x[0], x[2]]), [['Anna_1', ['first answer for anna']], ['Ben-22', ['second answer for ben']]])
+  assert.deepEqual(rto(`Task 1\nReply to: u/Anna_1\nLink: ${PL}\nComment: my answer text is here\n\nTask 2\nLink: ${PL}\nComment: a normal comment here`).map((x) => x[0]), ['Anna_1', ''])
+  assert.deepEqual(rto(`Task 1\nLink: ${PL}\nComment: I would reply to u/Anna_1 but no time`).map((x) => [x[0], x[1]]), [['', false]])
+})
+test('a sheet with a "Reply to" column of names', () => {
+  const rows = [{ Link: PL, 'Reply to': 'u/Anna_1', Comment: 'sheet answer number one here' }, { Link: PL, 'Reply to': '', Comment: 'sheet plain comment here' }], map = {}
+  Object.keys(rows[0]).forEach((h) => { map[h] = X.colGuess(h, rows.map((r) => r[h])).f })
+  assert.deepEqual(X.rowsToTasks(rows, map, {}).map((t) => [t.replyTo, t.reply, t.pieces.length]), [['Anna_1', true, 1], ['', false, 1]])
+})
